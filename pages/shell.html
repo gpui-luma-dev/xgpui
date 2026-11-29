@@ -24,8 +24,8 @@
 <h2 id="add-to-an-application">Add to an application</h2>
 <p>Add both crates:</p>
 <pre><code class="language-toml">[dependencies]
-xgpui = "5.0.0"
-xgpui-shell = "0.4.0"
+xgpui = "5.2.0"
+xgpui-shell = "0.5.0"
 </code></pre>
 <pre><code class="language-rust">use xgpui_shell::{ShellApp, ShellOptions, ShellWindowTitle};
 
@@ -53,6 +53,7 @@ cx.open_shell_window(options, ShellOptions::default(), |window, cx| {
 <p>On Windows the shell's controls behave like native caption buttons: pointer presses go through Windows' caption-button handling, so Windows 11 shows Snap Layouts when hovering Maximize (the shell adds no tooltip there), and the controls are not Tab stops. Screen readers can still activate them. On Linux client frames the controls are Tab stops and respond to Enter and Space.</p>
 <h3 id="windows-caption-height">Windows caption height</h3>
 <p>Set <code>ShellOptions::windows_titlebar_height</code> to <code>Some(px(48.))</code> for a taller app-composed title bar. The caption buttons fill the row, and their glyphs stay centered. The default starts at 32 logical pixels and grows with text size and scale. That default also sets the minimum when you supply a height.</p>
+<p>Upgrading to Shell 0.5: an exhaustive <code>ShellOptions</code> struct literal needs <code>windows_titlebar_height: None</code> to keep the default. Literals ending in <code>..Default::default()</code> need no change.</p>
 <p>In the app title-bar view, call <code>ShellWindow::windows_titlebar_metrics</code> on the window's shell root for the resolved height, centerline, and widths already reserved for caption buttons. The method returns <code>None</code> when the shell has no Windows caption row. On Windows, <code>just shell --compare-caption-heights</code> opens the default and 48-pixel title bars side by side.</p>
 <h2 id="replace-window-control-artwork">Replace window-control artwork</h2>
 <p>A <code>ShellControlPresenter</code> replaces what the shell draws inside each window control (background, icon and hover/pressed/inactive treatment) without copying any window-management code:</p>

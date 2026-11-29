@@ -38,8 +38,14 @@ existing APIs. That integration is awaiting final public API approval. Its
 links the original GPUI commits and pull requests.</p>
 <p>The maintained XGPUI feature changes below are compared with pre-feature main
 <code>9b64657</code>.</p>
+<h2 id="core-5-2-text-and-color">Text layout and display color in core 5.2</h2>
+<p>These additions are approved on <a href="https://github.com/gpui-luma-dev/xgpui/issues/492">release issue #492</a>. None changes a serialized format.</p>
+<ul>
+<li><code>WrappedLineLayout::new</code> and <code>WrappedLineLayout::soft_wrap_offsets</code> (<a href="https://github.com/gpui-luma-dev/xgpui/pull/484">#484</a>). <code>WrappedLineLayout</code> gains a private field for independently shaped rows. Replace external struct literals with <code>new</code>, and use <code>soft_wrap_offsets()</code> for row starts. Core 5.2 records this as an approved exception to a major version.</li>
+<li><code>WindowColorStatus::display</code>, <code>is_pending</code>, <code>with_display</code> and <code>with_pending</code>; <code>DisplayColorInfo</code>; <code>DisplayColorEncoding</code>; and <code>WindowColorFallback::ColorManagementDisabled</code> (<a href="https://github.com/gpui-luma-dev/xgpui/pull/491">#491</a>). The new types and the fallback enum are <code>#[non_exhaustive]</code>. The existing constructor and <code>effective()</code> are unchanged.</li>
+</ul>
 <h2 id="gpui-1302-review">GPUI 1.30.2 API and compatibility</h2>
-<p>The approved changes are integrated into <a href="https://github.com/gpui-luma-dev/xgpui/pull/468">main</a>. The <a href="https://github.com/gpui-luma-dev/xgpui/pull/466">package 07 ledger review</a> lists individual methods, renderer records, and compatibility decisions.</p>
+<p>The approved changes are integrated into <a href="https://github.com/gpui-luma-dev/xgpui/pull/468">main</a> and released in core 5.2.0. The <a href="https://github.com/gpui-luma-dev/xgpui/pull/466">package 07 ledger review</a> lists individual methods, renderer records, and compatibility decisions.</p>
 <table><thead><tr><th>Area</th><th>Public surface</th></tr></thead><tbody>
 <tr><td>Window and focus</td><td><code>App::active_display</code>, <code>FocusHandle::is_rendered</code>, and <code>Window::set_native_titlebar_visibility</code>. The default <code>PlatformWindow</code> titlebar hook is implemented on macOS.</td></tr>
 <tr><td>Test support</td><td>Headless scale simulation and test-window decoration simulation.</td></tr>
