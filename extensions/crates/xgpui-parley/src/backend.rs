@@ -264,13 +264,27 @@ impl ParleyTextSystem {
         runs: &[FontRun],
         options: crate::ParagraphOptions,
     ) -> Result<crate::ParagraphShape> {
+        self.prepare_paragraph_with_spans(text, size, runs, options, &[])
+    }
+
+    /// Shape a paragraph with optional size and language overrides on ordered,
+    /// nonoverlapping source ranges. Font descriptors and paint styling are independent.
+    pub fn prepare_paragraph_with_spans(
+        &self,
+        text: &str,
+        size: Pixels,
+        runs: &[FontRun],
+        options: crate::ParagraphOptions,
+        spans: &[crate::ParagraphSpan],
+    ) -> Result<crate::ParagraphShape> {
+        crate::options::validate_spans(text, spans)?;
         ensure!(
             !text.contains(['\n', '\r', '\u{2029}']),
             "expected one logical paragraph"
         );
         let mut state = self.state.lock().unwrap();
         let styles = state.styles(text, runs)?;
-        let mut layout = state.build(text, size, &styles, options)?;
+        let mut layout = state.build(text, size, &styles, options, spans)?;
         layout.break_all_lines(None);
         layout.align(Alignment::Start, AlignmentOptions::default());
         crate::validate_layout_geometry(&layout)?;
@@ -378,6 +392,7 @@ impl State {
         size: Pixels,
         styles: &[(Font, Range<usize>)],
         options: crate::ParagraphOptions,
+        spans: &[crate::ParagraphSpan],
     ) -> Result<Layout<()>> {
         ensure!(
             f32::from(size).is_finite() && size > px(0.0),
@@ -405,6 +420,28 @@ impl State {
             family_list(&self.default_family, &[], &self.emoji_families),
         ))));
         builder.push_default(StyleProperty::FontSize(f32::from(size)));
+        for span in spans {
+            if let Some(language) = span.language {
+                builder.push(
+                    StyleProperty::Locale(Some(language.parley())),
+                    span.range.clone(),
+                );
+            }
+            if let Some(font_size) = span.font_size {
+                builder.push(
+                    StyleProperty::FontSize(f32::from(font_size)),
+                    span.range.clone(),
+                );
+                if let Some(height) = options.line_height {
+                    builder.push(
+                        StyleProperty::LineHeight(parley::LineHeight::FontSizeRelative(
+                            f32::from(height) / f32::from(size),
+                        )),
+                        span.range.clone(),
+                    );
+                }
+            }
+        }
         for (font, range) in styles {
             let primary = if font.family.as_ref() == ".SystemUIFont" {
                 &self.default_family
@@ -477,7 +514,7 @@ impl State {
             !text.contains(['\n', '\r', '\u{2028}', '\u{2029}']),
             "expected a single logical line"
         );
-        let mut layout = self.build(text, size, styles, crate::ParagraphOptions::default())?;
+        let mut layout = self.build(text, size, styles, crate::ParagraphOptions::default(), &[])?;
         layout.break_all_lines(None);
         layout.align(Alignment::Start, AlignmentOptions::default());
         Ok(layout)

@@ -7,8 +7,10 @@
 //! `Window::request_measured_layout`, paints through GPUI's glyph atlas, and
 //! needs no GPUI core API. Without an installed engine it renders as plain GPUI
 //! text, so components can use it unconditionally.
-use crate::{ParagraphAlignment, ParagraphLayout, ParagraphOptions, ParagraphShape, ParleyTextSystem};
-use crate::{TextDirection, TextLanguage};
+use crate::{
+    ParagraphAlignment, ParagraphLayout, ParagraphOptions, ParagraphShape, ParleyTextSystem,
+};
+use crate::{ParagraphSpan, TextDirection, TextLanguage};
 use anyhow::{Context as _, Result};
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, FontId, FontRun,
@@ -43,6 +45,7 @@ pub fn typeset(text: impl Into<SharedString>) -> Typeset {
         direction: TextDirection::Auto,
         language: None,
         styling: Styling::Inherited,
+        spans: Arc::default(),
     }
 }
 
@@ -56,6 +59,7 @@ pub struct Typeset {
     direction: TextDirection,
     language: Option<TextLanguage>,
     styling: Styling,
+    spans: Arc<[ParagraphSpan]>,
 }
 
 /// How the text's runs are styled.
@@ -116,6 +120,16 @@ impl Typeset {
         self
     }
 
+    /// Set language and font size on ordered, nonoverlapping source ranges.
+    /// Each missing property inherits the paragraph default. These ranges can
+    /// cross font and color runs. Only the installed Parley engine applies them.
+    pub fn with_spans(mut self, spans: impl Into<Arc<[ParagraphSpan]>>) -> Result<Self> {
+        let spans = spans.into();
+        crate::options::validate_spans(&self.text, &spans)?;
+        self.spans = spans;
+        Ok(self)
+    }
+
     /// Restyle byte ranges over the inherited text style, as
     /// `StyledText::with_highlights`. Ranges must be sorted, non-overlapping and
     /// on character boundaries; color, weight, style, background, underline,
@@ -130,7 +144,7 @@ impl Typeset {
 
     /// Replace the inherited style with explicit runs, as `StyledText::with_runs`.
     /// Run lengths must cover the text exactly on character boundaries; runs may
-    /// use different fonts but share the inherited font size.
+    /// use different fonts. Use [`Self::with_spans`] for language and size.
     pub fn with_runs(mut self, runs: Vec<TextRun>) -> Self {
         self.styling = Styling::Runs(runs.into());
         self
@@ -253,7 +267,7 @@ impl Element for Typeset {
                 .line_height
                 .to_pixels(font_size.into(), window.rem_size()),
         );
-        let (spec, paint_runs, breaks) = build_spec(
+        let (mut spec, paint_runs, breaks) = build_spec(
             &self.text,
             source_runs,
             SpecStyle {
@@ -268,6 +282,9 @@ impl Element for Typeset {
             self.language,
             window,
         );
+        if !self.spans.is_empty() {
+            spec.spans = normalized_spans(&self.spans, &breaks, self.language, font_size);
+        }
         let layout_id = window.request_measured_layout(Style::default(), {
             let fitted = fitted.clone();
             move |known, available, _window, cx| {
@@ -407,6 +424,7 @@ pub(crate) fn build_spec(
     let spec = TypesetSpec {
         text: normalized,
         fonts: fonts.into(),
+        spans: Arc::default(),
         font_size: style.font_size,
         line_height: style.line_height,
         options: ParagraphOptions {
@@ -726,6 +744,7 @@ pub(crate) struct TypesetSpec {
     pub text: SharedString,
     /// Font runs covering `text`.
     pub fonts: Arc<[FontRun]>,
+    pub spans: Arc<[ParagraphSpan]>,
     pub font_size: Pixels,
     pub line_height: Pixels,
     pub options: ParagraphOptions,
@@ -823,6 +842,7 @@ impl From<AvailableSpace> for SpaceKey {
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct ShapeKey {
+    spans: Arc<[ParagraphSpan]>,
     text: SharedString,
     fonts: Arc<[FontRun]>,
     font_size: Pixels,
@@ -916,8 +936,15 @@ impl TypesetEngine {
 
     /// Shape `text` with font runs covering it and the spec's size and options,
     /// reusing earlier results.
-    pub fn shape(&self, spec: &TypesetSpec, text: &str, fonts: Arc<[FontRun]>) -> Result<Shaped> {
+    pub fn shape(
+        &self,
+        spec: &TypesetSpec,
+        text: &str,
+        fonts: Arc<[FontRun]>,
+        spans: Arc<[ParagraphSpan]>,
+    ) -> Result<Shaped> {
         let key = ShapeKey {
+            spans,
             text: if text == spec.text.as_ref() {
                 spec.text.clone()
             } else {
@@ -931,17 +958,28 @@ impl TypesetEngine {
             return Ok(shaped);
         }
         // Shaping runs outside the cache borrow.
-        let shape = Arc::new(self.parley.prepare_paragraph_with_options(
+        let shape = Arc::new(self.parley.prepare_paragraph_with_spans(
             text,
             spec.font_size,
             &key.fonts,
             spec.options,
+            &key.spans,
         )?);
         let shaped = Shaped { key, shape };
         self.caches()
             .shapes
             .insert(shaped.key.clone(), shaped.clone());
         Ok(shaped)
+    }
+
+    /// Rebuild all shape-affecting runs in displayed byte coordinates after a cut.
+    fn shape_pieces(&self, spec: &TypesetSpec, shown: &str, pieces: &[Piece]) -> Result<Shaped> {
+        self.shape(
+            spec,
+            shown,
+            mapped_fonts(&spec.fonts, pieces),
+            mapped_spans(&spec.spans, pieces),
+        )
     }
 
     /// Reflow a shape, reusing results for the same break width and alignment.
@@ -987,7 +1025,7 @@ impl TypesetEngine {
         known: Size<Option<Pixels>>,
         available: Size<AvailableSpace>,
     ) -> Result<Fitted> {
-        let full = self.shape(spec, &spec.text, spec.fonts.clone())?;
+        let full = self.shape(spec, &spec.text, spec.fonts.clone(), spec.spans.clone())?;
         let (min, max) = full.shape.content_widths();
         let limit = known.width.or(match available.width {
             AvailableSpace::Definite(width) => Some(width),
@@ -1046,9 +1084,14 @@ impl TypesetEngine {
             }
         };
         let (shape, pieces) = shape;
-        let height = known
-            .height
-            .unwrap_or(spec.line_height * lines.max(1) as f32);
+        let height = if let Some(height) = known.height {
+            height
+        } else if shape.key.spans.iter().any(|span| span.font_size.is_some()) {
+            let layout = self.layout(&shape, spec.wrap.then_some(width), spec.align)?;
+            clamp_height(&layout, lines).unwrap_or_else(|| px(layout.parley_layout().height()))
+        } else {
+            spec.line_height * lines.max(1) as f32
+        };
         Ok(Fitted {
             shaped: shape,
             pieces,
@@ -1064,11 +1107,16 @@ impl TypesetEngine {
         if affix.is_empty() {
             return Ok(px(0.0));
         }
-        let fonts: Arc<[FontRun]> = Arc::new([FontRun {
-            len: affix.len(),
-            font_id: font_at(&spec.fonts, anchor),
-        }]);
-        Ok(self.shape(spec, affix, fonts)?.shape.content_widths().1)
+        let piece = Piece {
+            shown: 0..affix.len(),
+            source: anchor,
+            copied: false,
+        };
+        Ok(self
+            .shape_pieces(spec, affix, &[piece])?
+            .shape
+            .content_widths()
+            .1)
     }
 
     /// Shorten unbroken text line by line. `lines` are the hard-break lines to
@@ -1121,8 +1169,7 @@ impl TypesetEngine {
             }
             shown.push_str(&line_text);
         }
-        let fonts = mapped_fonts(&spec.fonts, &pieces);
-        let shaped = self.shape(spec, &shown, fonts)?;
+        let shaped = self.shape_pieces(spec, &shown, &pieces)?;
         Ok((shaped, pieces.into()))
     }
 
@@ -1185,8 +1232,7 @@ impl TypesetEngine {
             let Some(limit) = limit else {
                 return Ok((candidate, pieces));
             };
-            let fonts = mapped_fonts(&spec.fonts, &pieces);
-            let shaped = self.shape(spec, &candidate, fonts)?;
+            let shaped = self.shape_pieces(spec, &candidate, &pieces)?;
             if shaped.shape.content_widths().1 <= limit || keep == 0 {
                 return Ok((candidate, pieces));
             }
@@ -1221,8 +1267,7 @@ impl TypesetEngine {
         let mut keep = line_start + estimate_kept(&clusters[line_start..], budget, Cut::End);
         loop {
             let (candidate, pieces) = truncated(text, &clusters, keep, affix, Cut::End);
-            let fonts = mapped_fonts(&spec.fonts, &pieces);
-            let shaped = self.shape(spec, &candidate, fonts)?;
+            let shaped = self.shape_pieces(spec, &candidate, &pieces)?;
             let lines = self.layout(&shaped, Some(width), spec.align)?.line_count();
             if lines <= clamp || keep == 0 {
                 return Ok((shaped, pieces.into()));
@@ -1367,6 +1412,67 @@ fn shown_ranges(pieces: &[Piece], source: Range<usize>) -> Vec<Range<usize>> {
             }
         })
         .collect()
+}
+
+/// Normalize hard breaks and remove overrides equal to the inherited values.
+fn normalized_spans(
+    spans: &[ParagraphSpan],
+    breaks: &Breaks,
+    language: Option<TextLanguage>,
+    size: Pixels,
+) -> Arc<[ParagraphSpan]> {
+    let mut result = Vec::new();
+    for span in spans {
+        let range = breaks.to_normalized(span.range.start)..breaks.to_normalized(span.range.end);
+        let language = span.language.filter(|value| Some(*value) != language);
+        let font_size = span.font_size.filter(|value| *value != size);
+        if language.is_some() || font_size.is_some() {
+            push_span(
+                &mut result,
+                ParagraphSpan {
+                    range,
+                    language,
+                    font_size,
+                },
+            );
+        }
+    }
+    result.into()
+}
+
+/// Copy retained overrides to displayed bytes, including the affix's style anchor.
+fn mapped_spans(spans: &Arc<[ParagraphSpan]>, pieces: &[Piece]) -> Arc<[ParagraphSpan]> {
+    if spans.is_empty() {
+        return spans.clone();
+    }
+    let mut result = Vec::new();
+    for span in spans.iter() {
+        for range in shown_ranges(pieces, span.range.clone()) {
+            push_span(
+                &mut result,
+                ParagraphSpan {
+                    range,
+                    ..span.clone()
+                },
+            );
+        }
+    }
+    result.into()
+}
+
+fn push_span(spans: &mut Vec<ParagraphSpan>, span: ParagraphSpan) {
+    if span.range.is_empty() {
+        return;
+    }
+    if let Some(last) = spans.last_mut()
+        && last.range.end == span.range.start
+        && last.language == span.language
+        && last.font_size == span.font_size
+    {
+        last.range.end = span.range.end;
+    } else {
+        spans.push(span);
+    }
 }
 
 /// The font covering an untruncated index.

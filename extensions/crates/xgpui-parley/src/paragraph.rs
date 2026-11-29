@@ -27,6 +27,8 @@ pub struct ParagraphLayout {
     font_size: Pixels,
     width: Pixels,
     runs: Vec<ShapedRun>,
+    /// Sizes through the last run with an override. Uniform layouts allocate nothing.
+    run_sizes: Vec<Pixels>,
 }
 
 impl ParagraphShape {
@@ -111,6 +113,7 @@ impl ParagraphShape {
         let width = break_width.unwrap_or(px(layout.width()));
         crate::validate_layout_geometry(&layout)?;
         let mut runs = Vec::new();
+        let mut run_sizes = Vec::new();
         for line in layout.lines().filter(|_| !self.source.is_empty()) {
             for item in line.items() {
                 let parley::PositionedLayoutItem::GlyphRun(item) = item else {
@@ -156,6 +159,10 @@ impl ParagraphShape {
                     glyphs.len() == glyph_count && indices.next().is_none(),
                     "split style clusters are unsupported"
                 );
+                if px(run.font_size()) != self.font_size {
+                    run_sizes.resize(runs.len(), self.font_size);
+                    run_sizes.push(px(run.font_size()));
+                }
                 runs.push(ShapedRun { font_id, glyphs });
             }
         }
@@ -166,6 +173,7 @@ impl ParagraphShape {
             font_size: self.font_size,
             width,
             runs,
+            run_sizes,
         })
     }
 }
@@ -284,6 +292,13 @@ impl gpui::PlatformParagraphLayout for ParagraphLayout {
     }
     fn font_size(&self) -> Pixels {
         self.font_size
+    }
+
+    fn font_size_for_run(&self, run_index: usize) -> Pixels {
+        self.run_sizes
+            .get(run_index)
+            .copied()
+            .unwrap_or(self.font_size)
     }
     fn size(&self) -> gpui::Size<Pixels> {
         size(self.width, px(self.layout.height()))

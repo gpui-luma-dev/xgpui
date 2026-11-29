@@ -51,6 +51,9 @@ fn line_starts(layout: &dyn PlatformParagraphLayout) -> Vec<usize> {
 fn wraps_at_spaces_with_trailing_space_hanging() {
     // "aaa bbb ccc" is 66px; at 45px "aaa bbb " fits (42px without its space).
     let layout = layout("aaa bbb ccc", 45.0);
+    for index in 0..layout.runs().len() {
+        assert_eq!(layout.font_size_for_run(index), SIZE);
+    }
     assert_eq!(layout.size(), size(px(45.0), px(2.0 * LINE)));
     assert_eq!(line_starts(&*layout), vec![0, 8]);
     let c = layout

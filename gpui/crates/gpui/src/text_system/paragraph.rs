@@ -82,8 +82,12 @@ pub trait PlatformParagraphShape: Send + Sync {
 pub trait PlatformParagraphLayout: Send + Sync {
     /// Original unmodified source.
     fn source(&self) -> &str;
-    /// Logical font size shared by every run in this initial interface.
+    /// Default logical font size.
     fn font_size(&self) -> Pixels;
+    /// Logical glyph size for a visual run in `runs()`, indexed in paint order.
+    fn font_size_for_run(&self, _run_index: usize) -> Pixels {
+        self.font_size()
+    }
     /// Paragraph layout size, including its allocated wrapping width.
     fn size(&self) -> Size<Pixels>;
     /// Resolved faces/glyphs in visual paint order; never requested descriptor IDs.
@@ -122,10 +126,10 @@ pub fn paint_paragraph(
     window: &mut Window,
 ) -> Result<()> {
     let mask = window.content_mask().bounds;
-    let font_size = layout.font_size();
     window.paint_layer(Bounds::new(origin, layout.size()), |window| {
         let text_system = window.text_system().clone();
-        for run in layout.runs() {
+        for (index, run) in layout.runs().iter().enumerate() {
+            let font_size = layout.font_size_for_run(index);
             // How far any glyph of this font can reach from its origin.
             let bounds = text_system.bounding_box(run.font_id, font_size);
             let reach = [bounds.left(), bounds.right(), bounds.top(), bounds.bottom()]

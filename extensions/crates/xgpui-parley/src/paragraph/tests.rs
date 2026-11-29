@@ -304,6 +304,51 @@ fn visual_glyph_records_preserve_parley_positions_and_cluster_indices() -> Resul
 }
 
 #[test]
+fn paragraph_painter_rasterizes_at_the_visual_run_size() -> Result<()> {
+    use gpui::{TestAppContext, TestDispatcher, canvas, paint_paragraph, prelude::*, size};
+    let backend = Arc::new(backend()?);
+    let mut cx =
+        TestAppContext::build_with_text_system(TestDispatcher::new(0), None, backend.clone());
+    let visual = cx.add_empty_window();
+    let runs = runs(&backend, "X")?;
+    let large = [crate::ParagraphSpan {
+        range: 0..1,
+        font_size: Some(px(32.)),
+        language: None,
+    }];
+    let mut counts = Vec::new();
+    for (base, spans) in [(32., &[][..]), (16., &large[..]), (16., &[][..])] {
+        let layout = backend
+            .prepare_paragraph_with_spans("X", px(base), &runs, Default::default(), spans)?
+            .layout(px(90.))?;
+        // Pin the glyph origin so the atlas key differs only by raster size.
+        let glyph = layout.runs()[0].glyphs[0].position;
+        visual.draw(point(px(30.), px(40.)), size(px(90.), px(90.)), |_, _| {
+            canvas(
+                move |_, _, _| layout,
+                move |bounds, layout, window, _| {
+                    paint_paragraph(&layout, bounds.origin - glyph, |_| gpui::black(), window)
+                        .unwrap();
+                },
+            )
+            .size_full()
+        });
+        counts.push(
+            backend
+                .raster_calls
+                .load(std::sync::atomic::Ordering::Relaxed),
+        );
+    }
+    assert!(counts[0] > 0);
+    assert_eq!(
+        counts[1], counts[0],
+        "32px override reuses the 32px atlas entry"
+    );
+    assert!(counts[2] > counts[1], "16px needs a separate raster");
+    Ok(())
+}
+
+#[test]
 fn paragraph_paint_reuses_the_existing_atlas_across_repaints_and_colors() -> Result<()> {
     use gpui::{
         TestAppContext, TestDispatcher, VisualTestContext, canvas, paint_paragraph, prelude::*,

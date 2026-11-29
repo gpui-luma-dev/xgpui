@@ -91,7 +91,7 @@ not a union across BiDi fragments. Stale geometry is unavailable until repaint.
 
 ## Remaining work
 
-Per-run languages and font sizes; interactive ranges in
+Interactive ranges in
 `typeset()`; broader BiDi/UAX #14 conformance; paragraph
 conversion IMEs; Windows/Linux runtime and accessibility validation. Inline
 widgets, vertical text, ellipsis and hyphenation remain outside
