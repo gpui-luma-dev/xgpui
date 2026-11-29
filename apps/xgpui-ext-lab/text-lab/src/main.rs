@@ -1,5 +1,6 @@
 //! Native and Parley comparison through the same GPUI application/rendering path.
 use xgpui_ext_lab::{LabApp, LabWindowTitle};
+mod alignment;
 mod axes;
 mod bidi;
 #[cfg(test)]
@@ -38,6 +39,8 @@ enum Workload {
     Compare,
     Scroll,
     Paragraph,
+    /// Compare logical paragraph alignments in both writing directions.
+    Alignment,
     /// Right-to-left labels, styled runs and GPUI paragraphs; same code on both backends.
     Bidi,
     /// Localization QA: one screen in several locales, checked after layout (#355).
@@ -77,11 +80,15 @@ struct Lab {
     input: Entity<input::TextInput>,
     scroll: Option<Entity<workload::ScrollLab>>,
     paragraph: Option<Entity<paragraph::ParagraphLab>>,
+    alignment: bool,
     bidi: Option<Entity<bidi::BidiLab>>,
     l10n: Option<Entity<l10n::L10nLab>>,
 }
 impl Render for Lab {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        if self.alignment {
+            return alignment::demo();
+        }
         if let Some(bidi) = &self.bidi {
             return div().id("bidi-lab-root").size_full().child(bidi.clone());
         }
@@ -161,7 +168,7 @@ impl Render for Lab {
 
 fn main() -> Result<()> {
     let mut options = Options::parse();
-    if options.workload == Workload::Paragraph {
+    if matches!(options.workload, Workload::Paragraph | Workload::Alignment) {
         ensure!(
             options.backend != Backend::Native,
             "this view drives Parley's extension APIs (typeset, explicit options); use --backend parley, or --workload bidi for GPUI paragraphs on native"
@@ -218,7 +225,7 @@ fn main() -> Result<()> {
             }
             if matches!(
                 options.workload,
-                Workload::Paragraph | Workload::Bidi | Workload::L10n
+                Workload::Paragraph | Workload::Alignment | Workload::Bidi | Workload::L10n
             ) {
                 for data in paragraph::FONTS {
                     fonts
@@ -363,6 +370,13 @@ fn main() -> Result<()> {
         return Ok(());
     }
     app.run(move |cx| {
+        let alignment = options.workload == Workload::Alignment;
+        if alignment {
+            xgpui_parley::typeset::install(
+                parley_backend.clone().expect("alignment uses Parley"),
+                cx,
+            );
+        }
         input::bind_keys(cx);
         // Wayland does not expose a primary display; use an available output.
         let display = cx
@@ -425,7 +439,7 @@ fn main() -> Result<()> {
                         )
                     }))
                 } else {
-                    if paragraph.is_none() && bidi.is_none() && l10n.is_none() {
+                    if !alignment && paragraph.is_none() && bidi.is_none() && l10n.is_none() {
                         window.focus(&input.focus_handle(cx), cx);
                     }
                     None
@@ -436,6 +450,7 @@ fn main() -> Result<()> {
                     input,
                     scroll,
                     paragraph,
+                    alignment,
                     bidi,
                     l10n,
                     name,
@@ -475,6 +490,7 @@ fn launch_pair(options: &Options) -> Result<()> {
                 Workload::Compare => "compare",
                 Workload::Scroll => "scroll",
                 Workload::Paragraph => "paragraph",
+                Workload::Alignment => "alignment",
                 Workload::Bidi => "bidi",
                 Workload::L10n => "l10n",
             },

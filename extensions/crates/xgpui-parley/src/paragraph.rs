@@ -1,9 +1,10 @@
 //! Parley paragraph shaping, visual glyph conversion and interaction geometry.
+use crate::ParagraphAlignment;
 use anyhow::{Result, ensure};
 use gpui::{Bounds, FontId, GlyphId, Pixels, Point, ShapedGlyph, ShapedRun, point, px, size};
 pub use gpui::{ParagraphPosition as TextPosition, VisualDirection};
 use parley::{
-    Alignment, AlignmentOptions, BoundingBox, Layout,
+    AlignmentOptions, BoundingBox, Layout,
     editing::{Cursor, Selection},
     layout::Affinity,
 };
@@ -50,7 +51,7 @@ impl ParagraphShape {
     /// Width must be finite and nonnegative. Zero preserves content with a zero
     /// available width; unbreakable glyphs may overflow, as at other narrow widths.
     pub fn layout(&self, width: Pixels) -> Result<ParagraphLayout> {
-        self.layout_with(Some(width), Alignment::Start)
+        self.layout_with_alignment(Some(width), ParagraphAlignment::Start)
     }
 
     /// Narrowest width (every soft break taken) and widest single-line width.
@@ -89,13 +90,14 @@ impl ParagraphShape {
         clusters
     }
 
-    /// Reflow with an optional break width. Without one, lines break only at hard
-    /// breaks and Parley aligns each line within the widest line; callers then
-    /// place that block inside their own bounds.
-    pub(crate) fn layout_with(
+    /// Reflow this shape at a finite, nonnegative width with explicit alignment.
+    /// With `None`, only hard breaks apply and each line aligns within the
+    /// widest line. Justification uses logical start on hard breaks and on the
+    /// final line. The returned layout owns the resulting glyph and hit geometry.
+    pub fn layout_with_alignment(
         &self,
         break_width: Option<Pixels>,
-        alignment: Alignment,
+        alignment: ParagraphAlignment,
     ) -> Result<ParagraphLayout> {
         if let Some(width) = break_width {
             ensure!(
@@ -105,7 +107,7 @@ impl ParagraphShape {
         }
         let mut layout = self.layout.clone();
         layout.break_all_lines(break_width.map(f32::from));
-        layout.align(alignment, AlignmentOptions::default());
+        layout.align(alignment.parley(), AlignmentOptions::default());
         let width = break_width.unwrap_or(px(layout.width()));
         crate::validate_layout_geometry(&layout)?;
         let mut runs = Vec::new();

@@ -1,6 +1,31 @@
-//! Paragraph-wide shaping options. Direction is GPUI's; language and line height
-//! are this extension's.
+//! Paragraph shaping options and reflow alignment for the Parley extension.
 use anyhow::{Context, Result};
+
+/// Horizontal alignment applied when a shaped paragraph is laid out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ParagraphAlignment {
+    /// Align to the start edge in the paragraph's base direction.
+    #[default]
+    Start,
+    /// Center each line.
+    Center,
+    /// Align to the end edge in the paragraph's base direction.
+    End,
+    /// Distribute spare width on soft-wrapped lines. Final lines and lines
+    /// ending in a hard break use logical start. Unbounded text uses start.
+    Justify,
+}
+
+impl ParagraphAlignment {
+    pub(crate) fn parley(self) -> parley::Alignment {
+        match self {
+            Self::Start => parley::Alignment::Start,
+            Self::Center => parley::Alignment::Center,
+            Self::End => parley::Alignment::End,
+            Self::Justify => parley::Alignment::Justify,
+        }
+    }
+}
 
 /// Paragraph-wide options that affect shaping and line breaking.
 ///
