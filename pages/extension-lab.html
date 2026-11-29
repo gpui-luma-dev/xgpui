@@ -94,12 +94,15 @@ just canvas --mandelbrot
 Metal compute for shallow views on supported macOS wide-SDR hosts and CPU
 refinement for deep views. See the <a href="canvas.html">canvas guide</a>.</p>
 <h3 id="curve-lab">Curve lab</h3>
-<p>Open the six <a href="curve.html">xgpui-curve</a> panels: mesh lattice, spine inspector, node editor,
-series curves, functions and easing, and shapes and strokes. Wheel or pinch zooms; two-finger
+<p>Open the nine <a href="curve.html">xgpui-curve</a> panels: mesh lattice, spine inspector, node editor,
+series curves, functions and easing, shapes and strokes, zeta mapping, stroke picking and contour frames. Wheel or pinch zooms; two-finger
 scroll or a drag on empty space pans:</p>
 <pre><code class="language-sh">just curve
 just curve spine
+just curve stroke-picking
+just curve contour-frames
 </code></pre>
+<p><code>stroke-picking</code> compares the painted stroke with its bounds and pointer hit test, all from one shared footprint. It toggles dashes, variable width, nonuniform scale, and widths in model units or logical pixels. <code>contour-frames</code> draws tangent arrows and normal ticks on open, closed and disconnected paths. It places them by distance, count or spacing, with a start offset and continuous or per-contour policy.</p>
 <h4 id="zeta-lab-tools">Zeta lab tools</h4>
 <dl>
 <dt><code>just curve zeta-capture</code></dt>
