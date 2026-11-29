@@ -2,12 +2,12 @@
 //!
 //! The element inherits GPUI's text style (font, size, line height, color,
 //! `white_space`, `text_overflow`, `line_clamp`, `text_align`, decorations) and
-//! adds explicit base direction and content language. Styled ranges use GPUI's
+//! adds explicit alignment, base direction and content language. Styled ranges use GPUI's
 //! own model: `with_highlights` and `with_runs`, as on `StyledText`. It takes part in layout through
 //! `Window::request_measured_layout`, paints through GPUI's glyph atlas, and
 //! needs no GPUI core API. Without an installed engine it renders as plain GPUI
 //! text, so components can use it unconditionally.
-use crate::{ParagraphLayout, ParagraphOptions, ParagraphShape, ParleyTextSystem};
+use crate::{ParagraphAlignment, ParagraphLayout, ParagraphOptions, ParagraphShape, ParleyTextSystem};
 use crate::{TextDirection, TextLanguage};
 use anyhow::{Context as _, Result};
 use gpui::{
@@ -17,7 +17,6 @@ use gpui::{
     TextAlign, TextOverflow, TextRun, TextStyle, UnderlineStyle, WhiteSpace, Window, fill, point,
     px, size,
 };
-use parley::Alignment;
 use std::{cell::RefCell, collections::HashMap, hash::Hash, ops::Range, rc::Rc, sync::Arc};
 
 mod selection;
@@ -39,6 +38,7 @@ pub fn typeset(text: impl Into<SharedString>) -> Typeset {
     Typeset {
         id: None,
         selectable: false,
+        alignment: None,
         text: text.into(),
         direction: TextDirection::Auto,
         language: None,
@@ -51,6 +51,7 @@ pub fn typeset(text: impl Into<SharedString>) -> Typeset {
 pub struct Typeset {
     id: Option<ElementId>,
     selectable: bool,
+    alignment: Option<ParagraphAlignment>,
     text: SharedString,
     direction: TextDirection,
     language: Option<TextLanguage>,
@@ -84,6 +85,12 @@ impl Typeset {
     /// properties on the containing control instead.
     pub fn with_id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = Some(id.into());
+        self
+    }
+
+    /// Override inherited GPUI text alignment when using the Parley engine.
+    pub fn alignment(mut self, alignment: ParagraphAlignment) -> Self {
+        self.alignment = Some(alignment);
         self
     }
 
@@ -255,7 +262,7 @@ impl Element for Typeset {
                 white_space: style.white_space,
                 text_overflow: style.text_overflow.as_ref(),
                 line_clamp: style.line_clamp,
-                text_align: style.text_align,
+                alignment: self.alignment.unwrap_or_else(|| style.text_align.into()),
             },
             self.direction,
             self.language,
@@ -362,7 +369,7 @@ pub(crate) struct SpecStyle<'a> {
     pub white_space: WhiteSpace,
     pub text_overflow: Option<&'a TextOverflow>,
     pub line_clamp: Option<usize>,
-    pub text_align: TextAlign,
+    pub alignment: ParagraphAlignment,
 }
 
 /// The shaping spec and paint runs for `text` styled by `source_runs`, plus
@@ -410,7 +417,7 @@ pub(crate) fn build_spec(
         wrap: style.white_space == WhiteSpace::Normal,
         overflow: style.text_overflow.map(OverflowKey::from),
         line_clamp: style.line_clamp.filter(|lines| *lines > 0),
-        align: AlignKey::from(style.text_align),
+        align: style.alignment,
     };
     (spec, paint_runs, breaks)
 }
@@ -725,7 +732,7 @@ pub(crate) struct TypesetSpec {
     pub wrap: bool,
     pub overflow: Option<OverflowKey>,
     pub line_clamp: Option<usize>,
-    pub align: AlignKey,
+    pub align: ParagraphAlignment,
 }
 
 /// `TextOverflow` with `Hash`, for cache keys.
@@ -756,14 +763,7 @@ impl From<&TextOverflow> for OverflowKey {
 
 /// Direction-aware alignment. GPUI's default `TextAlign::Left` means "natural",
 /// so `Left`/`Right` map to start/end and mirror for right-to-left text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum AlignKey {
-    Start,
-    Center,
-    End,
-}
-
-impl From<TextAlign> for AlignKey {
+impl From<TextAlign> for ParagraphAlignment {
     fn from(align: TextAlign) -> Self {
         match align {
             TextAlign::Left => Self::Start,
@@ -773,20 +773,12 @@ impl From<TextAlign> for AlignKey {
     }
 }
 
-impl AlignKey {
-    fn parley(self) -> Alignment {
-        match self {
-            Self::Start => Alignment::Start,
-            Self::Center => Alignment::Center,
-            Self::End => Alignment::End,
-        }
-    }
-
+impl ParagraphAlignment {
     /// Horizontal offset for an unbroken line given the free space beside it.
     fn offset(self, free: Pixels, rtl: bool) -> Pixels {
         match (self, rtl) {
-            (Self::Start, false) | (Self::End, true) => px(0.0),
-            (Self::Start, true) | (Self::End, false) => free,
+            (Self::Start | Self::Justify, false) | (Self::End, true) => px(0.0),
+            (Self::Start | Self::Justify, true) | (Self::End, false) => free,
             (Self::Center, _) => free / 2.0,
         }
     }
@@ -808,7 +800,7 @@ pub(crate) struct Fitted {
     pub pieces: Arc<[Piece]>,
     pub size: Size<Pixels>,
     pub wrap: bool,
-    pub align: AlignKey,
+    pub align: ParagraphAlignment,
     pub line_clamp: Option<usize>,
 }
 
@@ -878,7 +870,7 @@ struct Caches {
     /// Backend font generation the entries were computed under.
     generation: u64,
     shapes: Lru<ShapeKey, Shaped>,
-    layouts: Lru<(ShapeKey, Option<Pixels>, AlignKey), Arc<ParagraphLayout>>,
+    layouts: Lru<(ShapeKey, Option<Pixels>, ParagraphAlignment), Arc<ParagraphLayout>>,
     fits: Lru<(TypesetSpec, Option<Pixels>, Option<Pixels>, SpaceKey), Fitted>,
 }
 
@@ -957,13 +949,13 @@ impl TypesetEngine {
         &self,
         shaped: &Shaped,
         break_width: Option<Pixels>,
-        align: AlignKey,
+        align: ParagraphAlignment,
     ) -> Result<Arc<ParagraphLayout>> {
         let key = (shaped.key.clone(), break_width, align);
         if let Some(layout) = self.caches().layouts.get(&key) {
             return Ok(layout);
         }
-        let layout = Arc::new(shaped.shape.layout_with(break_width, align.parley())?);
+        let layout = Arc::new(shaped.shape.layout_with_alignment(break_width, align)?);
         self.caches().layouts.insert(key, layout.clone());
         Ok(layout)
     }

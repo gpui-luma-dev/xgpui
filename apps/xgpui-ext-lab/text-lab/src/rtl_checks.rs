@@ -36,6 +36,41 @@ fn native() -> Arc<dyn PlatformTextSystem> {
     backend
 }
 
+#[test]
+fn alignment_demo_reflows_both_columns_on_resize() {
+    struct Demo;
+    impl gpui::Render for Demo {
+        fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            super::alignment::demo()
+        }
+    }
+    let engine = parley();
+    let mut cx =
+        TestAppContext::build_with_text_system(TestDispatcher::new(0), None, engine.clone());
+    cx.update(|cx| xgpui_parley::typeset::install(engine, cx));
+    let (_, visual) = cx.add_window_view(|_, _| Demo);
+    let mut heights = Vec::new();
+    for width in [580., 330.] {
+        visual.simulate_resize(size(px(width), px(1600.)));
+        for (left, right) in [
+            ("Start-English", "Start-Hebrew"),
+            ("Center-English", "Center-Hebrew"),
+            ("End-English", "End-Hebrew"),
+            ("Justify-English", "Justify-Hebrew"),
+        ] {
+            let english = visual.debug_bounds(left).unwrap();
+            let hebrew = visual.debug_bounds(right).unwrap();
+            assert_eq!(english.size, hebrew.size);
+            assert!(english.right() < hebrew.left() && hebrew.right() <= px(width));
+        }
+        heights.push(visual.debug_bounds("Justify-English").unwrap().size.height);
+    }
+    assert!(
+        heights[1] > heights[0],
+        "narrower samples should wrap: {heights:?}"
+    );
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn native_flat_hebrew_label_hit_testing() {

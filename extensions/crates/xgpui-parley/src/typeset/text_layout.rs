@@ -125,7 +125,7 @@ impl TextLayoutProvider for ParleyTextLayout {
                 white_space: request.white_space,
                 text_overflow: request.text_overflow.as_ref(),
                 line_clamp: request.line_clamp,
-                text_align: request.text_align,
+                alignment: request.text_align.into(),
             },
             TextDirection::Auto,
             None,

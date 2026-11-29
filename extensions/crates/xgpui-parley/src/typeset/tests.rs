@@ -61,7 +61,7 @@ impl Fixture {
             wrap: true,
             overflow: None,
             line_clamp: None,
-            align: AlignKey::Start,
+            align: ParagraphAlignment::Start,
         }
     }
 
@@ -269,10 +269,10 @@ fn rtl_truncation_shows_the_ellipsis_on_the_left_and_aligns_to_the_right() {
         .fold(px(f32::MAX), Pixels::min);
     assert!(ellipsis_x < others_x, "logical end is the visual left");
     // Start alignment places an unbroken RTL line at the right edge.
-    assert_eq!(AlignKey::Start.offset(px(30.0), true), px(30.0));
-    assert_eq!(AlignKey::Start.offset(px(30.0), false), px(0.0));
-    assert_eq!(AlignKey::End.offset(px(30.0), true), px(0.0));
-    assert_eq!(AlignKey::Center.offset(px(30.0), true), px(15.0));
+    assert_eq!(ParagraphAlignment::Start.offset(px(30.0), true), px(30.0));
+    assert_eq!(ParagraphAlignment::Start.offset(px(30.0), false), px(0.0));
+    assert_eq!(ParagraphAlignment::End.offset(px(30.0), true), px(0.0));
+    assert_eq!(ParagraphAlignment::Center.offset(px(30.0), true), px(15.0));
 }
 
 #[test]
@@ -459,7 +459,7 @@ fn unbroken_rtl_text_is_placed_at_the_right_edge() {
     let first_x = layout.runs()[0].glyphs[0].position.x;
     assert!(first_x < px(1.0));
     let free = width - layout.content_width();
-    assert_eq!(AlignKey::Start.offset(free, true), free);
+    assert_eq!(ParagraphAlignment::Start.offset(free, true), free);
     assert!(free > px(150.0));
 }
 
@@ -905,6 +905,136 @@ fn line_extents(layout: &ParagraphLayout) -> Vec<(f32, f32)> {
 }
 
 #[test]
+fn justify_expands_soft_lines_and_preserves_hard_and_final_lines() {
+    let fixture = Fixture::new();
+    let width = px(137.);
+    for text in [
+        "one two three four five six seven eight nine\u{2028}ten",
+        "אחת שתיים שלוש ארבע חמש שש שבע שמונה תשע\u{2028}עשר",
+    ] {
+        let spec = fixture.spec(text);
+        let shaped = fixture.fit(&spec, AvailableSpace::Definite(width)).shaped;
+        let shape_calls = fixture.shape_calls();
+        let start = shaped.shape.layout(width).unwrap();
+        let justified = fixture
+            .engine
+            .layout(&shaped, Some(width), ParagraphAlignment::Justify)
+            .unwrap();
+        let glyphs = |layout: &ParagraphLayout, range: Range<usize>| {
+            layout
+                .runs()
+                .iter()
+                .flat_map(|run| &run.glyphs)
+                .filter(|glyph| range.contains(&glyph.index))
+                .map(|glyph| (glyph.index, glyph.position.x))
+                .collect::<Vec<_>>()
+        };
+        let lines: Vec<_> = start
+            .parley_layout()
+            .lines()
+            .map(|line| line.text_range())
+            .collect();
+        assert!(lines.len() >= 3);
+        assert_eq!(
+            lines,
+            justified
+                .parley_layout()
+                .lines()
+                .map(|line| line.text_range())
+                .collect::<Vec<_>>()
+        );
+        let first = lines[0].clone();
+        let visible = first.start..first.start + text[first].trim_end().len();
+        let natural = glyphs(&start, visible.clone());
+        let spread = glyphs(&justified, visible);
+        let span = |g: &[(usize, Pixels)]| g.last().unwrap().1 - g.first().unwrap().1;
+        assert!(
+            span(&spread) > span(&natural) + px(1.),
+            "{text}: {natural:?} -> {spread:?}"
+        );
+        let space = text.find(' ').unwrap();
+        let space_bounds = |layout: &ParagraphLayout| {
+            let at = |byte_index, affinity| ParagraphPosition {
+                byte_index,
+                affinity,
+            };
+            layout
+                .selection_bounds(
+                    at(space, TextAffinity::Downstream),
+                    at(space + 1, TextAffinity::Upstream),
+                )
+                .unwrap()[0]
+        };
+        let expanded = space_bounds(&justified);
+        assert!(expanded.size.width > space_bounds(&start).size.width);
+        let hit = justified.hit_test(expanded.center()).unwrap().byte_index;
+        assert!(hit == space || hit == space + 1);
+        for range in &lines[lines.len() - 2..] {
+            assert_eq!(
+                glyphs(&justified, range.clone()),
+                glyphs(&start, range.clone())
+            );
+        }
+        let unbounded = |alignment| shaped.shape.layout_with_alignment(None, alignment).unwrap();
+        assert_eq!(
+            glyphs(&unbounded(ParagraphAlignment::Justify), 0..text.len()),
+            glyphs(&unbounded(ParagraphAlignment::Start), 0..text.len())
+        );
+        let again = fixture
+            .engine
+            .layout(&shaped, Some(width), ParagraphAlignment::Justify)
+            .unwrap();
+        assert!(Arc::ptr_eq(&again, &justified));
+        assert_eq!(fixture.shape_calls(), shape_calls);
+    }
+}
+
+#[test]
+fn typeset_alignment_overrides_inherited_alignment_without_reshaping() {
+    let parley = backend();
+    let mut cx =
+        TestAppContext::build_with_text_system(TestDispatcher::new(0), None, parley.clone());
+    cx.update(|cx| install(parley, cx));
+    let visual = cx.add_empty_window();
+    let draw = |visual: &mut VisualTestContext, alignment: Option<ParagraphAlignment>| {
+        visual.draw(gpui::Point::default(), size(px(150.), px(100.)), |_, _| {
+            let mut label = typeset(FOX);
+            if let Some(alignment) = alignment {
+                label = label.alignment(alignment);
+            }
+            div().font(font()).text_center().child(label)
+        });
+    };
+    draw(visual, None);
+    let shape_count = visual.update(|_, cx| {
+        let engine = cx.global::<TypesetEngine>();
+        assert!(!engine.caches().layouts.entries.is_empty());
+        assert!(
+            engine
+                .caches()
+                .layouts
+                .entries
+                .keys()
+                .all(|(_, _, a)| *a == ParagraphAlignment::Center)
+        );
+        engine.parley.shape_calls()
+    });
+    draw(visual, Some(ParagraphAlignment::Justify));
+    visual.update(|_, cx| {
+        let engine = cx.global::<TypesetEngine>();
+        assert!(
+            engine
+                .caches()
+                .layouts
+                .entries
+                .keys()
+                .any(|(_, _, a)| *a == ParagraphAlignment::Justify)
+        );
+        assert_eq!(engine.parley.shape_calls(), shape_count);
+    });
+}
+
+#[test]
 fn unwrapped_lines_align_individually() {
     let fixture = Fixture::new();
     let layout_for = |text: &str, align, direction| {
@@ -921,7 +1051,7 @@ fn unwrapped_lines_align_individually() {
 
     let centered = layout_for(
         "long heading\u{2028}x",
-        AlignKey::Center,
+        ParagraphAlignment::Center,
         TextDirection::Auto,
     );
     let width = f32::from(centered.content_width());
@@ -933,7 +1063,7 @@ fn unwrapped_lines_align_individually() {
 
     let rtl = layout_for(
         "שלום עולם ארוך\u{2028}אב",
-        AlignKey::Start,
+        ParagraphAlignment::Start,
         TextDirection::RightToLeft,
     );
     let width = f32::from(rtl.content_width());
@@ -942,7 +1072,7 @@ fn unwrapped_lines_align_individually() {
         assert!(close(offset + advance, width), "right edge: {lines:?}");
     }
 
-    let ltr_end = layout_for("long heading\u{2028}x", AlignKey::End, TextDirection::Auto);
+    let ltr_end = layout_for("long heading\u{2028}x", ParagraphAlignment::End, TextDirection::Auto);
     let width = f32::from(ltr_end.content_width());
     for (offset, advance) in line_extents(&ltr_end) {
         assert!(close(offset + advance, width));
@@ -950,7 +1080,7 @@ fn unwrapped_lines_align_individually() {
     // Start-aligned left-to-right lines share the left edge.
     let ltr = layout_for(
         "long heading\u{2028}x",
-        AlignKey::Start,
+        ParagraphAlignment::Start,
         TextDirection::Auto,
     );
     assert!(

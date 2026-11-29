@@ -112,6 +112,15 @@ It inherits the parent's text style: font, size, line height, color,
 `.direction(..)`/`.rtl()`/`.ltr()` and `.language(..)`. `.with_id(..)` exposes it
 to screen readers as a label, as with `gpui::Text`.
 
+With Parley installed, `.alignment(ParagraphAlignment::Justify)` overrides
+inherited alignment. The four choices are logical start, center, logical end
+and justify. Justification distributes spare width across soft-wrapped lines.
+The final line and lines ending at a hard break use logical start. At unbounded
+width, justify also uses logical start. A caller that already holds a shape can
+use `shape.layout_with_alignment(Some(width), alignment)`, or `None` for
+unbounded width. Alignment changes reuse shaping. Existing `ParagraphOptions`
+struct literals and `shape.layout(width)` calls remain source-compatible.
+
 - **Sizing:** wrapping text reports Parley's min-content and max-content widths
   to layout, so it can shrink to its longest word in flex layouts (native GPUI
   text reports its single-line width for both).
