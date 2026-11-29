@@ -91,11 +91,10 @@ fn shade(input: ShaderInput, p: Parameters) -> vec4<f32> {
             let ellipse = max(vec2(0.000001), vec2(radius)-reduced);
             inner = (length(rounded/ellipse)-1.) * (ellipse.x+ellipse.y) * -0.5;
         }
-        // Native quad interpolation fades both RGB and alpha against a
-        // transparent background at the inner edge. Preserve that effective
-        // coverage without changing the existing GPUI border contract.
+        // Native quads scale the border alpha by inner-edge coverage once and
+        // composite it over the background (GPUI 1.30.2). Match that coverage.
         let inner_coverage = clamp(0.5-inner*input.scale_factor, 0., 1.);
-        coverage *= inner_coverage * inner_coverage;
+        coverage *= inner_coverage;
     }
     let color = brush_color(input, p);
     return vec4(color.rgb, color.a * coverage);
