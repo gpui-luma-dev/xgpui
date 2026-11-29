@@ -123,6 +123,14 @@ impl ParagraphShape {
             .lines()
             .filter(|_| !self.source.is_empty() || !self.icons.is_empty())
         {
+            // A style boundary can split one font run into several positioned
+            // glyph runs. Consume their source indices once in visual order.
+            let mut indices = line.runs().flat_map(|run| {
+                run.visual_clusters().flat_map(|cluster| {
+                    let index = cluster.text_range().start;
+                    cluster.glyphs().map(move |_| index)
+                })
+            });
             for item in line.items() {
                 let item = match item {
                     parley::PositionedLayoutItem::GlyphRun(item) => item,
@@ -157,10 +165,6 @@ impl ParagraphShape {
                 // backends; Unicode emoji presentation alone does not imply color.
                 let color =
                     crate::raster::color::ColorProbe::new(run.font().data.data(), run.font().index);
-                let mut indices = run.visual_clusters().flat_map(|cluster| {
-                    let index = cluster.text_range().start;
-                    cluster.glyphs().map(move |_| index)
-                });
                 let glyph_count = item.glyphs().count();
                 let mut glyphs = Vec::with_capacity(glyph_count);
                 for (glyph, index) in item.positioned_glyphs().zip(indices.by_ref()) {
@@ -176,11 +180,9 @@ impl ParagraphShape {
                         is_emoji,
                     });
                 }
-                // zip stops at the shorter iterator. Check both sides so split
-                // style clusters still fail instead of silently dropping glyphs.
                 ensure!(
-                    glyphs.len() == glyph_count && indices.next().is_none(),
-                    "split style clusters are unsupported"
+                    glyphs.len() == glyph_count,
+                    "missing paragraph glyph indices"
                 );
                 if px(run.font_size()) != self.font_size {
                     run_sizes.resize(runs.len(), self.font_size);
@@ -188,6 +190,10 @@ impl ParagraphShape {
                 }
                 runs.push(ShapedRun { font_id, glyphs });
             }
+            ensure!(
+                indices.next().is_none(),
+                "unconsumed paragraph glyph indices"
+            );
         }
         Ok(ParagraphLayout {
             source: self.source.clone(),

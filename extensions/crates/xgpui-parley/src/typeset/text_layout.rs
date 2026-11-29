@@ -69,6 +69,14 @@ pub(super) fn resolve_direction(policy: TextLayoutDirection, text: &str) -> Text
         TextLayoutDirection::AutoOr(fallback) => fallback,
     };
 
+    if first_strong(text).is_some() {
+        TextDirection::Auto
+    } else {
+        fallback.into()
+    }
+}
+
+pub(super) fn first_strong(text: &str) -> Option<BaseDir> {
     // UAX #9 P2 skips strong characters inside directional isolates.
     let classes = CodePointMapData::<BidiClass>::new();
     let mut isolate_depth = 0;
@@ -78,15 +86,14 @@ pub(super) fn resolve_direction(policy: TextLayoutDirection, text: &str) -> Text
             | BidiClass::RightToLeftIsolate
             | BidiClass::FirstStrongIsolate => isolate_depth += 1,
             BidiClass::PopDirectionalIsolate if isolate_depth > 0 => isolate_depth -= 1,
-            BidiClass::LeftToRight | BidiClass::RightToLeft | BidiClass::ArabicLetter
-                if isolate_depth == 0 =>
-            {
-                return TextDirection::Auto;
+            BidiClass::LeftToRight if isolate_depth == 0 => return Some(BaseDir::Ltr),
+            BidiClass::RightToLeft | BidiClass::ArabicLetter if isolate_depth == 0 => {
+                return Some(BaseDir::Rtl);
             }
             _ => {}
         }
     }
-    fallback.into()
+    None
 }
 
 /// Lay out GPUI's plain text elements (`div().child("…")`, `StyledText` and
@@ -194,7 +201,7 @@ impl ProvidedTextLayout for Laid {
             paint_prepared(
                 prepared,
                 &self.runs,
-                &[],
+                Default::default(),
                 bounds,
                 Pass::Background,
                 window,
@@ -215,7 +222,7 @@ impl ProvidedTextLayout for Laid {
             paint_prepared(
                 prepared,
                 &self.runs,
-                &[],
+                Default::default(),
                 bounds,
                 Pass::Foreground,
                 window,

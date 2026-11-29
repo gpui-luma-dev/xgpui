@@ -21,6 +21,9 @@ use gpui::{
 };
 use std::{cell::RefCell, collections::HashMap, hash::Hash, ops::Range, rc::Rc, sync::Arc};
 
+mod badge;
+pub use badge::InlineBadge;
+pub(crate) use badge::badge_content;
 mod inline_icon;
 mod selection;
 pub use inline_icon::InlineIcon;
@@ -44,6 +47,7 @@ pub fn typeset(text: impl Into<SharedString>) -> Typeset {
         id: None,
         selectable: false,
         icons: Arc::default(),
+        badges: Arc::default(),
         alignment: None,
         text: text.into(),
         direction: TextDirection::Auto,
@@ -59,6 +63,7 @@ pub struct Typeset {
     id: Option<ElementId>,
     selectable: bool,
     icons: Arc<[InlineIcon]>,
+    badges: Arc<[InlineBadge]>,
     alignment: Option<ParagraphAlignment>,
     text: SharedString,
     direction: TextDirection,
@@ -79,6 +84,15 @@ enum Styling {
 }
 
 impl Typeset {
+    /// Display ordered, disjoint source ranges as padded, unbreakable badges.
+    /// Badge text participates in normal hit testing, selection, and copy.
+    pub fn with_inline_badges(mut self, badges: impl Into<Arc<[InlineBadge]>>) -> Result<Self> {
+        let badges = badges.into();
+        badge::validate(&self.text, &badges)?;
+        self.badges = badges;
+        Ok(self)
+    }
+
     /// Insert decorative icons at ordered UTF-8 boundaries. Multiple icons at a
     /// boundary retain their order. A hit on an icon maps to its insertion point.
     /// Plain-text fallback and clipboard output use the original text.
@@ -234,6 +248,7 @@ pub struct TypesetLayout {
     fitted: Rc<RefCell<Option<Fitted>>>,
     fallback: Option<AnyElement>,
     paint_runs: Arc<[PaintRun]>,
+    paint_badges: Vec<(Range<usize>, Hsla)>,
 }
 
 impl Element for Typeset {
@@ -265,18 +280,19 @@ impl Element for Typeset {
     ) -> (LayoutId, Self::RequestLayoutState) {
         let style = window.text_style();
         let fitted = Rc::new(RefCell::new(None));
-        let source_runs = self.source_runs(&style);
+        let mut source_runs = self.source_runs(&style);
         if !cx.has_global::<TypesetEngine>() {
             let mut fallback = gpui::StyledText::new(self.text.clone())
                 .with_runs(source_runs)
                 .into_any_element();
             let layout_id = fallback.request_layout(window, cx);
             let state = TypesetLayout {
-                breaks: Breaks(None),
+                breaks: Breaks::default(),
                 selection: None,
                 fitted,
                 fallback: Some(fallback),
                 paint_runs: Arc::new([]),
+                paint_badges: Vec::new(),
             };
             return (layout_id, state);
         }
@@ -286,8 +302,10 @@ impl Element for Typeset {
                 .line_height
                 .to_pixels(font_size.into(), window.rem_size()),
         );
-        let (mut spec, paint_runs, breaks) = build_spec(
-            &self.text,
+        let (display, badge_map) =
+            badge::BadgeMap::expand(&self.text, &self.badges, &mut source_runs);
+        let (mut spec, paint_runs, mut breaks) = build_spec(
+            &display,
             source_runs,
             SpecStyle {
                 font_size,
@@ -301,6 +319,23 @@ impl Element for Typeset {
             self.language,
             window,
         );
+        let mut paint_badges = Vec::new();
+        if !self.badges.is_empty() {
+            spec.badges = badge_map.normalized_ranges(&breaks);
+            paint_badges.extend(
+                spec.badges
+                    .iter()
+                    .cloned()
+                    .zip(self.badges.iter().map(|b| b.background)),
+            );
+            if self.direction == TextDirection::Auto {
+                // Added isolates must not hide the source’s first strong character.
+                if let Some(base) = text_layout::first_strong(&self.text) {
+                    spec.options.direction = base.into();
+                }
+            }
+            breaks.badges = badge_map;
+        }
         if !self.icons.is_empty() {
             spec.icons = inline_icon::normalize(&self.icons, &breaks);
         }
@@ -333,6 +368,7 @@ impl Element for Typeset {
             fitted,
             fallback: None,
             paint_runs,
+            paint_badges,
         };
         (layout_id, state)
     }
@@ -355,7 +391,13 @@ impl Element for Typeset {
         let prepared = prepare(engine, fitted.as_ref()?, bounds.size.width)?;
         if self.selectable {
             state.selection = Some(selection::Selection::prepaint(
-                id?, &self.text, &prepared, bounds, window, cx,
+                id?,
+                &self.text,
+                &prepared,
+                &state.breaks,
+                bounds,
+                window,
+                cx,
             ));
         }
         Some(prepared)
@@ -376,21 +418,25 @@ impl Element for Typeset {
             return;
         }
         if let Some(prepared) = prepaint.as_ref() {
+            let inline = InlinePaint {
+                icons: &self.icons,
+                badges: &state.paint_badges,
+            };
             if let Some(selection) = &state.selection {
                 paint_prepared(
                     prepared,
                     &state.paint_runs,
-                    &self.icons,
+                    inline,
                     bounds,
                     Pass::Background,
                     window,
                     cx,
                 );
-                selection.paint(prepared, &state.breaks, window);
+                selection.paint(prepared, window);
                 paint_prepared(
                     prepared,
                     &state.paint_runs,
-                    &self.icons,
+                    inline,
                     bounds,
                     Pass::Foreground,
                     window,
@@ -400,7 +446,7 @@ impl Element for Typeset {
                 paint_prepared(
                     prepared,
                     &state.paint_runs,
-                    &self.icons,
+                    inline,
                     bounds,
                     Pass::All,
                     window,
@@ -458,6 +504,7 @@ pub(crate) fn build_spec(
         fonts: fonts.into(),
         spans: Arc::default(),
         icons: Arc::default(),
+        badges: Arc::default(),
         font_size: style.font_size,
         line_height: style.line_height,
         options: ParagraphOptions {
@@ -510,11 +557,17 @@ pub(crate) enum Pass {
     All,
 }
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct InlinePaint<'a> {
+    icons: &'a [InlineIcon],
+    badges: &'a [(Range<usize>, Hsla)],
+}
+
 /// Paint prepared text in `bounds`, masked to a line clamp's visible lines.
 pub(crate) fn paint_prepared(
     prepared: &Prepared,
     runs: &[PaintRun],
-    icons: &[InlineIcon],
+    inline: InlinePaint<'_>,
     bounds: Bounds<Pixels>,
     pass: Pass,
     window: &mut Window,
@@ -526,6 +579,18 @@ pub(crate) fn paint_prepared(
     let paint = |window: &mut Window| {
         if pass != Pass::Foreground {
             paint_backgrounds(layout, runs, pieces, origin, window);
+            for (range, color) in inline.badges {
+                if let Some(shown) = badge::retained_range(pieces, range)
+                    && let Some(rect) = range_rects(layout, badge_content(&shown))
+                        .into_iter()
+                        .reduce(|a, b| a.union(&b))
+                {
+                    window.paint_quad(
+                        fill(Bounds::new(origin + rect.origin, rect.size), *color)
+                            .corner_radii(px(4.)),
+                    );
+                }
+            }
         }
         if pass != Pass::Background {
             let color_at = |index| run_at(runs, source_index(pieces, index)).color;
@@ -535,7 +600,7 @@ pub(crate) fn paint_prepared(
                 engine.parley.report_layout_error(&error);
             }
             for placed in &layout.icons {
-                let icon = &icons[placed.slot];
+                let icon = &inline.icons[placed.slot];
                 let bounds = Bounds::new(origin + placed.bounds.origin, placed.bounds.size);
                 let color = color_at(placed.index.min(layout.source().len().saturating_sub(1)));
                 if let Err(error) = window.paint_svg(
@@ -733,7 +798,7 @@ const LINE_SEPARATOR: char = '\u{2028}';
 /// `\r`. Run lengths follow the normalized text, and runs left empty are dropped.
 fn hard_breaks(text: &SharedString, runs: Vec<TextRun>) -> (SharedString, Vec<TextRun>, Breaks) {
     if !text.contains(['\n', '\r', '\u{2029}']) {
-        return (text.clone(), runs, Breaks(None));
+        return (text.clone(), runs, Breaks::default());
     }
     // Normalized offset at each source byte boundary that runs may use.
     let mut offsets = vec![0; text.len() + 1];
@@ -761,17 +826,27 @@ fn hard_breaks(text: &SharedString, runs: Vec<TextRun>) -> (SharedString, Vec<Te
             (run.len > 0).then_some(run)
         })
         .collect();
-    (normalized.into(), runs, Breaks(Some(offsets.into())))
+    (
+        normalized.into(),
+        runs,
+        Breaks {
+            hard: Some(offsets.into()),
+            ..Default::default()
+        },
+    )
 }
 
-/// Maps byte offsets between a text and its hard-break-normalized form: the
-/// normalized offset at each source byte boundary, or `None` when they match.
-#[derive(Clone, Debug)]
-pub(crate) struct Breaks(Option<Arc<[usize]>>);
+/// Maps byte offsets between original text, badge padding, and normalized hard breaks.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Breaks {
+    hard: Option<Arc<[usize]>>,
+    badges: badge::BadgeMap,
+}
 
 impl Breaks {
     pub fn to_normalized(&self, source: usize) -> usize {
-        match &self.0 {
+        let source = self.badges.to_display(source);
+        match &self.hard {
             Some(offsets) => offsets[source.min(offsets.len() - 1)],
             None => source,
         }
@@ -779,12 +854,13 @@ impl Breaks {
 
     /// The last source boundary at `normalized`, so a CRLF break maps past both bytes.
     pub fn to_source(&self, normalized: usize) -> usize {
-        match &self.0 {
+        let display = match &self.hard {
             Some(offsets) => offsets
                 .partition_point(|offset| *offset <= normalized)
                 .saturating_sub(1),
             None => normalized,
-        }
+        };
+        self.badges.to_source(display)
     }
 }
 
@@ -792,6 +868,7 @@ impl Breaks {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct TypesetSpec {
     pub icons: Arc<[IconBox]>,
+    pub badges: Arc<[Range<usize>]>,
     pub text: SharedString,
     /// Font runs covering `text`.
     pub fonts: Arc<[FontRun]>,
@@ -891,9 +968,15 @@ impl From<AvailableSpace> for SpaceKey {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct InlineGeometry {
+    pub(crate) badges: Arc<[Range<usize>]>,
+    pub(crate) icons: Arc<[IconBox]>,
+}
+
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct ShapeKey {
-    icons: Arc<[IconBox]>,
+    inline: InlineGeometry,
     spans: Arc<[ParagraphSpan]>,
     text: SharedString,
     fonts: Arc<[FontRun]>,
@@ -994,10 +1077,10 @@ impl TypesetEngine {
         text: &str,
         fonts: Arc<[FontRun]>,
         spans: Arc<[ParagraphSpan]>,
-        icons: Arc<[IconBox]>,
+        inline: InlineGeometry,
     ) -> Result<Shaped> {
         let key = ShapeKey {
-            icons,
+            inline,
             spans,
             text: if text == spec.text.as_ref() {
                 spec.text.clone()
@@ -1018,7 +1101,7 @@ impl TypesetEngine {
             &key.fonts,
             spec.options,
             &key.spans,
-            key.icons.clone(),
+            &key.inline,
         )?);
         let shaped = Shaped { key, shape };
         self.caches()
@@ -1034,7 +1117,10 @@ impl TypesetEngine {
             shown,
             mapped_fonts(&spec.fonts, pieces),
             mapped_spans(&spec.spans, pieces),
-            inline_icon::retained(&spec.icons, pieces, spec.text.len()),
+            InlineGeometry {
+                icons: inline_icon::retained(&spec.icons, pieces, spec.text.len()),
+                badges: badge::retained(&spec.badges, pieces),
+            },
         )
     }
 
@@ -1086,7 +1172,10 @@ impl TypesetEngine {
             &spec.text,
             spec.fonts.clone(),
             spec.spans.clone(),
-            spec.icons.clone(),
+            InlineGeometry {
+                icons: spec.icons.clone(),
+                badges: spec.badges.clone(),
+            },
         )?;
         let (min, max) = full.shape.content_widths();
         let limit = known.width.or(match available.width {
@@ -1148,7 +1237,7 @@ impl TypesetEngine {
         let (shape, pieces) = shape;
         let height = if let Some(height) = known.height {
             height
-        } else if !shape.key.icons.is_empty()
+        } else if !shape.key.inline.icons.is_empty()
             || shape.key.spans.iter().any(|span| span.font_size.is_some())
         {
             let layout = self.layout(&shape, spec.wrap.then_some(width), spec.align)?;
@@ -1199,7 +1288,7 @@ impl TypesetEngine {
     ) -> Result<(Shaped, Arc<[Piece]>)> {
         let text = spec.text.as_ref();
         let spec = &resolved_direction(spec, full);
-        let clusters = full.shape.logical_clusters();
+        let clusters = badge::clusters(full);
         let dropped = lines.last().is_some_and(|last| last.end < text.len());
         let mut shown = String::new();
         let mut pieces: Vec<Piece> = Vec::new();
@@ -1330,7 +1419,7 @@ impl TypesetEngine {
             .context("clamped line missing")?;
         let last = layout.line_source_range(&last_line);
         let spec = &resolved_direction(spec, full);
-        let clusters = full.shape.logical_clusters();
+        let clusters = badge::clusters(full);
         let line_start = clusters.partition_point(|(range, _)| range.start < last.start);
         let anchor = last.end.saturating_sub(1);
         let budget = f32::from(width - self.affix_width(spec, affix, anchor)?);

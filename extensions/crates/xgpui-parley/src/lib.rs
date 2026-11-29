@@ -25,8 +25,8 @@ pub use options::{
 };
 pub mod typeset;
 pub use typeset::{
-    BaseDir, InlineIcon, TextLayoutDirection, Typeset, install_text_layout, selectable_text,
-    set_text_layout_direction, typeset,
+    BaseDir, InlineBadge, InlineIcon, TextLayoutDirection, Typeset, install_text_layout,
+    selectable_text, set_text_layout_direction, typeset,
 };
 
 #[cfg(test)]
