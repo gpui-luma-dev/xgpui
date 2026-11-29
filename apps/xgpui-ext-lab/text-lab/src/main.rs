@@ -13,6 +13,8 @@ mod paragraph;
 #[cfg(test)]
 mod rtl_checks;
 mod samples;
+#[cfg(test)]
+mod scrolling_table;
 mod timings;
 mod workload;
 // Reuse GPUI's example editor; do not maintain a second editing implementation.

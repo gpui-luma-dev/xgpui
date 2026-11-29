@@ -271,9 +271,9 @@ impl ParagraphLab {
         }
     }
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.marked.is_some() {
+        if !self.focus.is_focused(window) || self.marked.is_some() {
             return;
-        } // Native IME owns composition keys.
+        }
         if self.edit_key(event, window, cx) {
             cx.stop_propagation();
             return;
@@ -408,6 +408,10 @@ impl Render for ParagraphLab {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .child(div().text_size(px(24.0)).child(self.text(ui.title).with_id("paragraph-title")))
+            .child(self.text(ui.copy_help))
+            .child(
+                div().w(px(320.)).child(self.typeset(STYLED).selectable("selectable-paragraph")),
+            )
             .child(self.text(ui.select_help))
             .child(self.text(ui.edit_help))
             .child(controls)
@@ -713,21 +717,21 @@ impl ParagraphLab {
                     .child(
                         cell(format!("typeset-cell-{row}-end"))
                             .truncate()
-                            .child(self.typeset(text)),
+                            .child(self.typeset(text).selectable(("select-end", row))),
                     )
                     .child(
                         cell(format!("typeset-cell-{row}-start"))
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis_start()
-                            .child(self.typeset(text)),
+                            .child(self.typeset(text).selectable(("select-start", row))),
                     )
                     .child(
                         cell(format!("typeset-cell-{row}-middle"))
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis_middle()
-                            .child(self.typeset(text)),
+                            .child(self.typeset(text).selectable(("select-middle", row))),
                     ),
             );
         }
@@ -738,7 +742,7 @@ impl ParagraphLab {
             .rounded_md()
             .bg(rgb(0x0b1220))
             .text_size(px(15.0))
-            .child(self.typeset(TOOLTIP));
+            .child(self.typeset(TOOLTIP).selectable("select-tooltip"));
         let clamp = div()
             .debug_selector(|| "typeset-clamp".into())
             .w(px(220.0))
@@ -747,14 +751,13 @@ impl ParagraphLab {
             .p_1()
             .bg(rgb(0x1f2937))
             .text_size(px(15.0))
-            .child(self.typeset(TOOLTIP));
+            .child(self.typeset(TOOLTIP).selectable("select-clamp"));
         div()
             .flex()
             .flex_col()
             .gap_3()
             .child(div().text_size(px(18.0)).child(self.text(ui.typeset_title)))
             .child(self.text(ui.typeset_note))
-            .child(self.text(ui.chrome_note))
             .child(table)
             .child(self.text(ui.mixed_styles))
             .child(
