@@ -1222,6 +1222,116 @@ fn drag_and_copy_read_only_text_in_logical_order() {
     assert_eq!(copied, "one\r\nשתיים");
 }
 
+#[test]
+fn reverse_drag_copies_provider_text_and_paints_visible_fragments() {
+    use gpui::{Context, MouseButton, Render, StyledText, TextLayout};
+
+    const WRAPPED: &str = "Report אבגד مرحبا and totals\r\nNext row דוח 75 EUR";
+    const CUT: &str =
+        "Report אבגד hidden middle price 40 EUR\r\nTotal مرحبا hidden middle price 32 EUR";
+    struct Labels(Rc<RefCell<Vec<TextLayout>>>);
+    impl Render for Labels {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let wrapped = StyledText::new(WRAPPED);
+            let cut = StyledText::new(CUT);
+            self.0
+                .replace(vec![wrapped.layout().clone(), cut.layout().clone()]);
+            div()
+                .p_4()
+                .flex()
+                .flex_col()
+                .items_start()
+                .font(font())
+                .text_size(px(16.))
+                .line_height(LINE_HEIGHT)
+                .child(div().w(px(145.)).child(selectable_text("report", wrapped)))
+                .child(
+                    div()
+                        .w(px(110.))
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .text_ellipsis_middle()
+                        .child(selectable_text("total", cut)),
+                )
+        }
+    }
+    let (mut cx, _) = provider_app();
+    let layouts = Rc::new(RefCell::new(Vec::new()));
+    let (_, visual) = cx.add_window_view(|_, _| Labels(layouts.clone()));
+    let wrapped = layouts.borrow()[0].clone();
+    let cut = layouts.borrow()[1].clone();
+    let drag_copy = |visual: &mut VisualTestContext, from, to| {
+        let left = MouseButton::Left;
+        visual.simulate_mouse_down(from, left, Default::default());
+        visual.simulate_mouse_move(to, left, Default::default());
+        visual.simulate_mouse_up(to, left, Default::default());
+        visual.simulate_keystrokes("secondary-c");
+        visual
+            .update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+            .unwrap()
+    };
+    let start = WRAPPED.find('ב').unwrap();
+    let end = WRAPPED.find("75").unwrap() + 1;
+    let at = |index| wrapped.position_for_index(index).unwrap() + point(px(0.), LINE_HEIGHT / 2.);
+    assert!(at(end).y - at(start).y >= LINE_HEIGHT * 2.);
+    assert_eq!(drag_copy(visual, at(end), at(start)), WRAPPED[start..end]);
+    let selection = wrapped.selection_for_range(start..end).unwrap();
+    assert!(selection.bounds.len() >= 3);
+    for rect in &selection.bounds {
+        assert!(wrapped.bounds().contains(&rect.center()));
+    }
+    visual.update(|window, _| {
+        let quads = window.painted_quads();
+        for rect in &selection.bounds {
+            let bounds = rect.scale(window.scale_factor());
+            assert!(
+                quads.iter().any(|quad| {
+                    [
+                        (quad.bounds.left(), bounds.left()),
+                        (quad.bounds.right(), bounds.right()),
+                        (quad.bounds.top(), bounds.top()),
+                        (quad.bounds.bottom(), bounds.bottom()),
+                    ]
+                    .iter()
+                    .all(|(a, b)| (a.0 - b.0).abs() <= 0.51)
+                }),
+                "missing highlight {rect:?}"
+            );
+        }
+    });
+    let split = wrapped.selection_for_range(1..start).unwrap();
+    assert!(
+        split
+            .bounds
+            .windows(2)
+            .any(|pair| pair[0].top() == pair[1].top()
+                && (pair[0].right() < pair[1].left() || pair[1].right() < pair[0].left()))
+    );
+    assert!(wrapped.selection_for_range(start + 1..end).is_none());
+    assert_eq!(
+        wrapped.selection_for_range(start..start),
+        Some(Default::default())
+    );
+
+    let mut expected = Vec::new();
+    for (line, shown) in CUT.split("\r\n").zip(cut.wrapped_text().lines()) {
+        let (prefix, suffix) = shown.split_once('…').expect("each row has a middle cut");
+        assert!(line.starts_with(prefix) && line.ends_with(suffix));
+        assert!(!prefix.is_empty() && !suffix.is_empty());
+        expected.push(format!("{prefix}{suffix}"));
+    }
+    assert_eq!(expected.len(), 2);
+    let bounds = cut.bounds();
+    let from = point(bounds.right() - px(0.1), bounds.bottom() - LINE_HEIGHT / 2.);
+    let to = bounds.origin + point(px(0.1), LINE_HEIGHT / 2.);
+    assert_eq!(drag_copy(visual, from, to), expected.join("\r\n"));
+    let hidden = CUT.find("hidden").unwrap();
+    assert_eq!(
+        cut.selection_for_range(hidden..hidden + 6),
+        Some(Default::default())
+    );
+}
+
 /// A test app with this backend and `install_text_layout`, plus a drawing
 /// helper returning each plain text element's `TextLayout`.
 fn provider_app() -> (TestAppContext, Arc<ParleyTextSystem>) {
@@ -1261,6 +1371,26 @@ fn draw_plain(
         },
     );
     layout
+}
+
+#[test]
+fn provider_selection_excludes_clamped_lines_and_their_separator() {
+    let (mut cx, _) = provider_app();
+    let visual = cx.add_empty_window();
+    let text = "one\r\nשתיים\r\nHIDDEN";
+    let layout = draw_plain(visual, text, px(180.), |div| div.line_clamp(2));
+    let selection = layout.selection_for_range(0..text.len()).unwrap();
+    let copied: String = selection
+        .source_ranges
+        .iter()
+        .map(|r| &text[r.clone()])
+        .collect();
+    assert_eq!(copied, "one\r\nשתיים");
+    let hidden = text.find("HIDDEN").unwrap();
+    assert_eq!(
+        layout.selection_for_range(hidden..text.len()),
+        Some(Default::default())
+    );
 }
 
 #[test]

@@ -14,6 +14,7 @@ just text timings
 just text scroll
 just text scroll --scroll-frames 640 --exit-after-scroll
 just text scrolling-table
+just text provider-selection
 just text paragraph
 just text paragraph --timings-only
 just text test

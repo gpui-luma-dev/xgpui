@@ -89,6 +89,13 @@ gives each change's purpose, compatibility and migration in full, and the
 <li><strong>Behavior:</strong> per-run text colors, backgrounds and underlines follow logical runs for right-to-left glyphs on every backend.</li>
 <li><strong>Dependency:</strong> <code>unicode-bidi</code> 0.3 (already in the dependency tree through <code>usvg</code>).</li>
 </ul>
+<h2 id="provider-selection-172">Provider-backed text selection (#172, proposed)</h2>
+<ul>
+<li><code>TextSelection</code> carries highlight rectangles and ordered UTF-8 ranges of visible source text. A provider can construct this non-exhaustive result with <code>Default</code> and fill the two vectors. Rectangle order and count are independent of source ranges.</li>
+<li><code>ProvidedTextLayout::selection_for_range</code> lets the engine that shaped and truncated the text supply element-local rectangles and retained source ranges. Its default returns <code>None</code>, so existing providers compile without changes.</li>
+<li><code>TextLayout::selection_for_range</code> exposes the result after prepaint, translates rectangles to window coordinates and rejects invalid source ranges. Flat layouts and providers without selection support return <code>None</code>. Supported empty or wholly hidden ranges yield an empty result.</li>
+<li>These additions require no caller migration and change no serialized format. The active layout is private to GPUI. Hit testing alone cannot recover disjoint visual fragments or distinguish omitted source text from a displayed ellipsis. Mouse handling, focus, selection painting and clipboard policy live in the extension.</li>
+</ul>
 <h2 id="text-layout-provider-332">Text layout provider for plain text elements: core 4.2 (#332)</h2>
 <p>Approved in <a href="https://github.com/gpui-luma-dev/xgpui/pull/350">#350</a>; tracking issue
 <a href="https://github.com/gpui-luma-dev/xgpui/issues/332">#332</a>. Ships in <code>xgpui</code> 4.2.0. How-to:

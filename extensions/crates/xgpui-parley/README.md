@@ -86,6 +86,13 @@ a fallback result should not be mistaken for complete shaping support.
 
 ## The `typeset()` element
 
+With `install_text_layout`, wrap an ordinary styled label in
+`xgpui_parley::selectable_text("price", gpui::StyledText::new("מחיר 32 €"))`
+to enable drag selection and the platform copy shortcut. Give each selectable
+label a stable ID. Copy preserves original line endings and logical text order
+across bidi runs and soft wraps. A truncated label copies its visible source
+slices. Try both cases in `just text provider-selection`.
+
 `typeset("…")` is a text element shaped by this backend. Install the backend
 once, then use it wherever GPUI text would go:
 

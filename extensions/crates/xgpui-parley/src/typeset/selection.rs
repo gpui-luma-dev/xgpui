@@ -2,14 +2,21 @@ use super::{Breaks, Piece, Prepared, range_rects};
 use gpui::{
     App, Bounds, ClipboardItem, ContentMask, CursorStyle, DispatchPhase, FocusHandle,
     GlobalElementId, Hitbox, HitboxBehavior, KeyBinding, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, SharedString, Window, fill, point, px,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Window, fill, point, px,
 };
 use std::{any::TypeId, cell::Cell, ops::Range, rc::Rc, sync::Arc};
 
 gpui::actions!(typeset, [CopySelection]);
 const CONTEXT: &str = "SelectableTypeset";
 
+struct CopyBinding;
+impl gpui::Global for CopyBinding {}
+
 pub(super) fn bind_copy(cx: &mut App) {
+    if cx.has_global::<CopyBinding>() {
+        return;
+    }
+    cx.set_global(CopyBinding);
     let shortcut = if cx.platform_info().is_mac() {
         "cmd-c"
     } else {
@@ -18,24 +25,30 @@ pub(super) fn bind_copy(cx: &mut App) {
     cx.bind_keys([KeyBinding::new(shortcut, CopySelection, Some(CONTEXT))]);
 }
 
-struct State {
+#[derive(PartialEq)]
+pub(super) struct TypesetSource {
     source: SharedString,
     pieces: Arc<[Piece]>,
     visible_end: usize,
+}
+
+struct State<K> {
+    key: K,
     focus: FocusHandle,
     anchor: Cell<usize>,
     head: Cell<usize>,
     dragging: Cell<bool>,
 }
 
-impl State {
+impl<K> State<K> {
     fn range(&self) -> Range<usize> {
         let (a, b) = (self.anchor.get(), self.head.get());
         a.min(b)..a.max(b)
     }
+}
 
-    fn copied_text(&self, breaks: &Breaks) -> String {
-        let range = self.range();
+impl TypesetSource {
+    fn copied_text(&self, range: Range<usize>, breaks: &Breaks) -> String {
         let mut text = String::new();
         for piece in self.pieces.iter().filter(|piece| piece.copied) {
             let start = range.start.max(piece.shown.start);
@@ -49,8 +62,8 @@ impl State {
     }
 }
 
-pub(super) struct Selection {
-    state: Rc<State>,
+pub(super) struct Selection<K = TypesetSource> {
+    state: Rc<State<K>>,
     hitbox: Hitbox,
 }
 
@@ -63,35 +76,63 @@ impl Selection {
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
-        let visible_end = if let Some(height) = prepared.clamp_height {
+        if let Some(height) = prepared.clamp_height {
             bounds.size.height = bounds.size.height.min(height);
-            prepared
-                .layout
-                .parley_layout()
-                .lines()
-                .take_while(|line| px(line.metrics().block_min_coord) < height)
-                .last()
-                .map_or(0, |line| {
-                    let range = line.text_range();
-                    // A hard break leading into the first hidden row is outside the selection.
-                    let last_line = &prepared.layout.source()[range.clone()];
-                    range.start + last_line.trim_end_matches(super::LINE_SEPARATOR).len()
-                })
-        } else {
-            prepared.layout.source().len()
+        }
+        let key = TypesetSource {
+            source: source.clone(),
+            pieces: prepared.pieces.clone(),
+            visible_end: prepared.visible_end(),
         };
-        let state = window.with_element_state(id, |previous: Option<Rc<State>>, window| {
+        Self::track(id, key, bounds, window, cx)
+    }
+
+    pub(super) fn paint(&self, prepared: &Prepared, breaks: &Breaks, window: &mut Window) {
+        let origin = self.hitbox.origin + point(prepared.offset, px(0.));
+        let bounds = self.hitbox.bounds;
+        let layout = prepared.layout.clone();
+        let visible_end = self.state.key.visible_end;
+        let index_at = move |position: gpui::Point<Pixels>| {
+            if position.y < bounds.top() {
+                return Some(0);
+            }
+            if position.y >= bounds.bottom() {
+                return Some(visible_end);
+            }
+            layout
+                .hit_test(position - origin)
+                .ok()
+                .map(|p| p.byte_index.min(visible_end))
+        };
+        let breaks = breaks.clone();
+        self.interact(
+            window,
+            |range| {
+                range_rects(&prepared.layout, range)
+                    .into_iter()
+                    .map(|rect| Bounds::new(origin + rect.origin, rect.size))
+                    .collect()
+            },
+            index_at,
+            move |source, range| source.copied_text(range, &breaks),
+        );
+    }
+}
+
+impl<K: PartialEq + 'static> Selection<K> {
+    pub(super) fn track(
+        id: &GlobalElementId,
+        key: K,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let state = window.with_element_state(id, |previous: Option<Rc<State<K>>>, window| {
             let state = previous
-                .filter(|s| {
-                    s.source == *source
-                        && s.pieces == prepared.pieces
-                        && s.visible_end == visible_end
-                })
+                .filter(|state| state.key == key)
                 .unwrap_or_else(|| {
                     Rc::new(State {
-                        source: source.clone(),
-                        pieces: prepared.pieces.clone(),
-                        visible_end,
+                        key,
                         focus: cx.focus_handle(),
                         anchor: Cell::default(),
                         head: Cell::default(),
@@ -107,35 +148,26 @@ impl Selection {
         }
     }
 
-    pub(super) fn paint(&self, prepared: &Prepared, breaks: &Breaks, window: &mut Window) {
-        let origin = self.hitbox.origin + point(prepared.offset, px(0.));
+    pub(super) fn interact(
+        &self,
+        window: &mut Window,
+        rects: impl FnOnce(Range<usize>) -> Vec<Bounds<Pixels>>,
+        index_at: impl Fn(Point<Pixels>) -> Option<usize> + Clone + 'static,
+        copy_text: impl Fn(&K, Range<usize>) -> String + 'static,
+    ) {
         let bounds = self.hitbox.bounds;
         let state = &self.state;
         if state.focus.is_focused(window) && !state.range().is_empty() {
             let mut color = gpui::colors::Colors::for_appearance(window).selected;
             color.a = 0.5;
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                for rect in range_rects(&prepared.layout, state.range()) {
-                    window.paint_quad(fill(Bounds::new(origin + rect.origin, rect.size), color));
+                for rect in rects(state.range()) {
+                    window.paint_quad(fill(rect, color));
                 }
             });
         }
         window.set_cursor_style(CursorStyle::IBeam, &self.hitbox);
         window.set_key_context(CONTEXT.try_into().expect("valid key context"));
-        let layout = prepared.layout.clone();
-        let visible_end = state.visible_end;
-        let index_at = move |position: gpui::Point<Pixels>| {
-            if position.y < bounds.top() {
-                return Some(0);
-            }
-            if position.y >= bounds.bottom() {
-                return Some(visible_end);
-            }
-            layout
-                .hit_test(position - origin)
-                .ok()
-                .map(|p| p.byte_index.min(visible_end))
-        };
         let hitbox = self.hitbox.clone();
         let down = state.clone();
         let down_index = index_at.clone();
@@ -179,10 +211,9 @@ impl Selection {
             }
         });
         let copy = state.clone();
-        let breaks = breaks.clone();
         window.on_action(TypeId::of::<CopySelection>(), move |_, phase, _, cx| {
             if phase == DispatchPhase::Bubble {
-                let text = copy.copied_text(&breaks);
+                let text = copy_text(&copy.key, copy.range());
                 if !text.is_empty() {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                 }
