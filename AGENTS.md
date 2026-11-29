@@ -1,55 +1,73 @@
-# Repository instructions
+# xgpui repository instructions
 
-## Git workflow (Epic Branch Pattern)
+## Scope
 
-- Never push directly to `main` without explicit user approval.
-- When working on an assigned issue (`<ISSUE_ID>`), isolate all related work under `issue-<ISSUE_ID>/epic`.
-- Check if `origin/issue-<ISSUE_ID>/epic` exists. If not, create it from `origin/main` and push it.
-- Branch subtasks from the epic branch using: `issue-<ISSUE_ID>/<short-task-slug>`.
-- Always set the PR base target to `issue-<ISSUE_ID>/epic`. Never target `main`
-  directly unless the user explicitly says so for that change.
+This guide applies to repository work. If `AGENTS.local.md` exists in this
+checkout, read it before deciding how to handle branches, issues, pull requests,
+pushes, merges, or UI app launches. Keep that file excluded from Git.
 
-## Bug fixes
+## Repository map
 
-- A bug found while testing work in progress belongs to that work. Fix it on a
-  branch off that work's epic (`issue-<ISSUE_ID>/<fix-slug>`), with the PR
-  targeting the epic, and describe it in that PR and/or the original issue.
-  Don't open a new issue for it.
-- A fix branch is named `fix/<short-slug>` when it isn't a subtask of an
-  epic. Ask the user which epic (or other branch) it targets; it goes straight to
-  `main` only when the user says so.
-- When a bug can be reproduced, add or extend a regression check that fails
-  before the fix (a unit test, or a real-window probe in `apps/xgpui-ext-lab/tests`
-  registered in `labs.toml`).
+| Path | Start here for |
+| --- | --- |
+| `gpui/crates/` | Captured GPUI framework and backend crates. Start in `gpui` for shared behavior, `gpui-platform` for platform selection, and the relevant backend crate for platform or renderer behavior. |
+| `extensions/crates/` | xgpui extension libraries. See the [extension crate index](extensions/crates/README.md) for ownership and crate-specific guidance. |
+| `apps/xgpui-ext-lab/` | Unpublished native labs, benchmarks, browser demos, and real-window probes. See the [lab guide](apps/xgpui-ext-lab/README.md). |
+| `apps/xgpui-ext-lab/labs.toml` and `tools/lab/` | Lab registrations and the launcher that powers the root `just` recipes. |
+| `upstream.json`, `tools/release-sync/`, and `docs/upstream/` | Upstream provenance, capture tooling, integration, and generated manifests. Follow the [upstream integration guide](docs/upstream/README.md) when changing these. |
+| `pages/` and `.github/workflows/` | Documentation site and CI entry points. Check the relevant workflow for target, feature, and display requirements. |
 
-## Git approval
+## Showcasing new UI features
 
-- Do not merge pull requests without the user's explicit approval.
-- Do not push directly to `main` without the user's explicit approval.
-- Requests to publish, deploy, or finish work do not by themselves authorize
-  merging a pull request or pushing directly to `main`. Ask for explicit
-  approval for the specific action before performing it.
+Integrate each new user-visible UI feature into a relevant extension lab in
+`apps/xgpui-ext-lab/`. Prefer an existing lab and give the feature a named view
+when it needs its own entry. Add a new lab when no existing lab fits. Make the
+feature easy to find and try when the lab or view opens.
+
+Register new labs and views in `apps/xgpui-ext-lab/labs.toml`. For a new lab,
+also add its launcher recipe to the root `justfile`. Run `just labs check`,
+then start `just labs` on a supported platform and confirm the lab and any new
+view appear in the menu. After obtaining any required launch approval, launch
+the entry from the menu and exercise the feature.
+
+## Validation matrix
+
+Run commands from the repository root. Use `just` to list available recipes.
+On Windows, the recipes require Git for Windows Bash on PATH.
+While launch approval is pending, continue with headless checks such as
+`just labs check`.
+
+| Change | Validation |
+| --- | --- |
+| Rust logic in an extension crate | Run focused Cargo tests for the affected package with its required features. See the crate README and matching CI workflow for features and prerequisites. |
+| Core GPUI or a platform backend | Run focused checks for the affected crate and backend using the Cargo configuration and feature examples in the [upstream guide](docs/upstream/README.md#integrate-and-validate). Check the relevant CI jobs for other targets. |
+| Windowing, input, or rendering behavior that needs a live window | Run the applicable `just window-probes <task>` on a supported platform with the required display session, or use the corresponding CI job. Find task names, features, and supported platforms under `window-probes` in `labs.toml`. |
+| Lab, view, task, or launcher registration | Run `just labs check`. Run the affected lab or task when the change also affects its behavior. |
+| Upstream capture or generated build manifests | Follow the [upstream integration checks](docs/upstream/README.md#integrate-and-validate), including `build-manifests --check`. Run the release-sync tests when changing that tool. |
+
+For a reproducible bug, add or extend a regression check that fails before the
+fix. Use a unit test when it can exercise the failure. For a real-window
+regression, put the probe in `apps/xgpui-ext-lab/tests/` and register it in
+`labs.toml`.
+
+Report what ran, which platforms CI covered, and what remains unverified. Rely
+on CI for Windows and Linux branch validation. The maintainer does manual
+Windows and Linux testing after changes reach `main`. Do not ask the maintainer
+to test PRs or branches on those platforms, or create or suggest
+`.remote-test.sh` or other remote-run scripts. Agents can reproduce and fix
+bugs on an available Windows or Linux machine.
 
 ## Core GPUI public API review
 
-- Track every public API addition or change in non-extension GPUI crates.
-- For each, document its purpose, source/serialization compatibility impact,
-  migration requirements, and whether it could live in an extension instead.
-- Complete authorized implementation and verification, then present the concrete
-  API changes individually for user review before finalizing or releasing them.
-- Implementation approval does not imply approval of the final public API.
-
-## Cross-platform testing
-
-- The user tests on Windows and Linux only after changes reach `main`. Don't
-  ask for or plan Windows/Linux testing of PRs or branches. Say what is
-  unverified on those platforms and rely on CI until it merges.
-- A Claude session running on Windows or Linux may reproduce and fix bugs on
-  that machine; the rule above is about what to ask the user to test.
-- Don't create or suggest `.remote-test.sh` or other remote-run scripts.
+Track every public API addition or change in non-extension GPUI crates. For
+each one, document its purpose, source and serialization compatibility,
+migration requirements, and whether it could live in an extension. Complete
+authorized implementation and verification, then present each concrete change
+for user review before finalizing or releasing it. Implementation approval
+does not imply approval of the final public API.
 
 ## Releases
 
-- Never start or advance a release while any repo involved has uncommitted or
-  untracked changes. Don't make trial edits in other repos (such as
-  xgpui-luma) as part of a release.
+Before starting or advancing a release, verify that every repository involved
+has no uncommitted or untracked changes. Do not make trial edits in other
+repositories, such as xgpui-luma, as part of a release.
