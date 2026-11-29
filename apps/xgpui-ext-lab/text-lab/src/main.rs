@@ -5,6 +5,7 @@ mod axes;
 mod bidi;
 #[cfg(test)]
 mod editing_tests;
+mod inline_icons;
 #[cfg(test)]
 mod layout_cost;
 mod l10n;
@@ -44,6 +45,8 @@ enum Workload {
     Alignment,
     /// Language and font size overrides within a paragraph.
     RunStyles,
+    /// Passive inline SVGs in flowing text.
+    InlineIcons,
     /// Right-to-left labels, styled runs and GPUI paragraphs; same code on both backends.
     Bidi,
     /// Localization QA: one screen in several locales, checked after layout (#355).
@@ -89,6 +92,9 @@ struct Lab {
 }
 impl Render for Lab {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        if self.workload == Workload::InlineIcons {
+            return inline_icons::demo();
+        }
         if self.workload == Workload::RunStyles {
             return run_styles::demo();
         }
@@ -176,7 +182,7 @@ fn main() -> Result<()> {
     let mut options = Options::parse();
     if matches!(
         options.workload,
-        Workload::Paragraph | Workload::Alignment | Workload::RunStyles
+        Workload::Paragraph | Workload::Alignment | Workload::RunStyles | Workload::InlineIcons
     ) {
         ensure!(
             options.backend != Backend::Native,
@@ -237,6 +243,7 @@ fn main() -> Result<()> {
                 Workload::Paragraph
                     | Workload::Alignment
                     | Workload::RunStyles
+                    | Workload::InlineIcons
                     | Workload::Bidi
                     | Workload::L10n
             ) {
@@ -383,7 +390,10 @@ fn main() -> Result<()> {
         return Ok(());
     }
     app.run(move |cx| {
-        let standalone_demo = matches!(options.workload, Workload::Alignment | Workload::RunStyles);
+        let standalone_demo = matches!(
+            options.workload,
+            Workload::Alignment | Workload::RunStyles | Workload::InlineIcons
+        );
         if standalone_demo {
             xgpui_parley::typeset::install(
                 parley_backend.clone().expect("paragraph demos use Parley"),
@@ -423,7 +433,11 @@ fn main() -> Result<()> {
                 ..Default::default()
             },
             |window, cx| {
-                window.set_lab_title(&format!("Text Lab - {name}"));
+                if options.workload == Workload::InlineIcons {
+                    window.set_lab_title("Text Lab - Inline icons");
+                } else {
+                    window.set_lab_title(&format!("Text Lab - {name}"));
+                }
                 let input = cx.new(|cx| input::TextInput::new("office café e\u{301} Ångström", cx));
                 let paragraph = paragraph_timings
                     .map(|(timings, parley)| {
@@ -505,6 +519,7 @@ fn launch_pair(options: &Options) -> Result<()> {
                 Workload::Paragraph => "paragraph",
                 Workload::Alignment => "alignment",
                 Workload::RunStyles => "run-styles",
+                Workload::InlineIcons => "inline-icons",
                 Workload::Bidi => "bidi",
                 Workload::L10n => "l10n",
             },

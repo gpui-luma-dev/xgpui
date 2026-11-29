@@ -191,7 +191,15 @@ impl ProvidedTextLayout for Laid {
     ) -> anyhow::Result<()> {
         if let Some(prepared) = &self.prepared {
             let bounds = Bounds::new(origin, self.size);
-            paint_prepared(prepared, &self.runs, bounds, Pass::Background, window, cx);
+            paint_prepared(
+                prepared,
+                &self.runs,
+                &[],
+                bounds,
+                Pass::Background,
+                window,
+                cx,
+            );
         }
         Ok(())
     }
@@ -204,7 +212,15 @@ impl ProvidedTextLayout for Laid {
     ) -> anyhow::Result<()> {
         if let Some(prepared) = &self.prepared {
             let bounds = Bounds::new(origin, self.size);
-            paint_prepared(prepared, &self.runs, bounds, Pass::Foreground, window, cx);
+            paint_prepared(
+                prepared,
+                &self.runs,
+                &[],
+                bounds,
+                Pass::Foreground,
+                window,
+                cx,
+            );
         }
         Ok(())
     }
