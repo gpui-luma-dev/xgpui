@@ -8,7 +8,7 @@ struct Slot {
 pub(crate) struct Backdrops {
     pipeline: CompositorPipeline,
     uniform: ID3D11Buffer,
-    deferred: ID3D11DeviceContext,
+    state: DrawContextState,
     slots: Vec<Slot>,
     plans: Vec<BackdropPlan>,
     program: u64,
@@ -19,7 +19,7 @@ impl Backdrops {
     pub fn new(device: &ID3D11Device, program: &SceneShaderProgram) -> Result<Self> {
         let (source, vertex, fragment) = program.hlsl();
         let pipeline = CompositorPipeline::new(device, source, vertex, fragment)?;
-        let (mut uniform, mut deferred) = (None, None);
+        let mut uniform = None;
         unsafe {
             device.CreateBuffer(
                 &D3D11_BUFFER_DESC {
@@ -32,12 +32,11 @@ impl Backdrops {
                 None,
                 Some(&mut uniform),
             )?;
-            device.CreateDeferredContext(0, Some(&mut deferred))?;
         }
         Ok(Self {
             pipeline,
             uniform: uniform.context("backdrop uniform")?,
-            deferred: deferred.context("backdrop context")?,
+            state: DrawContextState::new(device)?,
             slots: Vec::new(),
             plans: Vec::new(),
             program: program.id(),
@@ -123,10 +122,10 @@ impl Backdrops {
         index: usize,
     ) -> Result<()> {
         let (slot, begin) = self.groups.boundary(index);
+        let _state = self.state.bind(context)?;
         self.groups.draw(
             &self.pipeline,
             &self.uniform,
-            &self.deferred,
             context,
             source,
             target,
@@ -137,7 +136,7 @@ impl Backdrops {
     }
     pub fn draw(
         &mut self,
-        context: &ID3D11DeviceContext,
+        dc: &ID3D11DeviceContext,
         source: &ID3D11Texture2D,
         target: &ID3D11RenderTargetView,
         size: Size<DevicePixels>,
@@ -145,7 +144,7 @@ impl Backdrops {
     ) -> Result<()> {
         self.cache.start(index);
         let hit = self.cache.hit(index);
-        let dc = &self.deferred;
+        let _state = self.state.bind(dc)?;
         let plan = &self.plans[index];
         let textures = &self.slots[index].textures;
         self.pipeline.bind(dc);
@@ -210,9 +209,6 @@ impl Backdrops {
                 dc.PSSetShaderResources(0, Some(&[None, None]));
             }
             dc.OMSetRenderTargets(None, None);
-            let mut commands = None;
-            dc.FinishCommandList(false, Some(&mut commands))?;
-            context.ExecuteCommandList(commands.as_ref().context("backdrop commands")?, true);
             self.pipeline.device.GetDeviceRemovedReason()?;
         }
         Ok(())

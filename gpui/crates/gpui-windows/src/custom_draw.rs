@@ -31,6 +31,52 @@ const SUBMITTED: u8 = 1;
 const ABANDONED: u8 = 2;
 const STAGED: u8 = 3;
 
+/// Private pipeline state for draws executed synchronously on the renderer thread.
+/// Emulated deferred command lists can fault during window teardown (#445, #490).
+struct DrawContextState(ID3DDeviceContextState);
+
+impl DrawContextState {
+    fn new(device: &ID3D11Device) -> Result<Self> {
+        let mut state = None;
+        unsafe {
+            device.cast::<ID3D11Device1>()?.CreateDeviceContextState(
+                0,
+                &[device.GetFeatureLevel()],
+                D3D11_SDK_VERSION,
+                &ID3D11Device::IID,
+                None,
+                Some(&mut state),
+            )?;
+        }
+        Ok(Self(state.context("draw context state")?))
+    }
+
+    fn bind(&self, context: &ID3D11DeviceContext) -> Result<BoundDrawState> {
+        let context = context.cast::<ID3D11DeviceContext1>()?;
+        let mut previous = None;
+        unsafe { context.SwapDeviceContextState(&self.0, Some(&mut previous)) };
+        Ok(BoundDrawState { context, previous })
+    }
+}
+
+#[must_use]
+struct BoundDrawState {
+    context: ID3D11DeviceContext1,
+    previous: Option<ID3DDeviceContextState>,
+}
+
+impl Drop for BoundDrawState {
+    fn drop(&mut self) {
+        unsafe {
+            // Release draw bindings (including the swap-chain target) before saving
+            // the private state. Restore the caller's bindings even if a draw failed.
+            self.context.ClearState();
+            self.context
+                .SwapDeviceContextState(self.previous.as_ref(), None);
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Recording {
     state: AtomicU8,
