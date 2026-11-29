@@ -8,7 +8,7 @@ frames.
 
 ```toml
 [dependencies]
-gpui = { package = "xgpui", version = "5.0.0" }
+gpui = { package = "xgpui", version = "5.2.0" }
 xgpui-media = "0.8.0"
 ```
 

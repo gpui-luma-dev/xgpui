@@ -8,8 +8,8 @@ Add both crates:
 
 ```toml
 [dependencies]
-xgpui = "5.1.0"
-xgpui-shell = "0.4.1"
+xgpui = "5.2.0"
+xgpui-shell = "0.5.0"
 ```
 
 
