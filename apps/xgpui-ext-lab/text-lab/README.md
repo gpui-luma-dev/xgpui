@@ -20,6 +20,7 @@ just text alignment
 just text run-styles
 just text inline-icons
 just text inline-badges
+just text inline-chips
 just text paragraph --timings-only
 just text test
 just clippy ours

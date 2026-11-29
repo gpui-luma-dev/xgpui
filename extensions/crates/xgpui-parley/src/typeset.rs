@@ -22,6 +22,7 @@ use gpui::{
 use std::{cell::RefCell, collections::HashMap, hash::Hash, ops::Range, rc::Rc, sync::Arc};
 
 mod badge;
+mod chip;
 pub use badge::InlineBadge;
 pub(crate) use badge::badge_content;
 mod inline_icon;
@@ -249,6 +250,7 @@ pub struct TypesetLayout {
     fallback: Option<AnyElement>,
     paint_runs: Arc<[PaintRun]>,
     paint_badges: Vec<(Range<usize>, Hsla)>,
+    chips: Vec<chip::ChipTarget>,
 }
 
 impl Element for Typeset {
@@ -264,11 +266,20 @@ impl Element for Typeset {
     }
 
     fn a11y_role(&self) -> Option<gpui::accesskit::Role> {
-        self.id.as_ref().map(|_| gpui::accesskit::Role::Label)
+        self.id.as_ref()?;
+        Some(if self.badges.iter().any(|badge| badge.chip.is_some()) {
+            gpui::accesskit::Role::Paragraph
+        } else {
+            gpui::accesskit::Role::Label
+        })
     }
 
     fn write_a11y_info(&self, node: &mut gpui::accesskit::Node) {
-        node.set_value(self.text.to_string());
+        if self.a11y_role() == Some(gpui::accesskit::Role::Paragraph) {
+            node.set_label(self.text.to_string());
+        } else {
+            node.set_value(self.text.to_string());
+        }
     }
 
     fn request_layout(
@@ -293,6 +304,7 @@ impl Element for Typeset {
                 fallback: Some(fallback),
                 paint_runs: Arc::new([]),
                 paint_badges: Vec::new(),
+                chips: Vec::new(),
             };
             return (layout_id, state);
         }
@@ -369,6 +381,7 @@ impl Element for Typeset {
             fallback: None,
             paint_runs,
             paint_badges,
+            chips: Vec::new(),
         };
         (layout_id, state)
     }
@@ -400,6 +413,11 @@ impl Element for Typeset {
                 cx,
             ));
         }
+        state.chips = self.badges.iter().zip(&state.paint_badges)
+            .filter_map(|(badge, (range, _))| {
+                chip::ChipTarget::prepaint(badge, range, &self.text, &prepared, bounds, window, cx)
+            })
+            .collect();
         Some(prepared)
     }
 
@@ -452,6 +470,9 @@ impl Element for Typeset {
                     window,
                     cx,
                 );
+            }
+            for chip in &mut state.chips {
+                chip.paint(window, cx);
             }
         }
     }
@@ -574,17 +595,13 @@ pub(crate) fn paint_prepared(
     cx: &App,
 ) {
     let layout = prepared.layout.as_ref();
-    let origin = bounds.origin + point(prepared.offset, px(0.0));
+    let origin = prepared.origin(bounds);
     let pieces = prepared.pieces.as_ref();
     let paint = |window: &mut Window| {
         if pass != Pass::Foreground {
             paint_backgrounds(layout, runs, pieces, origin, window);
             for (range, color) in inline.badges {
-                if let Some(shown) = badge::retained_range(pieces, range)
-                    && let Some(rect) = range_rects(layout, badge_content(&shown))
-                        .into_iter()
-                        .reduce(|a, b| a.union(&b))
-                {
+                if let Some(rect) = prepared.badge_bounds(range) {
                     window.paint_quad(
                         fill(Bounds::new(origin + rect.origin, rect.size), *color)
                             .corner_radii(px(4.)),
@@ -638,6 +655,17 @@ pub struct Prepared {
 }
 
 impl Prepared {
+    fn origin(&self, bounds: Bounds<Pixels>) -> gpui::Point<Pixels> {
+        bounds.origin + point(self.offset, px(0.))
+    }
+
+    fn badge_bounds(&self, range: &Range<usize>) -> Option<Bounds<Pixels>> {
+        let shown = badge::retained_range(&self.pieces, range)?;
+        range_rects(&self.layout, badge_content(&shown))
+            .into_iter()
+            .reduce(|a, b| a.union(&b))
+    }
+
     /// Last selectable byte boundary in the displayed, normalized text.
     fn visible_end(&self) -> usize {
         let Some(height) = self.clamp_height else {

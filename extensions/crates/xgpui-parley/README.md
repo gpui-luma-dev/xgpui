@@ -215,6 +215,27 @@ Ranges must be ordered, disjoint and confined to one logical line. Plain GPUI
 fallback displays the original text. Run `just text inline-badges` for the
 wide and narrow mixed-direction examples.
 
+### Interactive inline chips
+
+Give an inline badge a stable ID and a GPUI action. The enclosing view can
+handle that action with its usual `.on_action(...)` listener.
+
+```rust
+gpui::actions!(release, [ShowRelease]);
+let chip = InlineBadge::new(4..15, rgb(0x365984)).with_action("release-chip", ShowRelease);
+let label = typeset("Try Public Beta today")
+    .with_inline_badges([chip])?
+    .selectable("release-status");
+```
+
+A visible chip is a tab stop with a button role and a name taken from its
+source text. Clicking it or pressing Enter or Space while it has focus
+dispatches the action. In a selectable paragraph, dragging from the chip
+selects text and cancels activation, even when the pointer returns to its
+starting point. Truncated or clamped-away chips have no pointer target or
+tab stop. Without the Parley engine, the plain-text fallback displays the
+label. Run `just text inline-chips` to try it with an activation counter.
+
 ## Color emoji
 
 Glyphs the resolved face has color data for are painted as GPUI emoji sprites,
@@ -227,7 +248,7 @@ fallbacks, so text styles need not list them.
 
 ## Current limits
 
-Synthetic styles, LCD rasterization, dilation, interactive inline widgets, vertical layout and
+Synthetic styles, LCD rasterization, dilation, arbitrary embedded widgets, vertical layout and
 split-style cluster fragments are unsupported. Color glyphs use the font's first
 palette and black for the foreground color; monochrome bitmap strikes are not
 drawn. COLR sweep and radial gradients are implemented but not yet verified

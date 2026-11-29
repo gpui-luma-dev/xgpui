@@ -459,6 +459,141 @@ fn adjacent_badges_have_independent_wrap_and_hit_boundaries() {
 }
 
 #[test]
+fn chip_click_and_keys_activate_but_selection_drags_never_do() {
+    use gpui::{Context, KeyDownEvent, KeyUpEvent, Keystroke, MouseButton, Render};
+    use std::cell::Cell;
+    gpui::actions!(chip_tests, [OpenRelease]);
+    const TEXT: &str = "Release דוח Public Beta is available.\r\nNext row";
+    struct Label(Rc<Cell<usize>>);
+    impl Render for Label {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let start = TEXT.find("Public Beta").unwrap();
+            let chip = InlineBadge::new(start..start + "Public Beta".len(), gpui::rgb(0x365984))
+                .with_action("release-chip", OpenRelease);
+            let count = self.0.clone();
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .p_4()
+                .on_action(move |_: &OpenRelease, _, _| count.set(count.get() + 1))
+                .child(
+                    div()
+                        .w(px(130.))
+                        .font(font())
+                        .text_size(px(16.))
+                        .line_height(LINE_HEIGHT)
+                        .debug_selector(|| "chip-text".into())
+                        .child(
+                            typeset(TEXT)
+                                .with_inline_badges([chip])
+                                .unwrap()
+                                .selectable("release"),
+                        ),
+                )
+        }
+    }
+    let (mut cx, _) = provider_app();
+    let count = Rc::new(Cell::new(0));
+    let (_, visual) = cx.add_window_view(|_, _| Label(count.clone()));
+    let chip = visual.debug_bounds("release-chip").unwrap();
+    let label = visual.debug_bounds("chip-text").unwrap();
+    let start = point(chip.left() + px(1.), chip.center().y);
+    let end = label.bottom_right() - point(px(1.), px(2.));
+    let left = MouseButton::Left;
+    visual.simulate_mouse_down(start, left, Default::default());
+    visual.simulate_mouse_move(end, left, Default::default());
+    visual.simulate_mouse_up(end, left, Default::default());
+    visual.simulate_keystrokes("secondary-c");
+    let copy = visual.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(
+        copy.as_deref(),
+        Some("Public Beta is available.\r\nNext row")
+    );
+    // End over the chip, then exercise leaving and returning to the press point.
+    for release in [chip.center(), start] {
+        visual.simulate_mouse_down(start, left, Default::default());
+        visual.simulate_mouse_move(end, left, Default::default());
+        visual.simulate_mouse_move(release, left, Default::default());
+        visual.simulate_mouse_up(release, left, Default::default());
+    }
+    assert_eq!(count.get(), 0, "a drag must never dispatch the chip action");
+    visual.simulate_click(chip.center(), Default::default());
+    assert_eq!(count.get(), 1);
+    visual.update(|window, cx| {
+        window.blur(cx);
+        window.focus_next(cx);
+    });
+    for (key, expected) in [("enter", 2), ("space", 3)] {
+        let keystroke =
+            visual.update(|_, cx| Keystroke::parse_with_os(key, cx.platform_info().os).unwrap());
+        visual.simulate_event(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        visual.simulate_event(KeyUpEvent { keystroke });
+        assert_eq!(count.get(), expected, "{key}");
+    }
+}
+
+#[test]
+fn chip_targets_follow_visible_badges_and_do_not_require_selection() {
+    use gpui::{Context, Render};
+    use std::cell::Cell;
+    gpui::actions!(visible_chip_tests, [ChooseChip]);
+    let chip = |range, id| InlineBadge::new(range, gpui::rgb(0x365984)).with_action(id, ChooseChip);
+    assert!(
+        typeset("one two")
+            .with_inline_badges([chip(0..3, "same"), chip(4..7, "same")])
+            .is_err()
+    );
+    struct Label(Rc<Cell<usize>>);
+    impl Render for Label {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let chip = |range, id: &'static str| {
+                InlineBadge::new(range, gpui::rgb(0x365984)).with_action(id, ChooseChip)
+            };
+            let count = self.0.clone();
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .font(font())
+                .text_size(px(16.))
+                .line_height(LINE_HEIGHT)
+                .on_action(move |_: &ChooseChip, _, _| count.set(count.get() + 1))
+                .child(
+                    div().w(px(100.)).line_clamp(1).child(
+                        typeset("One\r\nTwo")
+                            .with_id("clamped")
+                            .with_inline_badges([
+                                chip(0..3, "visible-chip"),
+                                chip(5..8, "clamped-chip"),
+                            ])
+                            .unwrap(),
+                    ),
+                )
+                .child(
+                    div().w(px(60.)).truncate().child(
+                        typeset("Prefix then Large Badge")
+                            .with_inline_badges([chip(12..23, "truncated-chip")])
+                            .unwrap(),
+                    ),
+                )
+        }
+    }
+    let (mut cx, _) = provider_app();
+    let count = Rc::new(Cell::new(0));
+    let (_, visual) = cx.add_window_view(|_, _| Label(count.clone()));
+    assert!(visual.debug_bounds("clamped-chip").is_none());
+    assert!(visual.debug_bounds("truncated-chip").is_none());
+    let visible = visual.debug_bounds("visible-chip").unwrap();
+    visual.simulate_click(visible.center(), Default::default());
+    assert_eq!(count.get(), 1);
+}
+
+#[test]
 fn reverse_drag_across_a_wrapped_mixed_direction_badge_copies_the_source_once() {
     use gpui::{Context, MouseButton, Render};
     const TEXT: &str = "Report דוח Public Beta is available.\r\nNext row";
