@@ -5,6 +5,7 @@ mod axes;
 mod bidi;
 #[cfg(test)]
 mod editing_tests;
+mod inline_badges;
 mod inline_icons;
 #[cfg(test)]
 mod layout_cost;
@@ -47,6 +48,8 @@ enum Workload {
     RunStyles,
     /// Passive inline SVGs in flowing text.
     InlineIcons,
+    /// Source text displayed as a passive inline badge.
+    InlineBadges,
     /// Right-to-left labels, styled runs and GPUI paragraphs; same code on both backends.
     Bidi,
     /// Localization QA: one screen in several locales, checked after layout (#355).
@@ -92,6 +95,9 @@ struct Lab {
 }
 impl Render for Lab {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        if self.workload == Workload::InlineBadges {
+            return inline_badges::demo();
+        }
         if self.workload == Workload::InlineIcons {
             return inline_icons::demo();
         }
@@ -182,7 +188,11 @@ fn main() -> Result<()> {
     let mut options = Options::parse();
     if matches!(
         options.workload,
-        Workload::Paragraph | Workload::Alignment | Workload::RunStyles | Workload::InlineIcons
+        Workload::Paragraph
+            | Workload::Alignment
+            | Workload::RunStyles
+            | Workload::InlineIcons
+            | Workload::InlineBadges
     ) {
         ensure!(
             options.backend != Backend::Native,
@@ -244,6 +254,7 @@ fn main() -> Result<()> {
                     | Workload::Alignment
                     | Workload::RunStyles
                     | Workload::InlineIcons
+                    | Workload::InlineBadges
                     | Workload::Bidi
                     | Workload::L10n
             ) {
@@ -392,7 +403,10 @@ fn main() -> Result<()> {
     app.run(move |cx| {
         let standalone_demo = matches!(
             options.workload,
-            Workload::Alignment | Workload::RunStyles | Workload::InlineIcons
+            Workload::Alignment
+                | Workload::RunStyles
+                | Workload::InlineIcons
+                | Workload::InlineBadges
         );
         if standalone_demo {
             xgpui_parley::typeset::install(
@@ -435,6 +449,8 @@ fn main() -> Result<()> {
             |window, cx| {
                 if options.workload == Workload::InlineIcons {
                     window.set_lab_title("Text Lab - Inline icons");
+                } else if options.workload == Workload::InlineBadges {
+                    window.set_lab_title("Text Lab - Inline badges");
                 } else {
                     window.set_lab_title(&format!("Text Lab - {name}"));
                 }
@@ -520,6 +536,7 @@ fn launch_pair(options: &Options) -> Result<()> {
                 Workload::Alignment => "alignment",
                 Workload::RunStyles => "run-styles",
                 Workload::InlineIcons => "inline-icons",
+                Workload::InlineBadges => "inline-badges",
                 Workload::Bidi => "bidi",
                 Workload::L10n => "l10n",
             },

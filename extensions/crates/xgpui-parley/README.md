@@ -193,6 +193,28 @@ preceding character at end of text. Line clamps clip boxes along with text.
 Without the Parley engine the label displays its source text. Try both
 baseline placements and drag-copy in `just text inline-icons`.
 
+### Passive inline badges
+
+Mark a nonempty UTF-8 byte range in the original string. The range supplies
+the label, so edits to text, selection, clipboard output and accessible names
+all refer to the same string.
+
+```rust
+let label = typeset("Try Public Beta today")
+    .with_inline_badges([InlineBadge::new(4..15, rgb(0x365984))])?
+    .selectable("release-status");
+```
+
+Badges keep their text on one line, share its baseline, and inherit its font,
+size, language and foreground. The background has rounded corners and one
+nonbreaking space of horizontal padding on either side. Selecting inside a
+badge can copy part of its text. A selection across the badge copies the
+source range once. Padding and direction-isolation characters are display
+details and add no clipboard bytes. Truncation keeps or removes a whole badge.
+Ranges must be ordered, disjoint and confined to one logical line. Plain GPUI
+fallback displays the original text. Run `just text inline-badges` for the
+wide and narrow mixed-direction examples.
+
 ## Color emoji
 
 Glyphs the resolved face has color data for are painted as GPUI emoji sprites,

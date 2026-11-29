@@ -30,6 +30,7 @@ pub(super) struct TypesetSource {
     source: SharedString,
     pieces: Arc<[Piece]>,
     visible_end: usize,
+    breaks: Breaks,
 }
 
 struct State<K> {
@@ -48,13 +49,16 @@ impl<K> State<K> {
 }
 
 impl TypesetSource {
-    fn copied_text(&self, range: Range<usize>, breaks: &Breaks) -> String {
+    fn copied_text(&self, range: Range<usize>) -> String {
         let mut text = String::new();
         for piece in self.pieces.iter().filter(|piece| piece.copied) {
             let start = range.start.max(piece.shown.start);
             let end = range.end.min(piece.shown.end);
             if start < end {
-                let source = |index| breaks.to_source(piece.source + (index - piece.shown.start));
+                let source = |index| {
+                    self.breaks
+                        .to_source(piece.source + (index - piece.shown.start))
+                };
                 text.push_str(&self.source[source(start)..source(end)]);
             }
         }
@@ -72,6 +76,7 @@ impl Selection {
         id: &GlobalElementId,
         source: &SharedString,
         prepared: &Prepared,
+        breaks: &Breaks,
         mut bounds: Bounds<Pixels>,
         window: &mut Window,
         cx: &mut App,
@@ -83,11 +88,12 @@ impl Selection {
             source: source.clone(),
             pieces: prepared.pieces.clone(),
             visible_end: prepared.visible_end(),
+            breaks: breaks.clone(),
         };
         Self::track(id, key, bounds, window, cx)
     }
 
-    pub(super) fn paint(&self, prepared: &Prepared, breaks: &Breaks, window: &mut Window) {
+    pub(super) fn paint(&self, prepared: &Prepared, window: &mut Window) {
         let origin = self.hitbox.origin + point(prepared.offset, px(0.));
         let bounds = self.hitbox.bounds;
         let layout = prepared.layout.clone();
@@ -104,7 +110,6 @@ impl Selection {
                 .ok()
                 .map(|p| p.byte_index.min(visible_end))
         };
-        let breaks = breaks.clone();
         self.interact(
             window,
             |range| {
@@ -114,7 +119,7 @@ impl Selection {
                     .collect()
             },
             index_at,
-            move |source, range| source.copied_text(range, &breaks),
+            TypesetSource::copied_text,
         );
     }
 }

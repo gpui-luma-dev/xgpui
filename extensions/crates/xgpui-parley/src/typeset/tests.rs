@@ -48,6 +48,7 @@ impl Fixture {
     fn spec(&self, text: &str) -> TypesetSpec {
         TypesetSpec {
             icons: Arc::default(),
+            badges: Arc::default(),
             spans: Arc::default(),
             text: text.to_owned().into(),
             fonts: Arc::new([FontRun {
@@ -155,7 +156,10 @@ fn wrapped_text_reports_min_and_max_content_like_taffys_parley_example() {
             &spec.text,
             spec.fonts.clone(),
             spec.spans.clone(),
-            spec.icons.clone(),
+            InlineGeometry {
+                icons: spec.icons.clone(),
+                badges: spec.badges.clone(),
+            },
         )
         .unwrap()
         .shape
@@ -312,6 +316,212 @@ fn line_clamp_limits_height_and_truncates_the_last_line() {
         .unwrap()
         .line_count();
     assert!(lines <= 2, "{shown}");
+}
+
+#[test]
+fn badges_wrap_as_a_unit_share_the_baseline_and_truncate_whole() {
+    let fixture = Fixture::new();
+    for (text, label) in [
+        ("Read Public Beta today", "Public Beta"),
+        ("קראו גרסת בטא היום", "גרסת בטא"),
+        ("Read גרסת Beta today", "גרסת Beta"),
+    ] {
+        let start = text.find(label).unwrap();
+        let badge = InlineBadge::new(start..start + label.len(), gpui::rgb(0x264466));
+        let (display, map) = badge::BadgeMap::expand(&text.into(), &[badge], &mut []);
+        let mut spec = fixture.spec(&display);
+        spec.badges = map.normalized_ranges(&Breaks::default());
+        let range = spec.badges[0].clone();
+        let wide = fixture.fit(&spec, AvailableSpace::MaxContent);
+        let wide = prepare(&fixture.engine, &wide, wide.size.width).unwrap();
+        let metrics = wide
+            .layout
+            .parley_layout()
+            .lines()
+            .next()
+            .unwrap()
+            .metrics()
+            .baseline;
+        let glyphs = wide.layout.runs().iter().flat_map(|run| &run.glyphs);
+        assert!(
+            glyphs
+                .filter(|g| range.contains(&g.index))
+                .any(|g| (f32::from(g.position.y) - metrics).abs() < 0.01)
+        );
+        let label_width = fixture
+            .fit(&fixture.spec(label), AvailableSpace::MaxContent)
+            .size
+            .width;
+        let badge_bounds = range_rects(&wide.layout, badge_content(&range))
+            .into_iter()
+            .reduce(|a, b| a.union(&b))
+            .unwrap();
+        assert!(
+            badge_bounds.size.width > label_width,
+            "{text}: {badge_bounds:?}"
+        );
+        for width in [label_width + px(22.), label_width / 2.] {
+            let fit = fixture.fit(&spec, AvailableSpace::Definite(width));
+            let prepared = prepare(&fixture.engine, &fit, width).unwrap();
+            let lines: Vec<_> = prepared
+                .layout
+                .parley_layout()
+                .lines()
+                .map(|l| l.text_range())
+                .collect();
+            assert!(lines.len() > 1);
+            assert!(
+                lines.iter().any(|l| l.start <= badge_content(&range).start
+                    && l.end >= badge_content(&range).end),
+                "{text}: {range:?} in {lines:?}"
+            );
+        }
+        for overflow in [
+            OverflowKey::End(ellipsis()),
+            OverflowKey::Start(ellipsis()),
+            OverflowKey::Middle(ellipsis()),
+        ] {
+            let cut = nowrap(spec.clone(), Some(overflow));
+            let fit = fixture.fit(&cut, AvailableSpace::Definite(label_width));
+            let shown = fit.shaped.shape.source();
+            assert!(
+                !shown.contains(['\u{2068}', '\u{2069}', '\u{00a0}']),
+                "partial badge: {shown:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn badge_endpoints_validate_and_padding_maps_to_original_boundaries() {
+    let text = "éא\r\nBeta";
+    let badge = |range| InlineBadge::new(range, gpui::rgb(0x264466));
+    for invalid in [
+        vec![badge(0..0)],
+        vec![badge(1..4)],
+        vec![badge(0..5)],
+        vec![badge(4..6)],
+        vec![badge(0..4), badge(2..4)],
+        vec![badge(6..20)],
+    ] {
+        assert!(typeset(text).with_inline_badges(invalid).is_err());
+    }
+    let badges = [badge(0..2), badge(2..4), badge(6..10)];
+    let mut runs = vec![
+        TextStyle::default().to_run(2),
+        TextStyle::default().to_run(8),
+    ];
+    let (shown, map) = badge::BadgeMap::expand(&text.into(), &badges, &mut runs);
+    assert_eq!(runs[0].len, map.normalized_ranges(&Breaks::default())[0].len());
+    assert_eq!(runs.iter().map(|r| r.len).sum::<usize>(), shown.len());
+    let (_, _, mut breaks) = hard_breaks(&shown, runs);
+    breaks.badges = map;
+    for index in [0, 2, 4, 6, 7, 8, 9, 10] {
+        assert_eq!(breaks.to_source(breaks.to_normalized(index)), index);
+    }
+}
+
+#[test]
+fn adjacent_badges_have_independent_wrap_and_hit_boundaries() {
+    let text = "Betaחדש";
+    let first = "Beta".len();
+    let badges = [
+        InlineBadge::new(0..first, gpui::rgb(0x264466)),
+        InlineBadge::new(first..text.len(), gpui::rgb(0x882266)),
+    ];
+    let (shown, map) = badge::BadgeMap::expand(&text.into(), &badges, &mut []);
+    let fixture = Fixture::new();
+    let mut spec = fixture.spec(&shown);
+    spec.badges = map.normalized_ranges(&Breaks::default());
+    let width = px(55.);
+    let fit = fixture.fit(&spec, AvailableSpace::Definite(width));
+    let layout = prepare(&fixture.engine, &fit, width).unwrap().layout;
+    assert_eq!(layout.line_count(), 2, "{:?}", fit.size);
+    for (i, (badge, range)) in badges.iter().zip(spec.badges.iter()).enumerate() {
+        let rect = range_rects(&layout, badge_content(range))
+            .into_iter()
+            .reduce(|a, b| a.union(&b))
+            .unwrap();
+        assert_eq!(rect.size.height, LINE_HEIGHT, "{range:?} {rect:?}");
+        let hit = |x| {
+            map.to_source(
+                layout
+                    .hit_test(point(x, rect.center().y))
+                    .unwrap()
+                    .byte_index,
+            )
+        };
+        let left = hit(rect.left() + px(1.));
+        let right = hit(rect.right() - px(1.));
+        let ends = if i == 0 { (left, right) } else { (right, left) };
+        assert_eq!(ends, (badge.range.start, badge.range.end));
+    }
+}
+
+#[test]
+fn reverse_drag_across_a_wrapped_mixed_direction_badge_copies_the_source_once() {
+    use gpui::{Context, MouseButton, Render};
+    const TEXT: &str = "Report דוח Public Beta is available.\r\nNext row";
+    struct Label;
+    impl Render for Label {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let start = TEXT.find("Public Beta").unwrap();
+            let badge = InlineBadge::new(start..start + "Public Beta".len(), gpui::rgb(0x264466));
+            div().flex().flex_col().items_start().p_4().child(
+                div()
+                    .w(px(120.))
+                    .font(font())
+                    .text_size(px(16.))
+                    .line_height(LINE_HEIGHT)
+                    .debug_selector(|| "badge-label".into())
+                    .child(
+                        typeset(TEXT)
+                            .with_inline_badges([badge])
+                            .unwrap()
+                            .selectable("report"),
+                    ),
+            )
+        }
+    }
+    let (mut cx, _) = provider_app();
+    let (_, visual) = cx.add_window_view(|_, _| Label);
+    let bounds = visual.debug_bounds("badge-label").unwrap();
+    assert!(bounds.size.height >= LINE_HEIGHT * 3.);
+    let first = bounds.origin + point(px(0.1), px(3.));
+    let end = bounds.bottom_right() - point(px(1.), px(2.));
+    let start = TEXT.find("Public Beta").unwrap();
+    let badge = InlineBadge::new(start..start + "Public Beta".len(), gpui::rgb(0x264466));
+    let (display, map) = badge::BadgeMap::expand(&TEXT.into(), &[badge], &mut []);
+    let (display, _, breaks) =
+        hard_breaks(&display, vec![TextStyle::default().to_run(display.len())]);
+    let fixture = Fixture::new();
+    let mut spec = fixture.spec(&display);
+    spec.badges = map.normalized_ranges(&breaks);
+    let fit = fixture.fit(&spec, AvailableSpace::Definite(bounds.size.width));
+    let layout = prepare(&fixture.engine, &fit, bounds.size.width)
+        .unwrap()
+        .layout;
+    let caret = |byte| {
+        let index = breaks.to_normalized(map.to_display(byte));
+        let rect = layout
+            .caret_bounds(ParagraphPosition {
+                byte_index: index,
+                affinity: TextAffinity::Downstream,
+            })
+            .unwrap();
+        bounds.origin + point(rect.left() + px(0.1), rect.center().y)
+    };
+    for (from, to, expected) in [
+        (end, first, TEXT),
+        (caret(start + 6), caret(start + 1), "ublic"),
+    ] {
+        visual.simulate_mouse_down(from, MouseButton::Left, Default::default());
+        visual.simulate_mouse_move(to, MouseButton::Left, Default::default());
+        visual.simulate_mouse_up(to, MouseButton::Left, Default::default());
+        visual.simulate_keystrokes("secondary-c");
+        let copy = visual.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+        assert_eq!(copy.as_deref(), Some(expected));
+    }
 }
 
 #[test]
@@ -673,7 +883,7 @@ fn span_ranges_and_sizes_are_validated_before_layout() {
         assert!(typeset("é!").with_spans(spans).is_err());
     }
     let explicit = span(0..2, Some(px(16.)));
-    assert!(normalized_spans(&[explicit], &Breaks(None), None, px(16.)).is_empty());
+    assert!(normalized_spans(&[explicit], &Breaks::default(), None, px(16.)).is_empty());
 }
 
 #[test]

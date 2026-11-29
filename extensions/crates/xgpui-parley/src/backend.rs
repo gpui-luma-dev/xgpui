@@ -277,7 +277,7 @@ impl ParleyTextSystem {
         options: crate::ParagraphOptions,
         spans: &[crate::ParagraphSpan],
     ) -> Result<crate::ParagraphShape> {
-        self.prepare_with_boxes(text, size, runs, options, spans, Arc::default())
+        self.prepare_with_boxes(text, size, runs, options, spans, &Default::default())
     }
 
     pub(crate) fn prepare_with_boxes(
@@ -287,7 +287,7 @@ impl ParleyTextSystem {
         runs: &[FontRun],
         options: crate::ParagraphOptions,
         spans: &[crate::ParagraphSpan],
-        icons: Arc<[crate::typeset::IconBox]>,
+        inline: &crate::typeset::InlineGeometry,
     ) -> Result<crate::ParagraphShape> {
         crate::options::validate_spans(text, spans)?;
         ensure!(
@@ -296,7 +296,7 @@ impl ParleyTextSystem {
         );
         let mut state = self.state.lock().unwrap();
         let styles = state.styles(text, runs)?;
-        let mut layout = state.build(text, size, &styles, options, spans, &icons)?;
+        let mut layout = state.build(text, size, &styles, options, spans, inline)?;
         layout.break_all_lines(None);
         layout.align(Alignment::Start, AlignmentOptions::default());
         crate::validate_layout_geometry(&layout)?;
@@ -321,7 +321,7 @@ impl ParleyTextSystem {
             faces,
             face_runs,
             size,
-            icons,
+            inline.icons.clone(),
         ))
     }
 }
@@ -406,7 +406,7 @@ impl State {
         styles: &[(Font, Range<usize>)],
         options: crate::ParagraphOptions,
         spans: &[crate::ParagraphSpan],
-        icons: &[crate::typeset::IconBox],
+        inline: &crate::typeset::InlineGeometry,
     ) -> Result<Layout<()>> {
         ensure!(
             f32::from(size).is_finite() && size > px(0.0),
@@ -515,7 +515,13 @@ impl State {
                 range.clone(),
             );
         }
-        for (id, icon) in icons.iter().enumerate() {
+        for badge in inline.badges.iter() {
+            builder.push(
+                StyleProperty::TextWrapMode(parley::TextWrapMode::NoWrap),
+                crate::typeset::badge_content(badge),
+            );
+        }
+        for (id, icon) in inline.icons.iter().enumerate() {
             builder.push_inline_box(parley::InlineBox {
                 id: id as u64,
                 kind: parley::InlineBoxKind::InFlow,
@@ -545,7 +551,7 @@ impl State {
             styles,
             crate::ParagraphOptions::default(),
             &[],
-            &[],
+            &Default::default(),
         )?;
         layout.break_all_lines(None);
         layout.align(Alignment::Start, AlignmentOptions::default());
