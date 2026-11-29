@@ -139,7 +139,27 @@ struct literals and `shape.layout(width)` calls remain source-compatible.
   variations (shaped per run), color, background, underline and strikethrough.
   Truncated text maps back to its source runs, so styles follow the kept text and
   the affix takes its neighbor's style. Decorations use GPUI's own placement.
-  Runs share the inherited font size, and weights and styles need real faces.
+  Weights and styles need real faces. Use `.with_spans(...)?` to override
+  font size or content language on sorted, disjoint UTF-8 byte ranges of the
+  original text. A span can cross a run boundary. Omitted fields inherit the
+  paragraph defaults. Invalid ranges and nonpositive or nonfinite sizes return
+  an error. For example, this label enlarges the platform number:
+
+  ```rust
+  typeset("Platform 12").with_spans([ParagraphSpan {
+      range: 9..11,
+      language: None,
+      font_size: Some(px(32.)),
+  }])?
+  ```
+
+  The engine keys shaping by effective span ranges, sizes and languages after
+  hard-break normalization. A sized span scales line height by the inherited
+  line-height/font-size ratio when the paragraph specifies a line height.
+  Reflow, selection and paint use the shaped sizes. Truncation carries the
+  adjacent source style onto the ellipsis. For retained shapes use
+  `ParleyTextSystem::prepare_paragraph_with_spans`. Try `just text run-styles`
+  to compare Persian and Urdu digit forms and select across different sizes.
 
 Call `typeset(text).selectable("report")` with a stable element ID to enable
 read-only drag selection and Ctrl+C (Command+C on macOS). The highlight follows

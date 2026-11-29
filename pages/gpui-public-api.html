@@ -89,6 +89,8 @@ gives each change's purpose, compatibility and migration in full, and the
 <li><strong>Behavior:</strong> per-run text colors, backgrounds and underlines follow logical runs for right-to-left glyphs on every backend.</li>
 <li><strong>Dependency:</strong> <code>unicode-bidi</code> 0.3 (already in the dependency tree through <code>usvg</code>).</li>
 </ul>
+<h2 id="paragraph-run-size-172">Paragraph glyph size per visual run (#172, proposed)</h2>
+<p><code>PlatformParagraphLayout::font_size_for_run(run_index)</code> supplies the logical pixel size of a run in <code>runs()</code> paint order. The default returns the paragraph's existing <code>font_size()</code>, so backend implementations and callers require no migration. <code>paint_paragraph</code> uses this size for bounds, glyphs and emoji. The addition has no serialized representation. Language and source span APIs belong to xgpui-parley. The size query belongs on the core trait because callers can pass an erased layout to the shared GPUI painter.</p>
 <h2 id="provider-selection-172">Provider-backed text selection (#172, proposed)</h2>
 <ul>
 <li><code>TextSelection</code> carries highlight rectangles and ordered UTF-8 ranges of visible source text. A provider can construct this non-exhaustive result with <code>Default</code> and fill the two vectors. Rectangle order and count are independent of source ranges.</li>

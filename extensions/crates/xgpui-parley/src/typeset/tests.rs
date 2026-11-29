@@ -47,6 +47,7 @@ impl Fixture {
 
     fn spec(&self, text: &str) -> TypesetSpec {
         TypesetSpec {
+            spans: Arc::default(),
             text: text.to_owned().into(),
             fonts: Arc::new([FontRun {
                 len: text.len(),
@@ -148,7 +149,7 @@ fn wrapped_text_reports_min_and_max_content_like_taffys_parley_example() {
     let spec = fixture.spec("alpha beta gamma delta");
     let (min, max) = fixture
         .engine
-        .shape(&spec, &spec.text, spec.fonts.clone())
+        .shape(&spec, &spec.text, spec.fonts.clone(), spec.spans.clone())
         .unwrap()
         .shape
         .content_widths();
@@ -304,6 +305,134 @@ fn line_clamp_limits_height_and_truncates_the_last_line() {
         .unwrap()
         .line_count();
     assert!(lines <= 2, "{shown}");
+}
+
+#[test]
+fn language_and_size_overrides_shape_and_cache_independently() {
+    let fixture = Fixture::new();
+    let digits = "۴۵۶۷";
+    let text = format!("{digits} / {digits}");
+    let split = text.rfind(digits).unwrap();
+    let fa = TextLanguage::parse("fa").unwrap();
+    let ur = TextLanguage::parse("ur").unwrap();
+    let mut spec = fixture.spec(&text);
+    spec.options.language = Some(fa);
+    let fit = |spec: &TypesetSpec| fixture.fit(spec, AvailableSpace::MaxContent).shaped;
+    let original = fit(&spec);
+    let span = ParagraphSpan {
+        range: split..text.len(),
+        language: Some(ur),
+        font_size: None,
+    };
+    spec.spans = Arc::new([span.clone()]);
+    let localized = fit(&spec);
+    let ids = |shape: &Shaped, range: Range<usize>| {
+        let layout = shape.shape.layout(px(500.)).unwrap();
+        let mut glyphs: Vec<_> = layout
+            .runs()
+            .iter()
+            .flat_map(|r| &r.glyphs)
+            .filter(|g| range.contains(&g.index))
+            .map(|g| (g.index, g.id))
+            .collect();
+        glyphs.sort_by_key(|g| g.0);
+        glyphs.into_iter().map(|g| g.1).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        ids(&localized, 0..digits.len()),
+        ids(&original, 0..digits.len())
+    );
+    assert_ne!(
+        ids(&localized, split..text.len()),
+        ids(&original, split..text.len())
+    );
+    spec.spans = Arc::new([ParagraphSpan {
+        font_size: Some(px(32.)),
+        ..span.clone()
+    }]);
+    let enlarged = fit(&spec);
+    assert!(!Arc::ptr_eq(&localized.shape, &enlarged.shape));
+    assert!(enlarged.shape.content_widths().1 > localized.shape.content_widths().1);
+    let layout = enlarged.shape.layout(px(500.)).unwrap();
+    for (index, run) in layout.runs().iter().enumerate() {
+        for glyph in &run.glyphs {
+            assert_eq!(
+                layout.font_size_for_run(index),
+                if glyph.index >= split {
+                    px(32.)
+                } else {
+                    px(16.)
+                }
+            );
+        }
+    }
+    let calls = fixture.shape_calls();
+    assert!(Arc::ptr_eq(&enlarged.shape, &fit(&spec).shape));
+    spec.spans = Arc::new([span]);
+    assert!(Arc::ptr_eq(&localized.shape, &fit(&spec).shape));
+    assert_eq!(fixture.shape_calls(), calls);
+}
+
+#[test]
+fn spans_follow_crlf_truncation_and_visible_line_heights() {
+    let fixture = Fixture::new();
+    let text: SharedString = "first\r\nMMMMMMMMMMMMMM".into();
+    let (normalized, _, breaks) = hard_breaks(&text, vec![TextStyle::default().to_run(text.len())]);
+    let mut spec = nowrap(
+        fixture.spec(&normalized),
+        Some(OverflowKey::End(ellipsis())),
+    );
+    let source_span = ParagraphSpan {
+        range: text.find('M').unwrap()..text.len(),
+        language: None,
+        font_size: Some(px(32.)),
+    };
+    spec.spans = normalized_spans(&[source_span], &breaks, None, spec.font_size);
+    let fit = fixture.fit(&spec, AvailableSpace::Definite(px(120.)));
+    let shown = fit.shaped.shape.source();
+    assert!(
+        shown.starts_with("first\u{2028}M") && shown.ends_with('…'),
+        "{shown}"
+    );
+    let layout = prepare(&fixture.engine, &fit, px(120.)).unwrap().layout;
+    let ellipsis_index = shown.find('…').unwrap();
+    let index = layout
+        .runs()
+        .iter()
+        .position(|r| r.glyphs.iter().any(|g| g.index == ellipsis_index))
+        .unwrap();
+    assert_eq!(layout.font_size_for_run(index), px(32.));
+    assert_eq!(fit.size.height, px(layout.parley_layout().height()));
+    assert!(fit.size.height >= LINE_HEIGHT * 3.);
+    spec.line_clamp = Some(1);
+    assert_eq!(
+        fixture
+            .fit(&spec, AvailableSpace::Definite(px(120.)))
+            .size
+            .height,
+        LINE_HEIGHT
+    );
+}
+
+#[test]
+fn span_ranges_and_sizes_are_validated_before_layout() {
+    let span = |range, font_size| ParagraphSpan {
+        range,
+        font_size,
+        language: None,
+    };
+    for spans in [
+        vec![span(1..2, None)],
+        vec![span(0..4, None)],
+        vec![span(0..0, None)],
+        vec![span(0..2, None), span(0..3, None)],
+        vec![span(0..2, Some(px(0.)))],
+        vec![span(0..2, Some(px(f32::INFINITY)))],
+    ] {
+        assert!(typeset("é!").with_spans(spans).is_err());
+    }
+    let explicit = span(0..2, Some(px(16.)));
+    assert!(normalized_spans(&[explicit], &Breaks(None), None, px(16.)).is_empty());
 }
 
 #[test]

@@ -13,6 +13,7 @@ mod l10n_tests;
 mod paragraph;
 #[cfg(test)]
 mod rtl_checks;
+mod run_styles;
 mod samples;
 #[cfg(test)]
 mod scrolling_table;
@@ -41,6 +42,8 @@ enum Workload {
     Paragraph,
     /// Compare logical paragraph alignments in both writing directions.
     Alignment,
+    /// Language and font size overrides within a paragraph.
+    RunStyles,
     /// Right-to-left labels, styled runs and GPUI paragraphs; same code on both backends.
     Bidi,
     /// Localization QA: one screen in several locales, checked after layout (#355).
@@ -80,13 +83,16 @@ struct Lab {
     input: Entity<input::TextInput>,
     scroll: Option<Entity<workload::ScrollLab>>,
     paragraph: Option<Entity<paragraph::ParagraphLab>>,
-    alignment: bool,
+    workload: Workload,
     bidi: Option<Entity<bidi::BidiLab>>,
     l10n: Option<Entity<l10n::L10nLab>>,
 }
 impl Render for Lab {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        if self.alignment {
+        if self.workload == Workload::RunStyles {
+            return run_styles::demo();
+        }
+        if self.workload == Workload::Alignment {
             return alignment::demo();
         }
         if let Some(bidi) = &self.bidi {
@@ -168,7 +174,10 @@ impl Render for Lab {
 
 fn main() -> Result<()> {
     let mut options = Options::parse();
-    if matches!(options.workload, Workload::Paragraph | Workload::Alignment) {
+    if matches!(
+        options.workload,
+        Workload::Paragraph | Workload::Alignment | Workload::RunStyles
+    ) {
         ensure!(
             options.backend != Backend::Native,
             "this view drives Parley's extension APIs (typeset, explicit options); use --backend parley, or --workload bidi for GPUI paragraphs on native"
@@ -225,7 +234,11 @@ fn main() -> Result<()> {
             }
             if matches!(
                 options.workload,
-                Workload::Paragraph | Workload::Alignment | Workload::Bidi | Workload::L10n
+                Workload::Paragraph
+                    | Workload::Alignment
+                    | Workload::RunStyles
+                    | Workload::Bidi
+                    | Workload::L10n
             ) {
                 for data in paragraph::FONTS {
                     fonts
@@ -370,10 +383,10 @@ fn main() -> Result<()> {
         return Ok(());
     }
     app.run(move |cx| {
-        let alignment = options.workload == Workload::Alignment;
-        if alignment {
+        let standalone_demo = matches!(options.workload, Workload::Alignment | Workload::RunStyles);
+        if standalone_demo {
             xgpui_parley::typeset::install(
-                parley_backend.clone().expect("alignment uses Parley"),
+                parley_backend.clone().expect("paragraph demos use Parley"),
                 cx,
             );
         }
@@ -439,7 +452,7 @@ fn main() -> Result<()> {
                         )
                     }))
                 } else {
-                    if !alignment && paragraph.is_none() && bidi.is_none() && l10n.is_none() {
+                    if !standalone_demo && paragraph.is_none() && bidi.is_none() && l10n.is_none() {
                         window.focus(&input.focus_handle(cx), cx);
                     }
                     None
@@ -450,7 +463,7 @@ fn main() -> Result<()> {
                     input,
                     scroll,
                     paragraph,
-                    alignment,
+                    workload: options.workload,
                     bidi,
                     l10n,
                     name,
@@ -491,6 +504,7 @@ fn launch_pair(options: &Options) -> Result<()> {
                 Workload::Scroll => "scroll",
                 Workload::Paragraph => "paragraph",
                 Workload::Alignment => "alignment",
+                Workload::RunStyles => "run-styles",
                 Workload::Bidi => "bidi",
                 Workload::L10n => "l10n",
             },

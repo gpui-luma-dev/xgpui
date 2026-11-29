@@ -37,6 +37,42 @@ fn native() -> Arc<dyn PlatformTextSystem> {
 }
 
 #[test]
+fn reverse_drag_copies_resized_mixed_size_label() {
+    struct Demo;
+    impl gpui::Render for Demo {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            super::run_styles::demo()
+        }
+    }
+    let engine = parley();
+    let mut cx =
+        TestAppContext::build_with_text_system(TestDispatcher::new(0), None, engine.clone());
+    cx.update(|cx| xgpui_parley::typeset::install(engine, cx));
+    let (_, visual) = cx.add_window_view(|_, _| Demo);
+    visual.simulate_resize(size(px(580.), px(900.)));
+    let wide = visual.debug_bounds("departure-text").unwrap();
+    visual.simulate_resize(size(px(240.), px(900.)));
+    let narrow = visual.debug_bounds("departure-text").unwrap();
+    assert!(narrow.size.height > wide.size.height);
+    let from = narrow.bottom_right() - point(px(1.), px(2.));
+    let to = narrow.origin + point(px(0.1), px(2.));
+    let left = gpui::MouseButton::Left;
+    visual.simulate_mouse_down(from, left, Default::default());
+    visual.simulate_mouse_move(to, left, Default::default());
+    visual.simulate_mouse_up(to, left, Default::default());
+    visual.simulate_keystrokes("secondary-c");
+    let copied = visual.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(
+        copied.as_deref(),
+        Some("Platform 12 departs in 8 minutes.\nCheck the departure board for updates.")
+    );
+}
+
+#[test]
 fn alignment_demo_reflows_both_columns_on_resize() {
     struct Demo;
     impl gpui::Render for Demo {
