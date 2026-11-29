@@ -20,13 +20,43 @@
 </aside>
 <main id="content" tabindex="-1">
 <p><a href="index.html">← Overview</a></p><article class="extension-document"><h1 id="whats-new">What's new</h1>
-<h2 id="gpui-1302-preview">GPUI 1.30.2 upstream integration</h2>
-<p><a href="https://github.com/gpui-luma-dev/xgpui/pull/468">The integration merged into main</a>. These changes are available from source. See the <a href="gpui-1.30-migration.html">GPUI 1.30.2 migration guide</a>.</p>
+<h2 id="xgpui-5-2-0">XGPUI 5.2.0 — GPUI 1.30.2, right-to-left text, native cursors, Shell 0.5 and Curve 0.4</h2>
+<p>Follow <a href="https://github.com/gpui-luma-dev/xgpui/issues/492">release issue #492</a> for publication status and the <a href="https://github.com/gpui-luma-dev/xgpui/releases">GitHub releases</a> for verified packages.</p>
+<h3 id="gpui-1302-preview">GPUI 1.30.2</h3>
+<p>The GPUI sources follow gpui-unofficial 1.30.2. Existing paths, builders, mutable vertices and scene signatures are unchanged. See the <a href="gpui-1.30-migration.html">GPUI 1.30.2 migration guide</a> and the <a href="gpui-public-api.html#gpui-1302-review">API review</a>.</p>
 <ul>
 <li>Stock fills and strokes use tiled path rendering on D3D11, Metal, and wgpu, including WebGL2 texture transport. Shader masks and direct brushes keep their existing coverage paths.</li>
 <li>Timed SVG transforms animate retained sprites using the executor clock. A changed pose invalidates cached backdrop captures that sample it. The <a href="svg-rendering.html#retained-svg-transforms">SVG guide</a> shows how to opt in.</li>
 <li>The SVG rasterizer gains SVGZ support and the displacement-map crash fix. Typed callers keep the public usvg 0.46 error contract.</li>
+<li>Core adds <code>App::active_display</code>, <code>FocusHandle::is_rendered</code>, <code>Window::set_native_titlebar_visibility</code> (macOS) and diagnostic <code>debug_state</code> JSON whose shape may change.</li>
+<li>A window that sets neither <code>display_id</code> nor <code>window_bounds</code> now opens on the active window’s display instead of the primary display.</li>
+<li>If your app exchanges types from a directly imported GPUI helper crate with GPUI, move that helper to 1.30.2 or use the GPUI re-export.</li>
 </ul>
+<h3 id="xgpui-5-2-0-changes">Other changes</h3>
+<ul>
+<li><strong>Right-to-left text.</strong> Native flat GPUI text places carets, hit-tests and wraps mixed-direction lines in logical order. Code that builds <code>WrappedLineLayout</code> with a struct literal should call <code>WrappedLineLayout::new</code>; <code>soft_wrap_offsets()</code> gives the row starts. Parley 0.10 adds an app-wide <a href="right-to-left-text.html#default-direction">plain text direction</a>.</li>
+<li><strong>Display color details.</strong> <code>WindowColorStatus::display()</code> reports bits per channel, encoding and OS color management. <code>is_pending()</code> separates a queued color-mode change from a fallback, and <code>ColorManagementDisabled</code> reports wide output clamped by Windows. Windows 4.1.0 fills these fields; other backends report <code>None</code>.</li>
+<li><strong>Native cursors.</strong> <code>WindowsSystemCursor</code>, <code>MacSystemCursor</code> and the Linux <code>system_cursor</code> module set the platform’s built-in cursors on a window. The cursor galleries are under Shell / window controls in <code>just labs</code>.</li>
+<li><strong>Shell 0.5.</strong> <code>ShellOptions::windows_titlebar_height</code> sets a taller Windows caption row, and <code>windows_titlebar_metrics</code> reports its height, centerline and button insets. Exhaustive <code>ShellOptions</code> struct literals add <code>windows_titlebar_height: None</code>. See the <a href="shell.html#windows-caption-height">shell guide</a>.</li>
+<li><strong>Curve 0.4.</strong> <code>StrokeFootprint</code> gives one outline for painting, bounds and picking, including dashed and variable-width strokes. <code>MeasuredPath</code> places tangent frames by distance, count or spacing with an explicit <code>ContourPolicy</code>. The curve lab adds stroke-picking and contour-frames panels (<code>just curve stroke-picking</code>, <code>just curve contour-frames</code>), also in the browser demo. See the <a href="curve.html#stroke-footprints-and-frames">curve guide</a>.</li>
+</ul>
+<div class="table-wrap"><table>
+<thead><tr><th>Crate</th><th>Previous</th><th>Release</th></tr></thead>
+<tbody>
+<tr><td><code>xgpui</code></td><td>5.1.0</td><td><strong>5.2.0</strong></td></tr>
+<tr><td><code>xgpui-apple</code></td><td>6.0.0</td><td><strong>6.0.1</strong></td></tr>
+<tr><td><code>xgpui-linux</code></td><td>4.0.0</td><td><strong>4.1.0</strong></td></tr>
+<tr><td><code>xgpui-macos</code></td><td>6.1.0</td><td><strong>6.2.0</strong></td></tr>
+<tr><td><code>xgpui-web</code></td><td>4.0.0</td><td><strong>4.0.1</strong></td></tr>
+<tr><td><code>xgpui-wgpu</code></td><td>4.0.0</td><td><strong>4.0.1</strong></td></tr>
+<tr><td><code>xgpui-windows</code></td><td>4.0.1</td><td><strong>4.1.0</strong></td></tr>
+<tr><td><code>xgpui-curve</code></td><td>0.3.0</td><td><strong>0.4.0</strong></td></tr>
+<tr><td><code>xgpui-media</code></td><td>0.8.0</td><td><strong>0.8.1</strong></td></tr>
+<tr><td><code>xgpui-parley</code></td><td>0.9.0</td><td><strong>0.10.0</strong></td></tr>
+<tr><td><code>xgpui-shader</code></td><td>0.6.0</td><td><strong>0.6.1</strong></td></tr>
+<tr><td><code>xgpui-shell</code></td><td>0.4.1</td><td><strong>0.5.0</strong></td></tr>
+<tr><td><code>xgpui-svg</code></td><td>0.5.1</td><td><strong>0.5.2</strong></td></tr>
+</tbody></table></div>
 <h2 id="xgpui-5-1-0">XGPUI 5.1.0 — owned curve geometry, macOS zoom and Windows fixes</h2>
 <p>Follow <a href="https://github.com/gpui-luma-dev/xgpui/issues/450">release issue #450</a> for publication status and the <a href="https://github.com/gpui-luma-dev/xgpui/releases">GitHub releases</a> for verified packages.</p>
 <ul>
