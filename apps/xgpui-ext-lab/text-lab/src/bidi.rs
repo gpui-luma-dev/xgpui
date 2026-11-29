@@ -338,6 +338,32 @@ fn section(title: &str, expect: &str) -> gpui::Div {
         )
 }
 
+fn provider_selection_demo() -> gpui::Div {
+    let wrapped = StyledText::new(
+        "Search hits for report in שלום עולם and مرحبا: open the link. Old price 40 € now 32 €.",
+    );
+    let cut = StyledText::new("Report שלום עולם — original price 40 € — now 32 €");
+    section(
+        "Select and copy provider-backed plain text",
+        "Drag from the price back into the Hebrew or Arabic, then copy. In the second label, only the visible ends copy.",
+    )
+    .child(
+        div()
+            .w(px(220.))
+            .text_size(FONT_SIZE)
+            .child(xgpui_parley::selectable_text("wrapped-search-hits", wrapped)),
+    )
+    .child(
+        div()
+            .w(px(210.))
+            .text_size(FONT_SIZE)
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis_middle()
+            .child(xgpui_parley::selectable_text("cut-search-hits", cut)),
+    )
+}
+
 impl Render for BidiLab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(parley) = &self.parley
@@ -760,6 +786,7 @@ impl Render for BidiLab {
                     .child(format!("{} text: right to left and paragraphs", self.name)),
             )
             .child(format!("Paragraph support: {support_note}"))
+            .children(self.plain_on_parley.then(provider_selection_demo))
             .child(labels)
             .children(flat_hit_testing)
             .child(styled)

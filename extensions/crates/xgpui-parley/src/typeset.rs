@@ -21,6 +21,8 @@ use parley::Alignment;
 use std::{cell::RefCell, collections::HashMap, hash::Hash, ops::Range, rc::Rc, sync::Arc};
 
 mod selection;
+mod selectable_text;
+pub use selectable_text::selectable_text;
 
 /// Install `parley` as the engine behind [`typeset`] elements.
 ///
@@ -28,9 +30,7 @@ mod selection;
 /// `Application::with_platform_and_text_system`, so the font IDs GPUI resolves
 /// from text styles belong to it and its glyphs reach the shared atlas.
 pub fn install(parley: Arc<ParleyTextSystem>, cx: &mut App) {
-    if !cx.has_global::<TypesetEngine>() {
-        selection::bind_copy(cx);
-    }
+    selection::bind_copy(cx);
     cx.set_global(TypesetEngine::new(parley));
 }
 
@@ -495,6 +495,25 @@ pub struct Prepared {
     pieces: Arc<[Piece]>,
     /// Height of the lines a line clamp allows, when the layout has more.
     clamp_height: Option<Pixels>,
+}
+
+impl Prepared {
+    /// Last selectable byte boundary in the displayed, normalized text.
+    fn visible_end(&self) -> usize {
+        let Some(height) = self.clamp_height else {
+            return self.layout.source().len();
+        };
+        self.layout
+            .parley_layout()
+            .lines()
+            .take_while(|line| px(line.metrics().block_min_coord) < height)
+            .last()
+            .map_or(0, |line| {
+                let range = line.text_range();
+                let last_line = &self.layout.source()[range.clone()];
+                range.start + last_line.trim_end_matches(LINE_SEPARATOR).len()
+            })
+    }
 }
 
 /// Lines beyond a clamp are laid out but must not show: the height of the

@@ -2,15 +2,15 @@
 //! [`gpui::TextLayoutProvider`] installed with [`install_text_layout`].
 use super::{
     Breaks, Fitted, LINE_SEPARATOR, PaintRun, Pass, Piece, Prepared, SpecStyle, TypesetEngine,
-    build_spec, install, paint_prepared, prepare, source_index,
+    build_spec, install, paint_prepared, prepare, range_rects,
 };
 use crate::{ParleyTextSystem, TextDirection};
 use gpui::{
     App, AvailableSpace, Bounds, ParagraphPosition, Pixels, Point, ProvidedTextLayout, Size,
-    TextAffinity, TextLayoutProvider, TextLayoutRequest, Window, point, px,
+    TextAffinity, TextLayoutProvider, TextLayoutRequest, TextSelection, Window, point, px,
 };
 use icu_properties::{CodePointMapData, props::BidiClass};
-use std::{rc::Rc, sync::Arc};
+use std::{ops::Range, rc::Rc, sync::Arc};
 
 /// An explicit base direction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,7 +136,7 @@ impl TextLayoutProvider for ParleyTextLayout {
         spec.options.direction = resolve_direction(text_layout_direction(cx), &spec.text);
         match engine.fit(&spec, known_dimensions, available_space) {
             Ok(fitted) => Some(Box::new(Laid {
-                len: request.text.len(),
+                source: request.text.clone(),
                 fitted,
                 runs,
                 breaks,
@@ -153,8 +153,7 @@ impl TextLayoutProvider for ParleyTextLayout {
 
 /// One element's fitted text and, after prepaint, its placed layout.
 struct Laid {
-    /// Byte length of the element's text.
-    len: usize,
+    source: gpui::SharedString,
     fitted: Fitted,
     runs: Arc<[PaintRun]>,
     breaks: Breaks,
@@ -215,19 +214,25 @@ impl ProvidedTextLayout for Laid {
             return Err(0);
         };
         let local = position - point(prepared.offset, px(0.0));
-        let shown = prepared
-            .layout
-            .hit_test(local)
-            .map_or(0, |hit| hit.byte_index);
+        let visible_end = prepared.visible_end();
+        let shown = if position.y < px(0.) {
+            0
+        } else if position.y >= self.visible_height(prepared) {
+            visible_end
+        } else {
+            prepared
+                .layout
+                .hit_test(local)
+                .map_or(0, |hit| hit.byte_index.min(visible_end))
+        };
         let index = self
             .breaks
-            .to_source(source_index(&prepared.pieces, shown))
-            .min(self.len);
+            .to_source(source_boundary(&prepared.pieces, shown));
         let inside = position.x >= px(0.0)
             && position.x < self.size.width
             && position.y >= px(0.0)
             && position.y < self.visible_height(prepared);
-        if inside && index < self.len {
+        if inside && index < self.source.len() {
             Ok(index)
         } else {
             Err(index)
@@ -236,7 +241,7 @@ impl ProvidedTextLayout for Laid {
 
     fn position_for_index(&self, index: usize) -> Option<Point<Pixels>> {
         let prepared = self.prepared.as_ref()?;
-        if index > self.len {
+        if index > self.source.len() {
             return None;
         }
         let shown = shown_index(&prepared.pieces, self.breaks.to_normalized(index))?;
@@ -251,6 +256,46 @@ impl ProvidedTextLayout for Laid {
             return None;
         }
         Some(caret.origin + point(prepared.offset, px(0.0)))
+    }
+
+    fn selection_for_range(&self, range: Range<usize>) -> Option<TextSelection> {
+        let prepared = self.prepared.as_ref()?;
+        self.source.get(range.clone())?;
+        let mut selection = TextSelection::default();
+        if range.is_empty() {
+            return Some(selection);
+        }
+        let visible_end = prepared.visible_end();
+        let clip = Bounds::new(
+            Point::default(),
+            gpui::size(self.size.width, self.visible_height(prepared)),
+        );
+        for piece in prepared
+            .pieces
+            .iter()
+            .filter(|p| p.copied && p.shown.start < visible_end)
+        {
+            let len = piece.shown.end.min(visible_end) - piece.shown.start;
+            let start = self.breaks.to_source(piece.source).max(range.start);
+            let end = self.breaks.to_source(piece.source + len).min(range.end);
+            if start >= end {
+                continue;
+            }
+            selection.source_ranges.push(start..end);
+            let shown =
+                |index| piece.shown.start + (self.breaks.to_normalized(index) - piece.source);
+            let shown = shown(start)..shown(end);
+            if !shown.is_empty() {
+                for mut rect in range_rects(&prepared.layout, shown) {
+                    rect.origin.x += prepared.offset;
+                    let rect = rect.intersect(&clip);
+                    if !rect.is_empty() {
+                        selection.bounds.push(rect);
+                    }
+                }
+            }
+        }
+        Some(selection)
     }
 
     fn wrapped_text(&self) -> String {
@@ -268,6 +313,25 @@ impl ProvidedTextLayout for Laid {
             .collect::<Vec<_>>()
             .join("\n")
     }
+}
+
+/// Map a caret on a synthetic affix to the nearest retained boundary.
+/// The affix's style anchor can be inside the preceding grapheme.
+fn source_boundary(pieces: &[Piece], shown: usize) -> usize {
+    let mut previous = None;
+    for piece in pieces.iter().filter(|piece| piece.copied) {
+        if shown < piece.shown.start {
+            return match previous {
+                Some((end, source)) if shown - end < piece.shown.start - shown => source,
+                _ => piece.source,
+            };
+        }
+        if shown <= piece.shown.end {
+            return piece.source + (shown - piece.shown.start);
+        }
+        previous = Some((piece.shown.end, piece.source + piece.shown.len()));
+    }
+    previous.map_or(0, |(_, source)| source)
 }
 
 /// The shown index displaying an untruncated index, if truncation kept it.

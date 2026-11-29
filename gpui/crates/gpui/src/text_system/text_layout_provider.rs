@@ -11,7 +11,7 @@ use crate::{
     TextOverflow, TextRun, WhiteSpace, Window,
 };
 use anyhow::Result;
-use std::{rc::Rc, sync::Arc};
+use std::{ops::Range, rc::Rc, sync::Arc};
 
 /// Lays out GPUI's plain text elements in place of flat lines.
 ///
@@ -58,6 +58,20 @@ pub struct TextLayoutRequest {
     pub text_align: TextAlign,
 }
 
+/// Visible parts of a read-only selection in one laid-out text element.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct TextSelection {
+    /// Highlight fragments. A wrapped or bidirectional line may contribute several.
+    /// Provider coordinates are element-local; [`crate::TextLayout::selection_for_range`]
+    /// returns window coordinates.
+    pub bounds: Vec<Bounds<Pixels>>,
+    /// Nonempty, ordered, disjoint UTF-8 byte ranges within the requested source
+    /// range. Concatenate these source slices to copy, preserving original line
+    /// endings and skipping hidden text and synthetic truncation affixes.
+    pub source_ranges: Vec<Range<usize>>,
+}
+
 /// A layout measured by a [`TextLayoutProvider`]. Positions are relative to the
 /// element's origin, and indices are byte offsets into the request's text.
 pub trait ProvidedTextLayout {
@@ -92,6 +106,13 @@ pub trait ProvidedTextLayout {
 
     /// The position of the caret before the byte at `index`, at the top of its line.
     fn position_for_index(&self, index: usize) -> Option<Point<Pixels>>;
+
+    /// Query the visible fragments of an ordered source range after prepaint.
+    /// Endpoints are UTF-8 character boundaries. Return `None` when unavailable
+    /// and an empty selection for a supported empty or wholly hidden range.
+    fn selection_for_range(&self, _range: Range<usize>) -> Option<TextSelection> {
+        None
+    }
 
     /// The displayed text, with each soft wrap as a newline.
     fn wrapped_text(&self) -> String;

@@ -933,6 +933,22 @@ impl TextLayout {
         Err(line_start_ix.saturating_sub(1))
     }
 
+    /// Query visible selection fragments in window coordinates. Takes an ordered
+    /// UTF-8 byte range into the original text. Returns `None` before prepaint,
+    /// for invalid ranges, or when the active layout does not support selection.
+    pub fn selection_for_range(&self, range: Range<usize>) -> Option<crate::TextSelection> {
+        let state = self.0.borrow();
+        let state = state.as_ref()?;
+        let origin = state.bounds?.origin;
+        let provided = state.provided.as_ref()?;
+        provided.text.get(range.clone())?;
+        let mut selection = provided.layout.selection_for_range(range)?;
+        for rect in &mut selection.bounds {
+            rect.origin += origin;
+        }
+        Some(selection)
+    }
+
     /// Get the pixel position for the given byte index.
     pub fn position_for_index(&self, index: usize) -> Option<Point<Pixels>> {
         let element_state = self.0.borrow();
@@ -1518,6 +1534,7 @@ mod tests {
             let cx = cx.add_empty_window();
             let element = StyledText::new(text);
             let layout = element.layout().clone();
+            assert!(layout.selection_for_range(0..0).is_none());
             cx.draw(point(px(5.), px(7.)), size(px(300.), px(100.)), |_, _| {
                 div()
                     .flex()
@@ -1560,6 +1577,7 @@ mod tests {
             assert_eq!(layout.wrapped_text(), "provided");
             assert_eq!(layout.text(), "hello");
             assert_eq!(layout.len(), 5);
+            assert!(layout.selection_for_range(0..5).is_none());
         }
 
         #[gpui::test]
@@ -1570,6 +1588,7 @@ mod tests {
             assert!(fake.request.borrow().is_some(), "provider was asked");
             assert_eq!(layout.line_layouts().len(), 1);
             assert_eq!(layout.wrapped_text(), "flat");
+            assert!(layout.selection_for_range(0..4).is_none());
 
             cx.update(|cx| cx.clear_text_layout_provider());
             fake.request.replace(None);
