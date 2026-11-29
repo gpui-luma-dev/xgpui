@@ -50,7 +50,7 @@ pub(crate) struct ShaderRenderer {
     globals: ID3D11Buffer,
     blend: ID3D11BlendState,
     wide_blend: ID3D11BlendState,
-    state: ID3DDeviceContextState,
+    state: DrawContextState,
 }
 impl ShaderRenderer {
     pub fn new(device: &ID3D11Device) -> Result<Self> {
@@ -65,17 +65,9 @@ impl ShaderRenderer {
             BlendOpAlpha: D3D11_BLEND_OP_ADD,
             RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8,
         };
-        let (mut blend, mut state) = (None, None);
+        let mut blend = None;
         unsafe {
             device.CreateBlendState(&desc, Some(&mut blend))?;
-            device.cast::<ID3D11Device1>()?.CreateDeviceContextState(
-                0,
-                &[device.GetFeatureLevel()],
-                D3D11_SDK_VERSION,
-                &ID3D11Device::IID,
-                None,
-                Some(&mut state),
-            )?;
         }
         desc.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
         let mut wide_blend = None;
@@ -90,7 +82,7 @@ impl ShaderRenderer {
             globals: dynamic_uniform_buffer(device)?,
             blend: blend.context("shader blend")?,
             wide_blend: wide_blend.context("wide shader blend")?,
-            state: state.context("shader context state")?,
+            state: DrawContextState::new(device)?,
         })
     }
     pub fn prepare(
@@ -173,7 +165,7 @@ impl ShaderRenderer {
             return Ok(());
         };
 
-        let dc = context.cast::<ID3D11DeviceContext1>()?;
+        let dc = context;
         let globals = [
             (extent.width.0 as f32).to_bits(),
             (extent.height.0 as f32).to_bits(),
@@ -191,11 +183,8 @@ impl ShaderRenderer {
             )?;
             std::ptr::copy_nonoverlapping(globals.as_ptr().cast::<u8>(), mapped.pData.cast(), 16);
             context.Unmap(&self.globals, 0);
-            // Emulated command lists can fault in the D3D11 command-list cache on
-            // reuse or destruction (#445). This batch already runs on the draw thread.
-            let mut previous = None;
-            dc.SwapDeviceContextState(&self.state, Some(&mut previous));
-            pipeline.shader.bind(&dc);
+            let _state = self.state.bind(dc)?;
+            pipeline.shader.bind(dc);
             dc.OMSetRenderTargets(Some(&[Some(target.clone())]), None);
             dc.RSSetViewports(Some(&[viewport(extent)]));
             dc.OMSetBlendState(
@@ -227,10 +216,6 @@ impl ShaderRenderer {
                 ),
             );
             dc.DrawInstanced(6, range.len() as u32, 0, 0);
-            // Release the batch bindings, including the swap-chain render target,
-            // before saving this state for the next draw.
-            dc.ClearState();
-            dc.SwapDeviceContextState(previous.as_ref(), None);
             pipeline.shader.device.GetDeviceRemovedReason()?;
         }
         Ok(())

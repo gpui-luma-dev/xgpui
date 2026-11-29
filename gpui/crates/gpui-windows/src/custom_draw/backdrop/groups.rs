@@ -129,7 +129,6 @@ impl Groups {
         pipeline: &CompositorPipeline,
         uniform: &ID3D11Buffer,
         dc: &ID3D11DeviceContext,
-        context: &ID3D11DeviceContext,
         source: &ID3D11Texture2D,
         target: &ID3D11RenderTargetView,
         size: Size<DevicePixels>,
@@ -213,9 +212,6 @@ impl Groups {
                 dc.PSSetShaderResources(0, Some(&[None, None]));
                 dc.OMSetRenderTargets(None, None);
             }
-            let mut commands = None;
-            dc.FinishCommandList(false, Some(&mut commands))?;
-            context.ExecuteCommandList(commands.as_ref().context("group boundary commands")?, true);
             pipeline.device.GetDeviceRemovedReason()?;
         }
         Ok(())

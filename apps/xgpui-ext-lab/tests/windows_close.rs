@@ -1,12 +1,12 @@
-//! Native window close and instanced shader teardown on Windows (#277, #445).
+//! Native window close with an instanced shader and blurred text shadow (#277, #445, #490).
 //!
 //! Windows destroys the HWND before GPUI drops its window, so anything that still
 //! called Win32 with that handle afterwards logged `Invalid window handle`
 //! (0x80070578, or `DRAGDROP_E_INVALIDHWND` from `RevokeDragDrop`). This closes one
 //! window through each path, with a shader window keeping the app alive:
 //! the system menu's Close (`SC_CLOSE`, sent by the caption X and Alt+F4), a plain
-//! `WM_CLOSE`, and GPUI's `remove_window()`. Finally it closes the shader window and
-//! verifies that the application returns normally without logging errors.
+//! `WM_CLOSE`, and GPUI's `remove_window()`. The last window paints a text shadow
+//! before closing, and the application must return normally without logging errors.
 #[cfg(target_os = "windows")]
 fn main() {
     use gpui::{prelude::*, *};
@@ -16,7 +16,10 @@ fn main() {
         Foundation::{HWND, LPARAM, WPARAM},
         UI::WindowsAndMessaging::{IsWindow, PostMessageW, SC_CLOSE, WM_CLOSE, WM_SYSCOMMAND},
     };
-    use xgpui_shader::{Brush, painted};
+    use xgpui_shader::{
+        Brush, painted,
+        typography::{SelectableText, TextShadow},
+    };
 
     /// Records every warning and error the backend logs.
     struct Capture(Mutex<Vec<String>>);
@@ -39,15 +42,26 @@ fn main() {
     log::set_logger(&CAPTURE).expect("install the capturing logger");
     log::set_max_level(log::LevelFilter::Warn);
 
-    struct Surface(Option<Brush>);
+    enum Surface {
+        Plain,
+        Shader(Brush),
+        Shadow(Entity<SelectableText>),
+    }
     impl Render for Surface {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            match &self.0 {
-                Some(brush) => painted()
+            match self {
+                Self::Shader(brush) => painted()
                     .size_full()
                     .bg_brush(brush.clone())
                     .into_any_element(),
-                None => div().size_full().bg(rgb(0x202020)).into_any_element(),
+                Self::Plain => div().size_full().bg(rgb(0x202020)).into_any_element(),
+                Self::Shadow(text) => div()
+                    .size_full()
+                    .bg(black())
+                    .text_color(rgb(0x0000ff))
+                    .text_size(px(28.))
+                    .child(text.clone())
+                    .into_any_element(),
             }
         }
     }
@@ -65,7 +79,7 @@ fn main() {
     let posted_last_close = Rc::new(Cell::new(false));
     let posted = posted_last_close.clone();
     gpui_platform::application().run(move |cx| {
-        let open = |cx: &mut App, x: f32, brush: Option<Brush>| {
+        let open = |cx: &mut App, x: f32, surface: Surface| {
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds::new(
@@ -74,14 +88,18 @@ fn main() {
                     ))),
                     ..Default::default()
                 },
-                |_, cx| cx.new(|_| Surface(brush)),
+                |_, cx| cx.new(|_| surface),
             )
             .expect("open real window")
         };
-        let anchor = open(cx, 40., Some(Brush::solid([0., 1., 0., 1.]).unwrap()));
-        let system_close = open(cx, 260., None);
-        let plain_close = open(cx, 480., None);
-        let removed = open(cx, 700., None);
+        let anchor = open(
+            cx,
+            40.,
+            Surface::Shader(Brush::solid([0., 1., 0., 1.]).unwrap()),
+        );
+        let system_close = open(cx, 260., Surface::Plain);
+        let plain_close = open(cx, 480., Surface::Plain);
+        let removed = open(cx, 700., Surface::Plain);
         cx.activate(true);
 
         cx.spawn(async move |cx| {
@@ -130,18 +148,38 @@ fn main() {
             .map(|(path, _)| path)
             .collect();
             assert!(still_open.is_empty(), "windows still open: {still_open:?}");
-            // #445: release the instanced shader renderer through native last-window close.
-            let last = anchor
-                .update(cx, |_, window, _| {
+            // #445: exercise an instanced brush in the last window.
+            anchor
+                .update(cx, |view, window, cx| {
                     let image = window.render_to_image().expect("read back shader frame");
                     let pixel = image.get_pixel(image.width() / 2, image.height() / 2).0;
                     assert!(
                         pixel[1] > 200 && pixel[0] < 50,
                         "missing green shader: {pixel:?}"
                     );
-                    hwnd(window)
+                    // #490: paint a blurred red glow around blue glyphs before closing.
+                    *view = Surface::Shadow(cx.new(|cx| {
+                        let mut text = SelectableText::new("Shadow", cx).unwrap();
+                        text.set_shadow(
+                            Some(TextShadow::glow(rgb(0xff0000).into(), px(8.)).unwrap()),
+                            cx,
+                        );
+                        text
+                    }));
+                    cx.notify();
                 })
                 .expect("shader window");
+            pause(500).await;
+            let last = anchor
+                .update(cx, |_, window, _| {
+                    let image = window.render_to_image().expect("read back text shadow");
+                    assert!(
+                        image.pixels().any(|p| p[0] > p[2].saturating_add(32)),
+                        "missing red text shadow"
+                    );
+                    hwnd(window)
+                })
+                .expect("shadow window");
             unsafe {
                 PostMessageW(
                     Some(last),
