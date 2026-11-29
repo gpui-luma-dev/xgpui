@@ -15,6 +15,7 @@ pub struct ParagraphShape {
     source: Arc<str>,
     layout: Layout<()>,
     faces: Arc<[FontId]>,
+    icons: Arc<[crate::typeset::IconBox]>,
     face_runs: Arc<[(Range<usize>, FontId)]>,
     font_size: Pixels,
 }
@@ -26,6 +27,7 @@ pub struct ParagraphLayout {
     faces: Arc<[FontId]>,
     font_size: Pixels,
     width: Pixels,
+    pub(crate) icons: Vec<crate::typeset::PlacedIcon>,
     runs: Vec<ShapedRun>,
     /// Sizes through the last run with an override. Uniform layouts allocate nothing.
     run_sizes: Vec<Pixels>,
@@ -38,12 +40,14 @@ impl ParagraphShape {
         faces: Vec<FontId>,
         face_runs: Vec<(Range<usize>, FontId)>,
         font_size: Pixels,
+        icons: Arc<[crate::typeset::IconBox]>,
     ) -> Self {
         Self {
             source,
             layout,
             faces: faces.into(),
             face_runs: face_runs.into(),
+            icons,
             font_size,
         }
     }
@@ -112,12 +116,31 @@ impl ParagraphShape {
         layout.align(alignment.parley(), AlignmentOptions::default());
         let width = break_width.unwrap_or(px(layout.width()));
         crate::validate_layout_geometry(&layout)?;
+        let mut icons = Vec::new();
         let mut runs = Vec::new();
         let mut run_sizes = Vec::new();
-        for line in layout.lines().filter(|_| !self.source.is_empty()) {
+        for line in layout
+            .lines()
+            .filter(|_| !self.source.is_empty() || !self.icons.is_empty())
+        {
             for item in line.items() {
-                let parley::PositionedLayoutItem::GlyphRun(item) = item else {
-                    anyhow::bail!("inline boxes are unsupported");
+                let item = match item {
+                    parley::PositionedLayoutItem::GlyphRun(item) => item,
+                    parley::PositionedLayoutItem::InlineBox(placed) => {
+                        let icon = &self.icons[placed.id as usize];
+                        let text = line.text_range();
+                        let box_only_line = (text.start > text.end).then(|| {
+                            let metrics = line.metrics();
+                            px(metrics.block_min_coord)..px(metrics.block_max_coord)
+                        });
+                        icons.push(crate::typeset::PlacedIcon {
+                            slot: icon.slot,
+                            index: icon.index,
+                            bounds: Bounds::new(point(px(placed.x), px(placed.y)), icon.size),
+                            box_only_line,
+                        });
+                        continue;
+                    }
                 };
                 let range = item.run().text_range();
                 let binding = self
@@ -173,6 +196,7 @@ impl ParagraphShape {
             font_size: self.font_size,
             width,
             runs,
+            icons,
             run_sizes,
         })
     }
@@ -199,6 +223,27 @@ impl ParagraphLayout {
         &self.faces
     }
 
+    pub(crate) fn line_source_range(&self, line: &parley::layout::Line<'_, ()>) -> Range<usize> {
+        let range = line.text_range();
+        if range.start <= range.end {
+            return range;
+        }
+        // Parley gives a box-only line no text range. All boxes on that
+        // line occupy the same insertion boundary in the source.
+        let top = px(line.metrics().block_min_coord);
+        let index = self
+            .icons
+            .iter()
+            .find(|icon| {
+                icon.box_only_line
+                    .as_ref()
+                    .is_some_and(|band| band.start == top)
+            })
+            .expect("a line without a text range contains an inline box")
+            .index;
+        index..index
+    }
+
     fn cursor(&self, position: TextPosition) -> Result<Cursor> {
         ensure!(
             self.source.is_char_boundary(position.byte_index),
@@ -217,6 +262,18 @@ impl ParagraphLayout {
             f32::from(point.x).is_finite() && f32::from(point.y).is_finite(),
             "invalid hit point"
         );
+        if let Some(icon) = self.icons.iter().find(|icon| {
+            icon.bounds.contains(&point)
+                || icon
+                    .box_only_line
+                    .as_ref()
+                    .is_some_and(|band| band.contains(&point.y))
+        }) {
+            return Ok(TextPosition {
+                byte_index: icon.index,
+                affinity: gpui::TextAffinity::Downstream,
+            });
+        }
         Ok(position(Cursor::from_point(
             &self.layout,
             point.x.into(),

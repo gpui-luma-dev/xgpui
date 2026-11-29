@@ -47,6 +47,7 @@ impl Fixture {
 
     fn spec(&self, text: &str) -> TypesetSpec {
         TypesetSpec {
+            icons: Arc::default(),
             spans: Arc::default(),
             text: text.to_owned().into(),
             fonts: Arc::new([FontRun {
@@ -149,7 +150,13 @@ fn wrapped_text_reports_min_and_max_content_like_taffys_parley_example() {
     let spec = fixture.spec("alpha beta gamma delta");
     let (min, max) = fixture
         .engine
-        .shape(&spec, &spec.text, spec.fonts.clone(), spec.spans.clone())
+        .shape(
+            &spec,
+            &spec.text,
+            spec.fonts.clone(),
+            spec.spans.clone(),
+            spec.icons.clone(),
+        )
         .unwrap()
         .shape
         .content_widths();
@@ -305,6 +312,240 @@ fn line_clamp_limits_height_and_truncates_the_last_line() {
         .unwrap()
         .line_count();
     assert!(lines <= 2, "{shown}");
+}
+
+#[test]
+fn inline_boxes_align_wrap_and_hit_the_source_boundary() {
+    let fixture = Fixture::new();
+    for text in ["One two three", "אחת שתיים שלוש"] {
+        let anchor = text.find(' ').unwrap() + 1;
+        let mut spec = fixture.spec(text);
+        spec.icons = Arc::new([IconBox {
+            index: anchor,
+            slot: 0,
+            size: size(px(32.), px(36.)),
+            baseline: px(27.),
+        }]);
+        let layout_at = |width| {
+            let fitted = fixture.fit(&spec, AvailableSpace::Definite(width));
+            let layout = prepare(&fixture.engine, &fitted, width).unwrap().layout;
+            assert_eq!(fitted.size.height, px(layout.parley_layout().height()));
+            layout
+        };
+        let wide = layout_at(px(280.));
+        let narrow = layout_at(px(53.));
+        assert_eq!(wide.line_count(), 1);
+        assert!(narrow.line_count() > 1);
+        for layout in [&wide, &narrow] {
+            assert_eq!(layout.icons.len(), 1);
+            let icon = &layout.icons[0];
+            let line = layout
+                .parley_layout()
+                .lines()
+                .find(|l| {
+                    l.items()
+                        .any(|item| matches!(item, parley::PositionedLayoutItem::InlineBox(_)))
+                })
+                .unwrap();
+            assert_eq!(icon.bounds.size, size(px(32.), px(36.)));
+            assert!((f32::from(icon.bounds.top()) + 27. - line.metrics().baseline).abs() < 0.01);
+            for x in [icon.bounds.left() + px(1.), icon.bounds.right() - px(1.)] {
+                assert_eq!(
+                    layout
+                        .hit_test(point(x, icon.bounds.center().y))
+                        .unwrap()
+                        .byte_index,
+                    anchor
+                );
+            }
+        }
+        assert!(narrow.icons[0].bounds.top() > wide.icons[0].bounds.top());
+    }
+}
+
+#[test]
+fn icons_can_fill_an_empty_label_or_trigger_truncation_on_their_own() {
+    let fixture = Fixture::new();
+    let mut spec = fixture.spec("");
+    let icon = IconBox {
+        index: 0,
+        slot: 0,
+        size: size(px(48.), px(30.)),
+        baseline: px(30.),
+    };
+    spec.icons = Arc::new([icon.clone()]);
+    let fit = fixture.fit(&spec, AvailableSpace::MaxContent);
+    assert!(
+        fit.size.width >= px(48.) && fit.size.height >= px(30.),
+        "{:?}",
+        fit.size
+    );
+    let layout = prepare(&fixture.engine, &fit, fit.size.width)
+        .unwrap()
+        .layout;
+    assert_eq!(
+        layout
+            .hit_test(layout.icons[0].bounds.center())
+            .unwrap()
+            .byte_index,
+        0
+    );
+
+    let mut spec = nowrap(fixture.spec("abc"), Some(OverflowKey::End(ellipsis())));
+    spec.icons = Arc::new([IconBox { index: 2, ..icon }]);
+    let fit = fixture.fit(&spec, AvailableSpace::Definite(px(40.)));
+    assert!(fit.shaped.shape.source().ends_with('…'));
+    let layout = prepare(&fixture.engine, &fit, px(40.)).unwrap().layout;
+    assert!(layout.icons.is_empty());
+}
+
+#[test]
+fn icon_only_labels_paint_the_current_svg_with_cached_geometry() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (mut cx, parley) = provider_app();
+    let errors = Arc::new(AtomicUsize::new(0));
+    parley.set_layout_error_handler(Arc::new({
+        let errors = errors.clone();
+        move |_| {
+            errors.fetch_add(1, Ordering::Relaxed);
+        }
+    }));
+    let visual = cx.add_empty_window();
+    let draw = |visual: &mut VisualTestContext, svg: &[u8]| {
+        let icon = InlineIcon::new(0, size(px(20.), px(20.)), svg);
+        visual.draw(
+            point(px(0.), px(0.)),
+            size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
+            |_, _| {
+                typeset("")
+                    .with_runs(vec![])
+                    .with_inline_icons([icon])
+                    .unwrap()
+            },
+        );
+    };
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><circle cx="4" cy="4" r="3"/></svg>"#;
+    draw(visual, svg);
+    assert_eq!(errors.load(Ordering::Relaxed), 0);
+    let shaped = parley.shape_calls();
+    draw(visual, b"invalid SVG");
+    assert_eq!(
+        errors.load(Ordering::Relaxed),
+        1,
+        "paint read the new artwork"
+    );
+    assert_eq!(parley.shape_calls(), shaped, "same geometry");
+}
+
+#[test]
+fn clamping_at_an_icon_only_line_keeps_the_preceding_text_selectable() {
+    let fixture = Fixture::new();
+    let mut spec = fixture.spec("ab cd ef");
+    spec.icons = Arc::new([IconBox {
+        index: 3,
+        slot: 0,
+        size: size(px(39.), px(25.)),
+        baseline: px(20.),
+    }]);
+    spec.line_clamp = Some(2);
+    let width = px(40.);
+    let fit = fixture.fit(&spec, AvailableSpace::Definite(width));
+    let prepared = prepare(&fixture.engine, &fit, width).unwrap();
+    assert!(prepared.clamp_height.is_some());
+    assert_eq!(prepared.visible_end(), 3);
+    let icon = &prepared.layout.icons[0];
+    let beside = point(icon.bounds.right() + px(0.5), icon.bounds.center().y);
+    assert_eq!(prepared.layout.hit_test(beside).unwrap().byte_index, 3);
+}
+
+#[test]
+fn dragging_from_and_across_an_inline_icon_copies_logical_text_only() {
+    use gpui::{Context, MouseButton, Render};
+    const TEXT: &str = "Report אבגד and totals\r\nNext row 75";
+    let anchor = TEXT.find('ב').unwrap();
+    let width = px(135.);
+    let icon_size = size(px(22.), px(24.));
+    struct Label(InlineIcon, Pixels);
+    impl Render for Label {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().flex().flex_col().items_start().p_4().child(
+                div()
+                    .w(self.1)
+                    .font(font())
+                    .text_size(px(16.))
+                    .line_height(LINE_HEIGHT)
+                    .debug_selector(|| "icon-label".into())
+                    .child(
+                        typeset(TEXT)
+                            .with_inline_icons([self.0.clone()])
+                            .unwrap()
+                            .selectable("report"),
+                    ),
+            )
+        }
+    }
+    let svg = &br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>"#[..];
+    let icon = InlineIcon::new(anchor, icon_size, svg);
+    let fixture = Fixture::new();
+    let (normalized, _, breaks) =
+        hard_breaks(&TEXT.into(), vec![TextStyle::default().to_run(TEXT.len())]);
+    let mut spec = fixture.spec(&normalized);
+    spec.icons = inline_icon::normalize(std::slice::from_ref(&icon), &breaks);
+    let fit = fixture.fit(&spec, AvailableSpace::Definite(width));
+    let positioned = prepare(&fixture.engine, &fit, width).unwrap().layout;
+    let parley = backend();
+    let mut cx =
+        TestAppContext::build_with_text_system(TestDispatcher::new(0), None, parley.clone());
+    cx.update(|cx| install(parley, cx));
+    let (_, visual) = cx.add_window_view(|_, _| Label(icon, width));
+    let bounds = visual.debug_bounds("icon-label").unwrap();
+    let inside = bounds.origin + positioned.icons[0].bounds.center();
+    let end = bounds.bottom_right() - point(px(1.), px(2.));
+    let first = bounds.origin + point(px(0.1), px(4.));
+    for (from, to, expected) in [(inside, end, &TEXT[anchor..]), (end, first, TEXT)] {
+        visual.simulate_mouse_down(from, MouseButton::Left, Default::default());
+        visual.simulate_mouse_move(to, MouseButton::Left, Default::default());
+        visual.simulate_mouse_up(to, MouseButton::Left, Default::default());
+        visual.simulate_keystrokes("secondary-c");
+        let copied = visual.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+        assert_eq!(copied.as_deref(), Some(expected));
+    }
+}
+
+#[test]
+fn inline_icons_follow_retained_text_and_validate_source_geometry() {
+    let fixture = Fixture::new();
+    let mut spec = nowrap(fixture.spec(FOX), Some(OverflowKey::Middle(ellipsis())));
+    let icon = |slot, index| IconBox {
+        slot,
+        index,
+        size: size(px(10.), px(12.)),
+        baseline: px(12.),
+    };
+    spec.icons = Arc::new([
+        icon(0, 0),
+        icon(1, FOX.find("jumps").unwrap()),
+        icon(2, FOX.len()),
+    ]);
+    let fit = fixture.fit(&spec, AvailableSpace::Definite(px(125.)));
+    let layout = prepare(&fixture.engine, &fit, px(125.)).unwrap().layout;
+    let slots: Vec<_> = layout.icons.iter().map(|i| i.slot).collect();
+    assert_eq!(slots, [0, 2]);
+    assert!(layout.source().contains('…'));
+    let new = |index| InlineIcon::new(index, size(px(10.), px(12.)), &b"svg"[..]);
+    for icons in [
+        vec![new(1)],
+        vec![new(3)],
+        vec![new(7)],
+        vec![new(2), new(0)],
+        vec![new(0).with_baseline(px(13.))],
+    ] {
+        assert!(typeset("é\r\nx").with_inline_icons(icons).is_err());
+    }
+    let text: SharedString = "é\r\nx".into();
+    let (_, _, breaks) = hard_breaks(&text, vec![TextStyle::default().to_run(text.len())]);
+    let icons = inline_icon::normalize(&[new(4)], &breaks);
+    assert_eq!(icons[0].index, "é\u{2028}".len());
 }
 
 #[test]

@@ -333,6 +333,7 @@ views = [
   { name = "paragraph", title = "Paragraph editing and read-only selection / copy", args = ["--workload", "paragraph"] },
   { name = "alignment", title = "Paragraph alignment and justification", args = ["--workload", "alignment"] },
   { name = "run-styles", title = "Language and font size within a paragraph", args = ["--workload", "run-styles"] },
+  { name = "inline-icons", title = "Passive inline icons, wrapping and copy", args = ["--workload", "inline-icons"] },
   { name = "bidi", title = "Right-to-left and GPUI paragraphs, native and Parley", args = ["--workload", "bidi"] },
   { name = "provider-selection", title = "Select and copy provider-backed plain text", args = ["--workload", "bidi", "--backend", "parley"] },
   { name = "l10n", title = "Localization QA: one screen in 8 locales, checked, native and Parley", args = ["--workload", "l10n"] },

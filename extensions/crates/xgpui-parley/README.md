@@ -168,6 +168,31 @@ source order, preserves source line endings, and skips hidden text and inserted
 ellipsis characters. The plain-text fallback without an installed engine
 remains display-only. Editing belongs to controls using the paragraph API.
 
+### Passive inline icons
+
+`Typeset::with_inline_icons` inserts monochrome SVGs at ordered UTF-8 byte
+boundaries in the original text. For example, place a refresh icon before
+the word “Sync”:
+
+```rust
+let label = typeset("Ready. Sync now")
+    .with_inline_icons([InlineIcon::new(7, size(px(20.), px(20.)), svg_bytes)])?
+    .selectable("sync-status");
+```
+
+The icon occupies its declared width and height as one in-flow box. Its bottom
+edge rests on the text baseline by default. Use `.with_baseline(px(15.))` to
+place the baseline 15 logical pixels below its top edge. Icons use the adjacent
+text color and share the label's hit target. Dragging from any point inside an
+icon starts at its insertion boundary. Copy and the accessible label contain
+the original text, including original line endings. Put meaningful status
+information in that text.
+
+Truncation keeps an icon with its following source character, or with the
+preceding character at end of text. Line clamps clip boxes along with text.
+Without the Parley engine the label displays its source text. Try both
+baseline placements and drag-copy in `just text inline-icons`.
+
 ## Color emoji
 
 Glyphs the resolved face has color data for are painted as GPUI emoji sprites,
@@ -180,14 +205,13 @@ fallbacks, so text styles need not list them.
 
 ## Current limits
 
-Synthetic styles, LCD rasterization, dilation, inline boxes, vertical layout and
+Synthetic styles, LCD rasterization, dilation, interactive inline widgets, vertical layout and
 split-style cluster fragments are unsupported. Color glyphs use the font's first
 palette and black for the foreground color; monochrome bitmap strikes are not
 drawn. COLR sweep and radial gradients are implemented but not yet verified
 against a real font.
 Raster requests above 4096 pixels per device dimension are rejected.
-Languages apply per paragraph, not per run. Explicit alignment and advanced
-styling remain follow-ups. An empty right-to-left paragraph places its caret
+An empty right-to-left paragraph places its caret
 slightly inside the right edge, following Parley's nominal empty-line advance.
 
 Retained face IDs are not recycled, and old layouts remain rasterizable after

@@ -21,7 +21,10 @@ use gpui::{
 };
 use std::{cell::RefCell, collections::HashMap, hash::Hash, ops::Range, rc::Rc, sync::Arc};
 
+mod inline_icon;
 mod selection;
+pub use inline_icon::InlineIcon;
+pub(crate) use inline_icon::{IconBox, PlacedIcon};
 mod selectable_text;
 pub use selectable_text::selectable_text;
 
@@ -40,6 +43,7 @@ pub fn typeset(text: impl Into<SharedString>) -> Typeset {
     Typeset {
         id: None,
         selectable: false,
+        icons: Arc::default(),
         alignment: None,
         text: text.into(),
         direction: TextDirection::Auto,
@@ -54,6 +58,7 @@ pub fn typeset(text: impl Into<SharedString>) -> Typeset {
 pub struct Typeset {
     id: Option<ElementId>,
     selectable: bool,
+    icons: Arc<[InlineIcon]>,
     alignment: Option<ParagraphAlignment>,
     text: SharedString,
     direction: TextDirection,
@@ -74,6 +79,16 @@ enum Styling {
 }
 
 impl Typeset {
+    /// Insert decorative icons at ordered UTF-8 boundaries. Multiple icons at a
+    /// boundary retain their order. A hit on an icon maps to its insertion point.
+    /// Plain-text fallback and clipboard output use the original text.
+    pub fn with_inline_icons(mut self, icons: impl Into<Arc<[InlineIcon]>>) -> Result<Self> {
+        let icons = icons.into();
+        inline_icon::validate(&self.text, &icons)?;
+        self.icons = icons;
+        Ok(self)
+    }
+
     /// Enable read-only drag selection and the platform copy shortcut with the
     /// installed Parley engine. Give each selectable element a stable, unique ID.
     /// Copy includes visible source text in logical order, preserving hard breaks
@@ -168,7 +183,11 @@ impl Typeset {
                     run.len > 0 && text.is_char_boundary(end.min(text.len())) && end <= text.len()
                 }) && end == text.len();
                 debug_assert!(valid, "typeset runs must cover the text: {text:?}");
-                if valid { runs.to_vec() } else { single() }
+                if valid && !runs.is_empty() {
+                    runs.to_vec()
+                } else {
+                    single()
+                }
             }
             Styling::Highlights(highlights) => {
                 let mut runs = Vec::new();
@@ -282,6 +301,9 @@ impl Element for Typeset {
             self.language,
             window,
         );
+        if !self.icons.is_empty() {
+            spec.icons = inline_icon::normalize(&self.icons, &breaks);
+        }
         if !self.spans.is_empty() {
             spec.spans = normalized_spans(&self.spans, &breaks, self.language, font_size);
         }
@@ -358,6 +380,7 @@ impl Element for Typeset {
                 paint_prepared(
                     prepared,
                     &state.paint_runs,
+                    &self.icons,
                     bounds,
                     Pass::Background,
                     window,
@@ -367,13 +390,22 @@ impl Element for Typeset {
                 paint_prepared(
                     prepared,
                     &state.paint_runs,
+                    &self.icons,
                     bounds,
                     Pass::Foreground,
                     window,
                     cx,
                 );
             } else {
-                paint_prepared(prepared, &state.paint_runs, bounds, Pass::All, window, cx);
+                paint_prepared(
+                    prepared,
+                    &state.paint_runs,
+                    &self.icons,
+                    bounds,
+                    Pass::All,
+                    window,
+                    cx,
+                );
             }
         }
     }
@@ -425,6 +457,7 @@ pub(crate) fn build_spec(
         text: normalized,
         fonts: fonts.into(),
         spans: Arc::default(),
+        icons: Arc::default(),
         font_size: style.font_size,
         line_height: style.line_height,
         options: ParagraphOptions {
@@ -481,6 +514,7 @@ pub(crate) enum Pass {
 pub(crate) fn paint_prepared(
     prepared: &Prepared,
     runs: &[PaintRun],
+    icons: &[InlineIcon],
     bounds: Bounds<Pixels>,
     pass: Pass,
     window: &mut Window,
@@ -499,6 +533,22 @@ pub(crate) fn paint_prepared(
                 && let Some(engine) = cx.try_global::<TypesetEngine>()
             {
                 engine.parley.report_layout_error(&error);
+            }
+            for placed in &layout.icons {
+                let icon = &icons[placed.slot];
+                let bounds = Bounds::new(origin + placed.bounds.origin, placed.bounds.size);
+                let color = color_at(placed.index.min(layout.source().len().saturating_sub(1)));
+                if let Err(error) = window.paint_svg(
+                    bounds,
+                    icon.atlas_key.clone(),
+                    Some(&icon.svg),
+                    Default::default(),
+                    color,
+                    cx,
+                ) && let Some(engine) = cx.try_global::<TypesetEngine>()
+                {
+                    engine.parley.report_layout_error(&error);
+                }
             }
             paint_decorations(layout, runs, pieces, origin, window);
         }
@@ -534,7 +584,7 @@ impl Prepared {
             .take_while(|line| px(line.metrics().block_min_coord) < height)
             .last()
             .map_or(0, |line| {
-                let range = line.text_range();
+                let range = self.layout.line_source_range(&line);
                 let last_line = &self.layout.source()[range.clone()];
                 range.start + last_line.trim_end_matches(LINE_SEPARATOR).len()
             })
@@ -741,6 +791,7 @@ impl Breaks {
 /// Everything that determines a typeset element's shaping and fitting.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct TypesetSpec {
+    pub icons: Arc<[IconBox]>,
     pub text: SharedString,
     /// Font runs covering `text`.
     pub fonts: Arc<[FontRun]>,
@@ -842,6 +893,7 @@ impl From<AvailableSpace> for SpaceKey {
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct ShapeKey {
+    icons: Arc<[IconBox]>,
     spans: Arc<[ParagraphSpan]>,
     text: SharedString,
     fonts: Arc<[FontRun]>,
@@ -942,8 +994,10 @@ impl TypesetEngine {
         text: &str,
         fonts: Arc<[FontRun]>,
         spans: Arc<[ParagraphSpan]>,
+        icons: Arc<[IconBox]>,
     ) -> Result<Shaped> {
         let key = ShapeKey {
+            icons,
             spans,
             text: if text == spec.text.as_ref() {
                 spec.text.clone()
@@ -958,12 +1012,13 @@ impl TypesetEngine {
             return Ok(shaped);
         }
         // Shaping runs outside the cache borrow.
-        let shape = Arc::new(self.parley.prepare_paragraph_with_spans(
+        let shape = Arc::new(self.parley.prepare_with_boxes(
             text,
             spec.font_size,
             &key.fonts,
             spec.options,
             &key.spans,
+            key.icons.clone(),
         )?);
         let shaped = Shaped { key, shape };
         self.caches()
@@ -979,6 +1034,7 @@ impl TypesetEngine {
             shown,
             mapped_fonts(&spec.fonts, pieces),
             mapped_spans(&spec.spans, pieces),
+            inline_icon::retained(&spec.icons, pieces, spec.text.len()),
         )
     }
 
@@ -1025,7 +1081,13 @@ impl TypesetEngine {
         known: Size<Option<Pixels>>,
         available: Size<AvailableSpace>,
     ) -> Result<Fitted> {
-        let full = self.shape(spec, &spec.text, spec.fonts.clone(), spec.spans.clone())?;
+        let full = self.shape(
+            spec,
+            &spec.text,
+            spec.fonts.clone(),
+            spec.spans.clone(),
+            spec.icons.clone(),
+        )?;
         let (min, max) = full.shape.content_widths();
         let limit = known.width.or(match available.width {
             AvailableSpace::Definite(width) => Some(width),
@@ -1086,7 +1148,9 @@ impl TypesetEngine {
         let (shape, pieces) = shape;
         let height = if let Some(height) = known.height {
             height
-        } else if shape.key.spans.iter().any(|span| span.font_size.is_some()) {
+        } else if !shape.key.icons.is_empty()
+            || shape.key.spans.iter().any(|span| span.font_size.is_some())
+        {
             let layout = self.layout(&shape, spec.wrap.then_some(width), spec.align)?;
             clamp_height(&layout, lines).unwrap_or_else(|| px(layout.parley_layout().height()))
         } else {
@@ -1190,7 +1254,13 @@ impl TypesetEngine {
             .filter(|(range, _)| range.start >= line.start && range.end <= line.end)
             .map(|(range, advance)| (range.start - line.start..range.end - line.start, *advance))
             .collect();
-        let natural: f32 = local.iter().map(|(_, advance)| advance).sum();
+        let icon_width: f32 = spec
+            .icons
+            .iter()
+            .filter(|icon| (line.start..=line.end).contains(&icon.index))
+            .map(|icon| f32::from(icon.size.width))
+            .sum();
+        let natural = local.iter().map(|(_, advance)| advance).sum::<f32>() + icon_width;
         let overflows = limit.is_some_and(|limit| px(natural) > limit);
         let whole = || {
             let piece = Piece {
@@ -1253,12 +1323,12 @@ impl TypesetEngine {
         let text = spec.text.as_ref();
         let affix = overflow.affix();
         let layout = self.layout(full, Some(width), spec.align)?;
-        let last = layout
+        let last_line = layout
             .parley_layout()
             .lines()
             .nth(clamp - 1)
-            .context("clamped line missing")?
-            .text_range();
+            .context("clamped line missing")?;
+        let last = layout.line_source_range(&last_line);
         let spec = &resolved_direction(spec, full);
         let clusters = full.shape.logical_clusters();
         let line_start = clusters.partition_point(|(range, _)| range.start < last.start);
