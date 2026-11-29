@@ -1106,6 +1106,122 @@ fn element_shapes_and_paints_highlighted_runs() {
 
 const WRAPPED_HEBREW: &str = "אחת שתיים שלוש ארבע חמש שש שבע שמונה";
 
+#[test]
+fn drag_and_copy_read_only_text_in_logical_order() {
+    use gpui::{Context, Modifiers, MouseButton, Render};
+    const MIXED: &str = "Report אבג مرحبا 42\r\nNext row דוח 75";
+    struct Labels;
+    impl Render for Labels {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .flex()
+                .flex_col()
+                .font(font())
+                .text_size(px(16.))
+                .line_height(LINE_HEIGHT)
+                .child(
+                    div()
+                        .w(px(100.))
+                        .debug_selector(|| "wrapped".into())
+                        .child(typeset(MIXED).selectable("report")),
+                )
+                .child(
+                    div()
+                        .w(px(88.))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis_middle()
+                        .debug_selector(|| "cut".into())
+                        .child(typeset(FOX).selectable("summary")),
+                )
+                .child(
+                    div()
+                        .w(px(180.))
+                        .line_clamp(2)
+                        .debug_selector(|| "clamp".into())
+                        .child(typeset("one\r\nשתיים\r\nHIDDEN").selectable("two-lines")),
+                )
+        }
+    }
+    let parley = backend();
+    let mut cx =
+        TestAppContext::build_with_text_system(TestDispatcher::new(0), None, parley.clone());
+    cx.update(|cx| install(parley, cx));
+    let (_, visual) = cx.add_window_view(|_, _| Labels);
+    let wrapped = visual.debug_bounds("wrapped").unwrap();
+    assert!(wrapped.size.height > LINE_HEIGHT * 2.);
+    let start = wrapped.origin + point(px(0.1), px(3.));
+    let after = point(start.x, wrapped.bottom() + px(1.));
+    let left = MouseButton::Left;
+    let mods = Modifiers::default();
+    visual.simulate_mouse_down(start, left, mods);
+    visual.simulate_mouse_move(after, left, mods);
+    visual.simulate_mouse_up(after, left, mods);
+    visual.simulate_keystrokes("secondary-c");
+    let clipboard = |visual: &mut VisualTestContext| {
+        visual.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+    };
+    assert_eq!(clipboard(visual).as_deref(), Some(MIXED));
+
+    // Start inside a RTL run on the first line and drag onto the final line.
+    let fixture = Fixture::new();
+    let (normalized, _, breaks) = hard_breaks(
+        &MIXED.into(),
+        vec![TextStyle::default().to_run(MIXED.len())],
+    );
+    let fit = fixture.fit(
+        &fixture.spec(&normalized),
+        AvailableSpace::Definite(wrapped.size.width),
+    );
+    let layout = prepare(&fixture.engine, &fit, wrapped.size.width)
+        .unwrap()
+        .layout;
+    let start_byte = MIXED.find('ב').unwrap();
+    let end_byte = MIXED.find("75").unwrap() + 1;
+    let caret = |index| {
+        let caret = layout
+            .caret_bounds(ParagraphPosition {
+                byte_index: breaks.to_normalized(index),
+                affinity: TextAffinity::Downstream,
+            })
+            .unwrap();
+        wrapped.origin + point(caret.origin.x, caret.center().y)
+    };
+    visual.simulate_mouse_down(caret(start_byte), left, mods);
+    visual.simulate_mouse_move(caret(end_byte), left, mods);
+    visual.simulate_mouse_up(caret(end_byte), left, mods);
+    visual.simulate_keystrokes("secondary-c");
+    assert_eq!(
+        clipboard(visual).as_deref(),
+        Some(&MIXED[start_byte..end_byte])
+    );
+
+    // Drag backwards across a middle cut. Only the kept prefix and suffix copy.
+    let cut = visual.debug_bounds("cut").unwrap();
+    let end = point(cut.right() - px(0.1), cut.center().y);
+    visual.simulate_mouse_down(end, left, mods);
+    visual.simulate_mouse_up(cut.origin, left, mods);
+    visual.simulate_keystrokes("secondary-c");
+    let kept = clipboard(visual).unwrap();
+    assert!(kept.starts_with('T') && kept.ends_with('g'), "{kept:?}");
+    assert!(kept.len() < FOX.len() && !kept.contains('…'), "{kept:?}");
+    assert!(
+        (1..kept.len())
+            .any(|split| FOX.starts_with(&kept[..split]) && FOX.ends_with(&kept[split..]))
+    );
+
+    let clamp = visual.debug_bounds("clamp").unwrap();
+    visual.simulate_mouse_down(clamp.origin + point(px(0.1), px(3.)), left, mods);
+    visual.simulate_mouse_up(
+        clamp.bottom_right() + point(px(0.), LINE_HEIGHT),
+        left,
+        mods,
+    );
+    visual.simulate_keystrokes("secondary-c");
+    let copied = clipboard(visual).unwrap();
+    assert_eq!(copied, "one\r\nשתיים");
+}
+
 /// A test app with this backend and `install_text_layout`, plus a drawing
 /// helper returning each plain text element's `TextLayout`.
 fn provider_app() -> (TestAppContext, Arc<ParleyTextSystem>) {

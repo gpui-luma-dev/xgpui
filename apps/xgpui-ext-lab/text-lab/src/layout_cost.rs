@@ -32,7 +32,7 @@ const WARMUP: usize = 5;
 const LATIN: &str = "Plain GPUI text wraps across lines when it is longer than the width of the box that holds it, like this sentence";
 const HEBREW: &str = "טקסט רגיל של GPUI עובר לשורה הבאה כשהוא ארוך יותר מרוחב התיבה שמכילה אותו, כמו המשפט הזה בדיוק";
 
-fn parley() -> Arc<ParleyTextSystem> {
+pub(super) fn parley() -> Arc<ParleyTextSystem> {
     let mut fonts = parley::FontContext::new();
     for data in std::iter::once(samples::PLEX).chain(paragraph::FONTS) {
         fonts

@@ -20,12 +20,17 @@ use gpui::{
 use parley::Alignment;
 use std::{cell::RefCell, collections::HashMap, hash::Hash, ops::Range, rc::Rc, sync::Arc};
 
+mod selection;
+
 /// Install `parley` as the engine behind [`typeset`] elements.
 ///
 /// `parley` must be the text system installed with
 /// `Application::with_platform_and_text_system`, so the font IDs GPUI resolves
 /// from text styles belong to it and its glyphs reach the shared atlas.
 pub fn install(parley: Arc<ParleyTextSystem>, cx: &mut App) {
+    if !cx.has_global::<TypesetEngine>() {
+        selection::bind_copy(cx);
+    }
     cx.set_global(TypesetEngine::new(parley));
 }
 
@@ -33,6 +38,7 @@ pub fn install(parley: Arc<ParleyTextSystem>, cx: &mut App) {
 pub fn typeset(text: impl Into<SharedString>) -> Typeset {
     Typeset {
         id: None,
+        selectable: false,
         text: text.into(),
         direction: TextDirection::Auto,
         language: None,
@@ -44,6 +50,7 @@ pub fn typeset(text: impl Into<SharedString>) -> Typeset {
 #[derive(Clone, Debug)]
 pub struct Typeset {
     id: Option<ElementId>,
+    selectable: bool,
     text: SharedString,
     direction: TextDirection,
     language: Option<TextLanguage>,
@@ -62,6 +69,16 @@ enum Styling {
 }
 
 impl Typeset {
+    /// Enable read-only drag selection and the platform copy shortcut with the
+    /// installed Parley engine. Give each selectable element a stable, unique ID.
+    /// Copy includes visible source text in logical order, preserving hard breaks
+    /// and omitting truncation affixes and hidden text.
+    pub fn selectable(mut self, id: impl Into<ElementId>) -> Self {
+        self.id = Some(id.into());
+        self.selectable = true;
+        self
+    }
+
     /// Give the text an ID, which exposes it to screen readers as a label
     /// (as `gpui::Text` does). Without one it is presentational: set accessible
     /// properties on the containing control instead.
@@ -172,6 +189,8 @@ pub(crate) struct PaintRun {
 
 /// Request-layout state: the fitted text, or plain GPUI text without an engine.
 pub struct TypesetLayout {
+    breaks: Breaks,
+    selection: Option<selection::Selection>,
     fitted: Rc<RefCell<Option<Fitted>>>,
     fallback: Option<AnyElement>,
     paint_runs: Arc<[PaintRun]>,
@@ -213,6 +232,8 @@ impl Element for Typeset {
                 .into_any_element();
             let layout_id = fallback.request_layout(window, cx);
             let state = TypesetLayout {
+                breaks: Breaks(None),
+                selection: None,
                 fitted,
                 fallback: Some(fallback),
                 paint_runs: Arc::new([]),
@@ -225,7 +246,7 @@ impl Element for Typeset {
                 .line_height
                 .to_pixels(font_size.into(), window.rem_size()),
         );
-        let (spec, paint_runs, _) = build_spec(
+        let (spec, paint_runs, breaks) = build_spec(
             &self.text,
             source_runs,
             SpecStyle {
@@ -261,6 +282,8 @@ impl Element for Typeset {
             }
         });
         let state = TypesetLayout {
+            breaks,
+            selection: None,
             fitted,
             fallback: None,
             paint_runs,
@@ -270,7 +293,7 @@ impl Element for Typeset {
 
     fn prepaint(
         &mut self,
-        _id: Option<&GlobalElementId>,
+        id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         state: &mut Self::RequestLayoutState,
@@ -283,7 +306,13 @@ impl Element for Typeset {
         }
         let engine = cx.try_global::<TypesetEngine>()?;
         let fitted = state.fitted.borrow();
-        prepare(engine, fitted.as_ref()?, bounds.size.width)
+        let prepared = prepare(engine, fitted.as_ref()?, bounds.size.width)?;
+        if self.selectable {
+            state.selection = Some(selection::Selection::prepaint(
+                id?, &self.text, &prepared, bounds, window, cx,
+            ));
+        }
+        Some(prepared)
     }
 
     fn paint(
@@ -301,7 +330,27 @@ impl Element for Typeset {
             return;
         }
         if let Some(prepared) = prepaint.as_ref() {
-            paint_prepared(prepared, &state.paint_runs, bounds, Pass::All, window, cx);
+            if let Some(selection) = &state.selection {
+                paint_prepared(
+                    prepared,
+                    &state.paint_runs,
+                    bounds,
+                    Pass::Background,
+                    window,
+                    cx,
+                );
+                selection.paint(prepared, &state.breaks, window);
+                paint_prepared(
+                    prepared,
+                    &state.paint_runs,
+                    bounds,
+                    Pass::Foreground,
+                    window,
+                    cx,
+                );
+            } else {
+                paint_prepared(prepared, &state.paint_runs, bounds, Pass::All, window, cx);
+            }
         }
     }
 }
@@ -604,6 +653,8 @@ fn hard_breaks(text: &SharedString, runs: Vec<TextRun>) -> (SharedString, Vec<Te
             ch => normalized.push(ch),
         }
         after_cr = ch == '\r';
+        // Keep the table monotonic for reverse lookups across multibyte text.
+        offsets[index + 1..index + ch.len_utf8()].fill(normalized.len());
     }
     offsets[text.len()] = normalized.len();
     let mut start = 0;
