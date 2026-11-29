@@ -19,6 +19,41 @@ pub enum WindowColorFallback {
     SdrDisplay,
     /// Another platform policy restricts presentation.
     PlatformPolicy,
+    /// The window negotiated wide output, but OS color management is off, so the OS
+    /// is expected to clamp it to sRGB. `effective` is unchanged.
+    ColorManagementDisabled,
+}
+
+/// Pixel encoding of the display link.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DisplayColorEncoding {
+    /// Full-resolution RGB.
+    Rgb,
+    /// YCbCr with 4:4:4 chroma.
+    YCbCr444,
+    /// YCbCr with 4:2:2 chroma.
+    YCbCr422,
+    /// YCbCr with 4:2:0 chroma.
+    YCbCr420,
+    /// Single-channel intensity.
+    Intensity,
+}
+
+/// What the OS reports about the display a window is on. Every field is `None`
+/// when the platform cannot say; `None` means unknown, not unsupported.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DisplayColorInfo {
+    /// Bits per color channel on the active signal (for example 8 or 10).
+    pub bits_per_channel: Option<u8>,
+    /// Pixel encoding of the active signal.
+    pub encoding: Option<DisplayColorEncoding>,
+    /// Whether the OS can manage color for this display (Windows Advanced Color).
+    pub os_color_management_supported: Option<bool>,
+    /// Whether OS color management is on for this display. When it is off, the OS
+    /// may clamp wide-gamut output to sRGB even though the window negotiated it.
+    pub os_color_management_enabled: Option<bool>,
 }
 
 /// An immutable snapshot of one window's negotiated presentation configuration.
@@ -30,6 +65,8 @@ pub struct WindowColorStatus {
     supports_wide_gamut_sdr: bool,
     display_wide_gamut: Option<bool>,
     fallback: Option<WindowColorFallback>,
+    pending: bool,
+    display: Option<DisplayColorInfo>,
 }
 impl WindowColorStatus {
     /// Construct a backend report. This does not change a window's configuration.
@@ -46,7 +83,28 @@ impl WindowColorStatus {
             supports_wide_gamut_sdr,
             display_wide_gamut,
             fallback,
+            pending: false,
+            display: None,
         }
+    }
+    /// Mark the requested mode as accepted but not yet negotiated. A pending
+    /// request is not a fallback: `effective` still describes the old mode.
+    pub fn with_pending(mut self, pending: bool) -> Self {
+        self.pending = pending;
+        self
+    }
+    /// Attach what the OS reports about the display.
+    pub fn with_display(mut self, display: Option<DisplayColorInfo>) -> Self {
+        self.display = display;
+        self
+    }
+    /// Whether the last request is queued for the next frame rather than applied.
+    pub fn is_pending(&self) -> bool {
+        self.pending
+    }
+    /// OS-reported display color details, if the platform provides them.
+    pub fn display(&self) -> Option<DisplayColorInfo> {
+        self.display
     }
     /// The most recently accepted request.
     pub fn requested(&self) -> WindowColorMode {
@@ -67,5 +125,31 @@ impl WindowColorStatus {
     /// The reason for an active output fallback, if any.
     pub fn fallback(&self) -> Option<WindowColorFallback> {
         self.fallback
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pending_and_display_are_additive_and_default_to_absent() {
+        let base = WindowColorStatus::new(
+            WindowColorMode::WideGamutSdr,
+            WindowColorMode::Default,
+            true,
+            None,
+            None,
+        );
+        assert!(!base.is_pending());
+        assert_eq!(base.display(), None);
+        let mut info = DisplayColorInfo::default();
+        info.bits_per_channel = Some(10);
+        let full = base.with_pending(true).with_display(Some(info));
+        assert!(full.is_pending());
+        assert_eq!(full.display().unwrap().bits_per_channel, Some(10));
+        // A queued change leaves `effective` stale and reports no fallback.
+        assert_eq!(full.effective(), WindowColorMode::Default);
+        assert_eq!(full.fallback(), None);
     }
 }

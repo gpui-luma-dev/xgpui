@@ -1,5 +1,7 @@
 mod color_presentation;
-pub use color_presentation::{WindowColorFallback, WindowColorMode, WindowColorStatus};
+pub use color_presentation::{
+    DisplayColorEncoding, DisplayColorInfo, WindowColorFallback, WindowColorMode, WindowColorStatus,
+};
 
 mod desktop_preferences;
 pub use desktop_preferences::{DesktopPreferences, TitlebarAction};

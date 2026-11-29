@@ -1,4 +1,5 @@
 //! Private per-window negotiation, swap-chain transitions and display policy.
+mod display_info;
 mod policy;
 use super::*;
 use anyhow::ensure;
@@ -12,6 +13,7 @@ use windows::Win32::{
 pub(super) struct DisplayState {
     pub(super) white_scale: f32,
     pub(super) gamut: Option<bool>,
+    pub(super) info: Option<gpui::DisplayColorInfo>,
     pub(super) dirty: bool,
     valid: bool,
     sampled: std::time::Instant,
@@ -21,6 +23,7 @@ impl Default for DisplayState {
         Self {
             white_scale: 1.,
             gamut: None,
+            info: None,
             dirty: true,
             valid: true,
             sampled: std::time::Instant::now(),
@@ -43,13 +46,19 @@ fn color_space(mode: WindowColorMode) -> DXGI_COLOR_SPACE_TYPE {
 }
 impl DirectXRenderer {
     pub(crate) fn color_status(&self) -> WindowColorStatus {
+        let clamped = self.color_mode == WindowColorMode::WideGamutSdr
+            && self
+                .color_display
+                .info
+                .is_some_and(|info| info.os_color_management_enabled == Some(false));
         WindowColorStatus::new(
             self.color_mode,
             self.color_mode,
             true,
             self.color_display.gamut,
-            None,
+            clamped.then_some(gpui::WindowColorFallback::ColorManagementDisabled),
         )
+        .with_display(self.color_display.info)
     }
     pub(crate) fn set_color_mode(
         &mut self,
@@ -162,6 +171,7 @@ impl DirectXRenderer {
             Ok(display) => {
                 let changed = display.white_scale != self.color_display.white_scale
                     || display.gamut != self.color_display.gamut
+                    || display.info != self.color_display.info
                     || !self.color_display.valid;
                 self.color_display = display;
                 // Replace a stale factory so IsCurrent doesn't force enumeration every frame.
@@ -233,6 +243,7 @@ impl DisplayState {
         }
         let output = best.context("no active display for wide SDR window")?;
         let desc = unsafe { output.GetDesc()? };
+        state.info = display_info::read(&desc.DeviceName);
         if let Ok(output6) = output.cast::<IDXGIOutput6>() {
             let color = unsafe { output6.GetDesc1()? };
             // Conservative positive evidence only: legacy/default sRGB metadata

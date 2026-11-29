@@ -993,7 +993,9 @@ impl PlatformWindow for WindowsWindow {
                 status.supports_wide_gamut_sdr(),
                 status.display_wide_gamut(),
                 status.fallback(),
-            ),
+            )
+            .with_pending(true)
+            .with_display(status.display()),
             None => status,
         }
     }
