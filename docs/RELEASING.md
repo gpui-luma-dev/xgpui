@@ -7,8 +7,8 @@ reviews live in [release-reviews/](release-reviews/).
 A release starts as a **release issue** that shows the whole plan in one place:
 what changed, every crate's next version and why, the release notes and the
 remaining steps. Everything that changes the repository then lands through
-reviewed PRs. The owner makes the decisions and manually starts the workflows
-that publish the crates and deploy the website.
+reviewed PRs. The owner makes the decisions and starts the workflows that
+publish the crates and deploy the website, or asks the agent to start them.
 
 | Step | Who | Result |
 | --- | --- | --- |
@@ -16,9 +16,9 @@ that publish the crates and deploy the website.
 | 2. Decisions | owner | Version questions answered on the issue |
 | 3. Release PRs | agent, owner merges | Versions and pins, website docs, records, merged to `main` |
 | 4. Tag and draft record | agent | Release tag on the merged commit and a draft GitHub release |
-| 5. Publish crates | owner starts CI | Crates uploaded from the tag, with verification reports |
+| 5. Publish crates | owner, or agent when asked | Crates uploaded from the tag, with verification reports |
 | 6. Finish the record | agent | Verification table added and the GitHub release published |
-| 7. Deploy the website | owner | Pages workflow run manually |
+| 7. Deploy the website | owner, or agent when asked | Pages workflow run manually |
 
 The issue's checklist tracks these steps; the agent ticks items as their PRs
 merge. [#338](https://github.com/gpui-luma-dev/xgpui/issues/338) (XGPUI 4.1.0)
@@ -36,6 +36,14 @@ repository in this step.
   [Release records](#release-records)). Exclude unfinished or superseded tags.
 - **Candidate:** current `main`, recorded by commit. If anything merges to `main`
   before the tag is created, re-run the review and update the issue.
+- **Local tests first:** run the full local suite on the candidate before writing
+  the rest of the issue: `just test`, `just pages-check` and `git diff --check`.
+  CI doesn't run the GPU pixel and real-window suites, so a regression already on
+  `main` can surface only here. On #492 the shader brush test had been failing on
+  `main` since the 1.30.2 port; it was found only after the release PRs were open,
+  bisected, and fixed in #495 before tagging. Record the host and result in the
+  issue. A failure is a release blocker: fix it on `main` (or under the release
+  epic) first, then re-run the review on the new candidate.
 - **Changes:** list every merged PR since the baseline and group the packaged
   changes by crate. Distinguish source changes from README, manifest and test-only
   changes; only packaged content needs a version.
@@ -63,7 +71,7 @@ repository in this step.
   computed from Cargo metadata.
 - **Checklist:** the remaining steps in this guide, plus any release-specific PRs.
   The issue ends with a **Lessons learned** section, filled in after the release
-  (see [step 7](#7-deploy-the-website--owner)).
+  (see [step 7](#7-deploy-the-website--owner-or-agent-when-asked)).
 
 Questions the policy can't settle (for example, whether a technically breaking
 change in a core crate takes a major or a minor version) go in a **Decision
@@ -117,7 +125,7 @@ On the merged commit, **before any upload**:
   old → new version table. Keep a copy of the title and body for the final record.
 - Add the tag and the draft's link to the issue.
 
-## 5. Publish crates — owner
+## 5. Publish crates — owner, or agent when asked
 
 In GitHub Actions, run **Publish crates** on `main`. Enter the exact reviewed
 release tag and `publish FULL_COMMIT_SHA` using the full SHA verified in step 4.
@@ -125,6 +133,17 @@ The workflow checks that the tag resolves to that commit in `main`'s history,
 tests the release tooling, then runs preflight, packaging checks and publication
 from the tagged source. The repository must have access to the organization's
 `CARGO_REGISTRY_TOKEN` Actions secret. Only the publish step receives it.
+
+The owner may ask the agent to start it instead. The request authorizes this one
+dispatch for the reviewed tag; it doesn't authorize anything else. The agent runs
+it from `main` with the inputs recorded on the issue, waits for the run and
+reports its result:
+
+```sh
+gh workflow run publish-crates.yml --ref main \
+  -f tag=release-YYYY-MM-DD-COMMIT \
+  -f "confirmation=publish FULL_COMMIT_SHA"
+```
 
 The optional local path uses the same stages from a clean checkout of the tag,
 with `CARGO_REGISTRY_TOKEN` set:
@@ -163,12 +182,16 @@ After the owner reports the publish:
   draft and recheck the tag SHA.
 - Tick the issue's checklist.
 
-## 7. Deploy the website — owner
+## 7. Deploy the website — owner, or agent when asked
 
 Run the **Publish documentation** workflow
 ([`pages.yml`](../.github/workflows/pages.yml)) manually on `main`, then tell the
-agent. On #338 "deployed" was reported before any run existed, so before closing
-the issue the agent confirms all of these:
+agent. The owner may instead ask the agent to start it
+(`gh workflow run pages.yml --ref main`). It can run while Publish crates is
+still uploading, as on #492, because What's new links the release issue for
+publication status. Prefer running it after the upload when the pages announce
+versions as available on crates.io. On #338 "deployed" was reported before any
+run existed, so before closing the issue the agent confirms all of these:
 
 - a Publish documentation run on the release commit succeeded;
 - the latest `github-pages` deployment is that commit;
@@ -292,7 +315,9 @@ These are known holes in the tooling. Cover them by hand until they're fixed:
 
 ## Validation
 
-Before the release PRs merge:
+Run these on the candidate before opening the release issue (see
+[step 1](#1-release-issue--agent)), and again on the epic before the release PRs
+merge:
 
 ```sh
 just test
