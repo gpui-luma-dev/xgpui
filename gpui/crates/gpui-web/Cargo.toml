@@ -1,6 +1,6 @@
 [package]
 name = "xgpui-web"
-version = "4.0.0"
+version = "4.0.1"
 edition = "2024"
 license = "Apache-2.0"
 autoexamples = false
@@ -27,7 +27,7 @@ unicode-script = { version = "0.5.7" }
 unicode-segmentation = { version = "1.10" }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-gpui = { package = "xgpui", version = "5.0.0" }
+gpui = { package = "xgpui", version = "5.2.0" }
 scheduler = { package = "scheduler-gpui-unofficial", version = "=1.30.2" }
 parking_lot = { version = "0.12.1", features = ["nightly"] }
 gpui_wgpu = { package = "xgpui-wgpu", version = "4.0.0" }
@@ -49,7 +49,7 @@ web-sys = { version = "0.3", features = ["console", "Blob", "Clipboard", "Clipbo
 
 [dev-dependencies]
 anyhow = { version = "1.0.86" }
-gpui = { package = "xgpui", version = "5.0.0" }
+gpui = { package = "xgpui", version = "5.2.0" }
 smallvec = { version = "1.6", features = ["union", "const_new"] }
 
 [package.metadata.cargo-shear]
