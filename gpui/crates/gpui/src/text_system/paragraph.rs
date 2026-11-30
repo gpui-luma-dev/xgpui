@@ -146,7 +146,13 @@ pub fn paint_paragraph(
                     continue;
                 }
                 if glyph.is_emoji {
-                    window.paint_emoji(position, run.font_id, glyph.id, font_size)?;
+                    window.paint_emoji_with_color(
+                        position,
+                        run.font_id,
+                        glyph.id,
+                        font_size,
+                        color_for_index(glyph.index),
+                    )?;
                 } else {
                     window.paint_glyph(
                         position,

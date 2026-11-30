@@ -73,6 +73,39 @@ fn reverse_drag_copies_resized_mixed_size_label() {
 }
 
 #[test]
+fn color_glyph_demo_switches_palettes_and_returns_to_default() {
+    struct Demo;
+    impl gpui::Render for Demo {
+        fn render(
+            &mut self,
+            window: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            super::color_glyphs::demo(window, cx)
+        }
+    }
+    let engine = parley();
+    engine
+        .add_fonts(vec![std::borrow::Cow::Borrowed(super::color_glyphs::FONT)])
+        .unwrap();
+    let mut cx =
+        TestAppContext::build_with_text_system(TestDispatcher::new(0), None, engine.clone());
+    cx.update(|cx| xgpui_parley::typeset::install(engine, cx));
+    let (_, visual) = cx.add_window_view(|_, _| Demo);
+    visual.simulate_resize(size(px(640.), px(700.)));
+    assert!(visual.debug_bounds("selected-palette-0").is_some());
+    for (label, selected) in [
+        ("Cool", "selected-palette-1"),
+        ("Warm", "selected-palette-2"),
+        ("Default", "selected-palette-0"),
+    ] {
+        let button = visual.debug_bounds(label).unwrap();
+        visual.simulate_click(button.center(), Default::default());
+        assert!(visual.debug_bounds(selected).is_some(), "{label}");
+    }
+}
+
+#[test]
 fn inline_chip_demo_tabs_activates_and_preserves_the_count_on_drag() {
     struct Demo;
     impl gpui::Render for Demo {
@@ -387,6 +420,10 @@ const STYLED_TEXT: &[(&str, Coverage)] = &[
 
 const TEXT_STYLE: &[(&str, Coverage)] = &[
     ("color", Typeset("inherited")),
+    (
+        "font_palette",
+        Typeset("inherited when painting color glyphs"),
+    ),
     ("font_family", Typeset("inherited, resolved per run")),
     (
         "font_features",

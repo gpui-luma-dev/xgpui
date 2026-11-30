@@ -146,11 +146,12 @@ pub(super) fn paint(
         }
         let draw = |window: &mut Window| {
             if command.emoji {
-                window.paint_emoji(
+                window.paint_emoji_with_color(
                     command.origin + offset,
                     command.font,
                     command.glyph,
                     command.size,
+                    color,
                 )
             } else {
                 window.paint_glyph(

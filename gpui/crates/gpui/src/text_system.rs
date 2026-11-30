@@ -1187,6 +1187,24 @@ impl TextRun {
 #[repr(C)]
 pub struct GlyphId(pub u32);
 
+/// Paint inputs for embedded color glyphs. Palette indices are zero-based.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct ColorGlyphStyle {
+    /// CPAL palette to use. Parley falls back to palette zero if unavailable.
+    pub palette: u16,
+    /// Straight sRGB foreground bytes in red, green, blue, alpha order.
+    pub foreground: [u8; 4],
+}
+
+impl Default for ColorGlyphStyle {
+    fn default() -> Self {
+        Self {
+            palette: 0,
+            foreground: [0, 0, 0, 255],
+        }
+    }
+}
+
 /// Parameters for rendering a glyph, used as cache keys for raster bounds.
 ///
 /// This struct identifies a specific glyph rendering configuration including
@@ -1203,6 +1221,8 @@ pub struct RenderGlyphParams {
     pub is_emoji: bool,
     pub subpixel_rendering: bool,
     pub dilation: u8,
+    /// Paint inputs for color glyphs. Use the default for monochrome outlines.
+    pub color_glyph: ColorGlyphStyle,
 }
 
 impl Eq for RenderGlyphParams {}
@@ -1217,6 +1237,7 @@ impl Hash for RenderGlyphParams {
         self.is_emoji.hash(state);
         self.subpixel_rendering.hash(state);
         self.dilation.hash(state);
+        self.color_glyph.hash(state);
     }
 }
 

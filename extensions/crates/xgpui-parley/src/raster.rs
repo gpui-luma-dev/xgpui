@@ -154,8 +154,14 @@ impl GlyphRasterizer {
             "color glyphs support neither LCD rendering nor dilation"
         );
         let font = FontRef::from_index(face.data().data.data(), face.data().index)?;
-        let raster = color::render(&font, face.normalized_coords(), params.glyph_id.0, ppem)?
-            .context("glyph has no color data")?;
+        let raster = color::render(
+            &font,
+            face.normalized_coords(),
+            params.glyph_id.0,
+            ppem,
+            params.color_glyph,
+        )?
+        .context("glyph has no color data")?;
         Ok((
             Content::Color(raster.bgra),
             Bounds {

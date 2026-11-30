@@ -439,6 +439,9 @@ pub struct TextStyle {
     /// The color of the text
     pub color: Hsla,
 
+    /// Zero-based CPAL palette for color glyphs, inherited by child elements.
+    pub font_palette: u16,
+
     /// The font family to use
     pub font_family: SharedString,
 
@@ -489,6 +492,7 @@ impl Default for TextStyle {
     fn default() -> Self {
         TextStyle {
             color: black(),
+            font_palette: 0,
             // todo(linux) make this configurable or choose better default
             font_family: ".SystemUIFont".into(),
             font_features: FontFeatures::default(),
@@ -1562,6 +1566,18 @@ mod tests {
                 )
             ]
         );
+    }
+
+    #[test]
+    fn font_palette_is_an_optional_inherited_refinement() {
+        let old: TextStyleRefinement = serde_json::from_str("{}").unwrap();
+        let selected: TextStyleRefinement = serde_json::from_str(r#"{"font_palette":2}"#).unwrap();
+        let mut style = TextStyle::default();
+        assert_eq!(style.font_palette, 0);
+        style.refine(&selected);
+        style.refine(&old);
+        assert_eq!(style.font_palette, 2);
+        assert_eq!(serde_json::to_value(selected).unwrap()["font_palette"], 2);
     }
 
     #[perf]

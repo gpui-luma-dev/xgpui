@@ -5365,6 +5365,7 @@ impl Window {
             subpixel_variant,
             scale_factor,
             is_emoji: false,
+            color_glyph: Default::default(),
             subpixel_rendering,
             dilation,
         };
@@ -5460,6 +5461,24 @@ impl Window {
         glyph_id: GlyphId,
         font_size: Pixels,
     ) -> Result<()> {
+        self.paint_emoji_with_color(
+            origin,
+            font_id,
+            glyph_id,
+            font_size,
+            self.text_style().color,
+        )
+    }
+
+    /// Paints a shaped color glyph using its run's foreground and the inherited font palette.
+    pub fn paint_emoji_with_color(
+        &mut self,
+        origin: Point<Pixels>,
+        font_id: FontId,
+        glyph_id: GlyphId,
+        font_size: Pixels,
+        foreground: Hsla,
+    ) -> Result<()> {
         self.invalidator.debug_assert_paint();
 
         let scale_factor = self.scale_factor();
@@ -5472,6 +5491,15 @@ impl Window {
             subpixel_variant: Default::default(),
             scale_factor,
             is_emoji: true,
+            color_glyph: crate::ColorGlyphStyle {
+                palette: self
+                    .text_style_stack
+                    .iter()
+                    .rev()
+                    .find_map(|style| style.font_palette)
+                    .unwrap_or_default(),
+                foreground: u32::from(foreground.to_rgb()).to_be_bytes(),
+            },
             subpixel_rendering: false,
             dilation: 0,
         };

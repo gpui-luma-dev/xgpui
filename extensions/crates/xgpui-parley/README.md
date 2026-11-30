@@ -246,6 +246,13 @@ CBDT, as in Noto Color Emoji). Register the platform emoji font like any other
 font; families named "…Emoji…" with color tables become automatic last-resort
 fallbacks, so text styles need not list them.
 
+Use `.font_palette(1)` on a styled container to select its second CPAL palette.
+The palette index cascades to children and defaults to zero. A font with no
+matching palette uses its first one. COLR foreground layers and gradient stops
+use the glyph's text-run color, including alpha. Embedded bitmap emoji keep
+their own colors. Run `just text color-glyphs` to switch palettes on the same
+glyphs in plain text and `typeset()`.
+
 The raster tests sample a concentric radial gradient and a partial sweep from
 Google's COLRv1 Static Test Glyphs font. They check interpolated palette colors,
 sweep direction and the colors beyond the gradient stops.
@@ -253,9 +260,7 @@ sweep direction and the colors beyond the gradient stops.
 ## Current limits
 
 Synthetic styles, LCD rasterization, dilation, arbitrary embedded widgets, vertical layout and
-split-style cluster fragments are unsupported. Color glyphs use the font's first
-palette and black for the foreground color; monochrome bitmap strikes are not
-drawn.
+split-style cluster fragments are unsupported. The rasterizer skips monochrome bitmap strikes.
 Raster requests above 4096 pixels per device dimension are rejected.
 An empty right-to-left paragraph places its caret
 slightly inside the right edge, following Parley's nominal empty-line advance.

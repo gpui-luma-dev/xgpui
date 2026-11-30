@@ -3,6 +3,61 @@ use crate::test_support::{INTER, PLEX, fonts};
 use gpui::{TextRun, TextSystem, WindowTextSystem, font};
 
 #[test]
+fn color_glyph_atlas_reuses_matching_palette_and_run_foreground() -> Result<()> {
+    use gpui::{
+        StyledText, TestAppContext, TestDispatcher, VisualTestContext, div, prelude::*, rgb,
+    };
+    use std::sync::atomic::Ordering;
+
+    let text = "\u{f0b00}";
+    for path in ["flat", "provider", "typeset"] {
+        let backend = Arc::new(ParleyTextSystem::new(fonts(), "IBM Plex Sans")?);
+        backend.add_fonts(vec![Cow::Borrowed(crate::test_support::COLR)])?;
+        let mut cx =
+            TestAppContext::build_with_text_system(TestDispatcher::new(0), None, backend.clone());
+        if path == "provider" {
+            cx.update(|cx| crate::install_text_layout(backend.clone(), cx));
+        } else if path == "typeset" {
+            cx.update(|cx| crate::typeset::install(backend.clone(), cx));
+        }
+        let viewport = gpui::size(px(160.), px(100.));
+        let window = cx.open_window(viewport, |_, _| gpui::Empty);
+        let mut visual = VisualTestContext::from_window(window.into(), &cx);
+        let initial_calls = backend.raster_calls.load(Ordering::Relaxed);
+        for (palette, foreground, expected_calls) in [
+            (0, 0xff0000, 1),
+            (1, 0xff0000, 2),
+            (1, 0x00ff00, 3),
+            (0, 0xff0000, 3),
+        ] {
+            visual.draw(Default::default(), viewport, |_, _| {
+                let runs = vec![TextRun {
+                    len: text.len(),
+                    font: font("COLRv1 Static Test Glyphs"),
+                    color: rgb(foreground).into(),
+                    ..Default::default()
+                }];
+                let glyph = if path == "typeset" {
+                    crate::typeset(text).with_runs(runs).into_any_element()
+                } else {
+                    StyledText::new(text).with_runs(runs).into_any_element()
+                };
+                div()
+                    .font_palette(palette)
+                    .text_size(px(48.))
+                    .child(div().child(glyph))
+            });
+            assert_eq!(
+                backend.raster_calls.load(Ordering::Relaxed) - initial_calls,
+                expected_calls,
+                "{path}: palette {palette}, foreground {foreground:06x}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn gpui_reuses_layouts_and_invalidates_after_font_loading() -> Result<()> {
     let backend = Arc::new(ParleyTextSystem::new(fonts(), "IBM Plex Sans")?);
     let text = Arc::new(TextSystem::new(backend.clone()));
@@ -36,6 +91,7 @@ fn gpui_reuses_layouts_and_invalidates_after_font_loading() -> Result<()> {
         scale_factor: 1.0,
         subpixel_variant: gpui::point(0, 0),
         is_emoji: false,
+        color_glyph: Default::default(),
         subpixel_rendering: false,
         dilation: 0,
     };
@@ -137,6 +193,7 @@ fn descriptor_fallbacks_keep_actual_raster_faces() -> Result<()> {
             scale_factor: 1.0,
             subpixel_variant: gpui::point(0, 0),
             is_emoji: false,
+            color_glyph: Default::default(),
             subpixel_rendering: false,
             dilation: 0,
         };
@@ -220,6 +277,7 @@ fn rejected_layouts_keep_source_indices_and_stable_cached_face() -> Result<()> {
         scale_factor: 1.0,
         subpixel_variant: point(0, 0),
         is_emoji: false,
+        color_glyph: Default::default(),
         subpixel_rendering: false,
         dilation: 0,
     };
@@ -309,6 +367,7 @@ fn metrics_and_rasterization_do_not_wait_for_shaping_state() -> Result<()> {
                     scale_factor: 1.,
                     subpixel_variant: point(0, 0),
                     is_emoji: false,
+                    color_glyph: Default::default(),
                     subpixel_rendering: false,
                     dilation: 0,
                 };
@@ -437,6 +496,7 @@ fn duplicate_font_batches_do_not_retain_more_collection_entries() -> Result<()> 
         scale_factor: 1.,
         subpixel_variant: point(0, 0),
         is_emoji: false,
+        color_glyph: Default::default(),
         subpixel_rendering: false,
         dilation: 0,
     };
@@ -685,6 +745,7 @@ fn static_axes_keep_precise_instances_metrics_and_rasterization_consistent() -> 
             scale_factor: 1.0,
             subpixel_variant: point(0, 0),
             is_emoji: false,
+            color_glyph: Default::default(),
             subpixel_rendering: false,
             dilation: 0,
         };
@@ -827,6 +888,7 @@ fn multi_axis_sweep_baseline() -> Result<()> {
                                     scale_factor: 1.0,
                                     subpixel_variant: point(0, 0),
                                     is_emoji: false,
+                                    color_glyph: Default::default(),
                                     subpixel_rendering: false,
                                     dilation: 0,
                                 };
