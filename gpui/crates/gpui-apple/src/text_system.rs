@@ -191,9 +191,8 @@ fn same_font_tables(left: &CTFont, right: &CTFont) -> bool {
     };
     tags.len() == other.len()
         && tags.iter().all(|tag| {
-            left.get_font_table(*tag)
-                .zip(right.get_font_table(*tag))
-                .is_some_and(|(a, b)| a == b)
+            other.iter().any(|other| *tag == *other)
+                && left.get_font_table(*tag) == right.get_font_table(*tag)
         })
 }
 
@@ -221,7 +220,8 @@ fn default_variation_source(native: &CTFont) -> CTFont {
         .copy_descriptor()
         .create_copy_with_attributes(attrs.to_untyped())
         .unwrap();
-    copy_with_descriptor(native, &descriptor)
+    let neutral = copy_with_descriptor(native, &descriptor);
+    sized_font(&neutral, 12.)
 }
 
 fn sized_font(font: &CTFont, size: CGFloat) -> CTFont {
@@ -930,29 +930,26 @@ impl AppleTextSystemState {
         id
     }
 
-    fn id_for_preview_run(&mut self, native: &CTFont, requested: FontId) -> FontId {
+    fn id_for_preview_run(&mut self, native: &CTFont) -> FontId {
         let key = NativeFontKey::new(native);
         if let Some(&id) = self.preview_native.get(&key) {
             return id;
         }
-        let primary = &self.preview_recipes[requested.0 ^ PREVIEW_BIT].source;
-        let name = native.postscript_name();
-        let source = if primary.postscript_name() == name && same_font_tables(primary, native) {
-            primary.clone()
+        // CoreText can synthesize different names and SFNT table contents at
+        // different design coordinates. Compare two default-location fonts.
+        let neutral = default_variation_source(native);
+        let sources = self
+            .preview_sources
+            .entry(neutral.family_name())
+            .or_default();
+        let source = if let Some(source) = sources
+            .iter()
+            .find(|source| same_font_tables(source, &neutral))
+        {
+            source.clone()
         } else {
-            // A fallback need not be installed on the system. Intern its actual
-            // source by font contents so embedded faces with equal names stay distinct.
-            let sources = self.preview_sources.entry(name).or_default();
-            if let Some(source) = sources
-                .iter()
-                .find(|source| same_font_tables(source, native))
-            {
-                source.clone()
-            } else {
-                let source = default_variation_source(native);
-                sources.push(source.clone());
-                source
-            }
+            sources.push(neutral.clone());
+            neutral
         };
         let id = self.register_preview(native, source, None);
         self.preview_native.insert(key, id);
@@ -1114,7 +1111,7 @@ impl AppleTextSystemState {
         let mut max_ascent = 0.0f32;
         let mut max_descent = 0.0f32;
         let mut variation_ranges = Vec::new();
-        let mut preview_ranges: Vec<(CFRange, FontId)> = Vec::new();
+        let mut preview_ranges: Vec<CFRange> = Vec::new();
 
         {
             let mut text = text;
@@ -1137,12 +1134,12 @@ impl AppleTextSystemState {
                 let cf_range = CFRange::init(utf16_start, length);
                 let font = self.font(run.font_id).expect("registered font run");
                 if run.font_id.0 & PREVIEW_BIT != 0 && length > 0 {
-                    if let Some((previous, _)) = preview_ranges.last_mut()
+                    if let Some(previous) = preview_ranges.last_mut()
                         && previous.location + previous.length == utf16_start
                     {
                         previous.length += length;
                     } else {
-                        preview_ranges.push((cf_range, run.font_id));
+                        preview_ranges.push(cf_range);
                     }
                 }
                 if let Some(settings) = self.requested_variations.get(&run.font_id) {
@@ -1255,12 +1252,12 @@ impl AppleTextSystemState {
                 max_ascent = max_ascent.max(font.ascent() as f32);
                 max_descent = max_descent.max(font.descent() as f32);
             }
-            let preview = preview_ranges.iter().find(|(request, _)| {
+            let preview = preview_ranges.iter().any(|request| {
                 range.location >= request.location
                     && range.location + range.length <= request.location + request.length
             });
-            let font_id = if let Some((_, requested)) = preview {
-                self.id_for_preview_run(&font, *requested)
+            let font_id = if preview {
+                self.id_for_preview_run(&font)
             } else {
                 self.id_for_native_font(font, freeze_variations)
             };
@@ -1757,7 +1754,29 @@ mod tests {
         }
         {
             let state = fonts.0.read();
-            assert!(state.preview_sources.values().map(Vec::len).sum::<usize>() <= 2);
+            let sources: Vec<_> = state.preview_sources.values().flatten().collect();
+            if sources.len() > 2 {
+                let a = sources[0];
+                let b = sources[1];
+                let tags = a.get_available_font_tables().unwrap();
+                let different: Vec<_> = tags
+                    .iter()
+                    .filter(|tag| a.get_font_table(**tag) != b.get_font_table(**tag))
+                    .map(|tag| tag.to_be_bytes())
+                    .collect();
+                panic!(
+                    "{} sources for {text:?}, first pair {:?} {:?}, differing tables {different:?}",
+                    sources.len(),
+                    (
+                        a.postscript_name(),
+                        super::NativeFontKey::new(a).coordinates
+                    ),
+                    (
+                        b.postscript_name(),
+                        super::NativeFontKey::new(b).coordinates
+                    )
+                );
+            }
         }
         assert!(original.upgrade().is_none());
         assert_eq!(fonts.0.read().preview_live.lock().fonts.len(), 64);
