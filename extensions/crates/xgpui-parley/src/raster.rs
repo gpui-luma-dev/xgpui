@@ -11,7 +11,9 @@ use skrifa::{
 };
 use std::sync::Arc;
 
+mod bitmap_mask;
 pub(crate) mod color;
+pub(crate) use bitmap_mask::ink_bounds as bitmap_ink_bounds;
 mod hints;
 use hints::HintCache;
 use tiny_skia::{FillRule, Mask, Path, PathBuilder, Transform};
@@ -52,8 +54,8 @@ struct PreparedOutline {
 enum Content {
     /// A coverage outline; `None` for empty glyphs.
     Outline(Option<Path>),
-    /// BGRA straight-alpha pixels for a color glyph.
-    Color(Vec<u8>),
+    /// One coverage byte per pixel for bitmap masks, or straight BGRA for color glyphs.
+    Pixels(Vec<u8>),
 }
 
 impl GlyphRasterizer {
@@ -99,7 +101,7 @@ impl GlyphRasterizer {
         } = self.prepared.take().unwrap();
         ensure!(bounds == expected, "glyph raster bounds changed");
         let path = match content {
-            Content::Color(bgra) => return Ok((bounds.size, bgra)),
+            Content::Pixels(bytes) => return Ok((bounds.size, bytes)),
             Content::Outline(None) => return Ok((bounds.size, Vec::new())),
             Content::Outline(Some(path)) => path,
         };
@@ -128,8 +130,7 @@ impl GlyphRasterizer {
         let (content, bounds) = if params.is_emoji {
             self.prepare_color(face, params)?
         } else {
-            let (path, bounds) = self.prepare(face, params)?;
-            (Content::Outline(path), bounds)
+            self.prepare(face, params)?
         };
         self.prepared = Some(PreparedOutline {
             params: params.clone(),
@@ -163,7 +164,7 @@ impl GlyphRasterizer {
         )?
         .context("glyph has no color data")?;
         Ok((
-            Content::Color(raster.bgra),
+            Content::Pixels(raster.bgra),
             Bounds {
                 origin: point(DevicePixels(raster.left), DevicePixels(raster.top)),
                 size: size(
@@ -178,7 +179,7 @@ impl GlyphRasterizer {
         &mut self,
         face: &RegisteredFace,
         params: &RenderGlyphParams,
-    ) -> Result<(Option<Path>, Bounds<DevicePixels>)> {
+    ) -> Result<(Content, Bounds<DevicePixels>)> {
         let ppem = valid_ppem(params)?;
         ensure!(
             !params.subpixel_rendering && params.dilation == 0,
@@ -190,6 +191,9 @@ impl GlyphRasterizer {
             "invalid subpixel variant"
         );
         let font = FontRef::from_index(face.data().data.data(), face.data().index)?;
+        if let Some(mask) = bitmap_mask::prepare(&font, face.normalized_coords(), params, ppem)? {
+            return Ok((Content::Pixels(mask.coverage), mask.bounds));
+        }
         let outlines = font.outline_glyphs();
         let glyph = outlines
             .get(skrifa::GlyphId::new(params.glyph_id.0))
@@ -226,7 +230,7 @@ impl GlyphRasterizer {
         let mut pen = Pen(PathBuilder::new());
         glyph.draw(DrawSettings::hinted(hint, false), &mut pen)?;
         let Some(path) = pen.0.finish() else {
-            return Ok((None, Bounds::default()));
+            return Ok((Content::Outline(None), Bounds::default()));
         };
         let path = path
             .transform(Transform::from_translate(
@@ -249,10 +253,10 @@ impl GlyphRasterizer {
             "glyph bounds exceed raster limits"
         );
         if width <= 0.0 || height <= 0.0 {
-            return Ok((None, Bounds::default()));
+            return Ok((Content::Outline(None), Bounds::default()));
         }
         Ok((
-            Some(path),
+            Content::Outline(Some(path)),
             Bounds {
                 origin: point(DevicePixels(left as i32), DevicePixels(top as i32)),
                 size: size(DevicePixels(width as i32), DevicePixels(height as i32)),

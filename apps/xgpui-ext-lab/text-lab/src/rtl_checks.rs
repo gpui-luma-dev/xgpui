@@ -73,6 +73,41 @@ fn reverse_drag_copies_resized_mixed_size_label() {
 }
 
 #[test]
+fn bitmap_demo_selects_the_enlarged_text() {
+    struct Demo;
+    impl gpui::Render for Demo {
+        fn render(
+            &mut self,
+            window: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            super::bitmap_strikes::demo(window.scale_factor())
+        }
+    }
+    let engine = parley();
+    engine
+        .add_fonts(vec![std::borrow::Cow::Borrowed(
+            super::bitmap_strikes::FONT,
+        )])
+        .unwrap();
+    let mut cx =
+        TestAppContext::build_with_text_system(TestDispatcher::new(0), None, engine.clone());
+    cx.update(|cx| xgpui_parley::typeset::install(engine, cx));
+    let (_, visual) = cx.add_window_view(|_, _| Demo);
+    visual.simulate_resize(size(px(640.), px(700.)));
+    let bounds = visual.debug_bounds("enlarged-bitmap").unwrap();
+    let start = bounds.origin + point(px(0.1), px(2.));
+    let end = bounds.bottom_right() - point(px(1.), px(2.));
+    let left = gpui::MouseButton::Left;
+    visual.simulate_mouse_down(start, left, Default::default());
+    visual.simulate_mouse_move(end, left, Default::default());
+    visual.simulate_mouse_up(end, left, Default::default());
+    visual.simulate_keystrokes("secondary-c");
+    let copied = visual.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some("Agjpq 0123"));
+}
+
+#[test]
 fn color_glyph_demo_switches_palettes_and_returns_to_default() {
     struct Demo;
     impl gpui::Render for Demo {

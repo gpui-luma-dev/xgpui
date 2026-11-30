@@ -17,6 +17,138 @@ fn params(font_id: FontId, glyph_id: GlyphId) -> RenderGlyphParams {
 }
 
 #[test]
+fn cozette_strike_matches_published_bitmap_baseline_and_scale() -> Result<()> {
+    use gpui::{PlatformParagraphLayout as _, PlatformTextSystem as _};
+
+    let backend = crate::ParleyTextSystem::new(fonts(), "IBM Plex Sans")?;
+    backend.add_fonts(vec![std::borrow::Cow::Borrowed(include_bytes!(
+        "../../tests/fonts/cozette.otb"
+    ))])?;
+    let id = backend.font_id(&gpui::font("Cozette"))?;
+    let text = "Ag ";
+    let runs = [gpui::FontRun {
+        len: text.len(),
+        font_id: id,
+    }];
+    let line = backend.layout_line(text, px(13.), &runs);
+    let paragraph = backend
+        .prepare_paragraph(text, px(13.), &runs)?
+        .layout(px(100.))?;
+    for shaped in [&line.runs[..], paragraph.runs()] {
+        let glyphs: Vec<_> = shaped.iter().flat_map(|run| &run.glyphs).collect();
+        assert_eq!(glyphs.len(), 3);
+        assert!(glyphs.iter().all(|g| !g.is_emoji));
+        assert_eq!(glyphs[0].id, backend.glyph_for_char(id, 'A').unwrap());
+    }
+    // Cozette’s reference BDF gives A a 5×8 box at (1, 0) and g a 5×9 box at (1, -3).
+    for (ch, top, rows) in [
+        (
+            'A',
+            -8,
+            &[0x70, 0x88, 0x88, 0x88, 0xf8, 0x88, 0x88, 0x88][..],
+        ),
+        (
+            'g',
+            -6,
+            &[0x78, 0x88, 0x88, 0x88, 0x88, 0x78, 0x08, 0x08, 0x70][..],
+        ),
+    ] {
+        let glyph = backend.glyph_for_char(id, ch).unwrap();
+        let ink = backend.typographic_bounds(id, glyph)?;
+        let unit = backend.font_metrics(id).units_per_em as f32 / 13.;
+        for (actual, expected) in [
+            (ink.origin.x, 1.),
+            (ink.origin.y, -(top + rows.len() as i32) as f32),
+            (ink.size.width, 5.),
+            (ink.size.height, rows.len() as f32),
+        ] {
+            assert!((actual / unit - expected).abs() < 0.001);
+        }
+        for scale in [1, 2] {
+            let request = RenderGlyphParams {
+                font_size: px(13.),
+                scale_factor: scale as f32,
+                ..params(id, glyph)
+            };
+            let bounds = backend.glyph_raster_bounds(&request)?;
+            // The OTB can include transparent cell padding around the BDF ink box.
+            assert!(bounds.left().0 <= scale && bounds.right().0 >= 6 * scale);
+            assert!(
+                bounds.top().0 <= top * scale
+                    && bounds.bottom().0 >= (top + rows.len() as i32) * scale
+            );
+            let (extent, bytes) = backend.rasterize_glyph(&request, bounds)?;
+            assert_eq!(extent, bounds.size);
+            assert_eq!(bytes.len(), (extent.width.0 * extent.height.0) as usize);
+            for (y, row) in bytes.chunks_exact(extent.width.0 as usize).enumerate() {
+                for (x, &alpha) in row.iter().enumerate() {
+                    let bx = (bounds.left().0 + x as i32).div_euclid(scale) - 1;
+                    let by = (bounds.top().0 + y as i32).div_euclid(scale) - top;
+                    let ink = (0..5).contains(&bx)
+                        && rows
+                            .get(by as usize)
+                            .is_some_and(|row| row & (0x80 >> bx) != 0);
+                    assert_eq!(alpha, if ink { 255 } else { 0 }, "{ch} {scale}x ({x},{y})");
+                }
+            }
+        }
+    }
+    let space = params(id, backend.glyph_for_char(id, ' ').unwrap());
+    let bounds = backend.glyph_raster_bounds(&space)?;
+    assert_eq!(bounds, Bounds::default());
+    assert!(backend.rasterize_glyph(&space, bounds)?.1.is_empty());
+
+    // A mask selected for a glyph that also has color strikes elsewhere must
+    // obey the BGRA contract when GPUI has requested a polychrome sprite.
+    let color = RenderGlyphParams {
+        is_emoji: true,
+        font_size: px(13.),
+        color_glyph: gpui::ColorGlyphStyle {
+            foreground: [20, 80, 160, 128],
+            ..Default::default()
+        },
+        ..params(id, backend.glyph_for_char(id, 'A').unwrap())
+    };
+    let bounds = backend.glyph_raster_bounds(&color)?;
+    let (_, bgra) = backend.rasterize_glyph(&color, bounds)?;
+    assert_eq!(
+        bgra.len(),
+        (bounds.size.width.0 * bounds.size.height.0 * 4) as usize
+    );
+    let pixels = bgra.as_chunks::<4>().0;
+    assert!(pixels.contains(&[160, 80, 20, 128]));
+    assert!(pixels.iter().any(|p| p[3] == 0));
+    Ok(())
+}
+
+#[test]
+fn mixed_bitmap_and_outline_face_keeps_its_outline_between_strikes() -> Result<()> {
+    use skrifa::raw::TableProvider;
+    use write_fonts::FontBuilder;
+
+    let bitmap = FontRef::new(include_bytes!("../../tests/fonts/cozette.otb"))?;
+    let mut builder = FontBuilder::new();
+    for tag in [skrifa::Tag::new(b"EBLC"), skrifa::Tag::new(b"EBDT")] {
+        builder.add_raw(tag, bitmap.data_for_tag(tag).unwrap().as_bytes());
+    }
+    let bytes = builder
+        .copy_missing_tables(write_fonts::read::FontRef::new(crate::test_support::INTER)?)
+        .build();
+    let hybrid = FontRef::new(&bytes)?;
+    let glyph = bitmap.charmap().map('A').unwrap();
+    let request = params(FontId(0), GlyphId(glyph.to_u32()));
+    assert!(bitmap_mask::prepare(&hybrid, &[], &request, 13.)?.is_some());
+    assert!(bitmap_mask::prepare(&hybrid, &[], &request, 18.)?.is_none());
+    let enlarged = bitmap_mask::prepare(&bitmap, &[], &request, 18.)?.unwrap();
+    assert_eq!(
+        enlarged.bounds.size,
+        size(DevicePixels(10), DevicePixels(18))
+    );
+    assert!(enlarged.coverage.contains(&255));
+    Ok(())
+}
+
+#[test]
 fn masks_match_bounds_baselines_scale_and_subpixel_position() -> Result<()> {
     let layout = shape(&mut fonts(), "Hg ", "IBM Plex Sans", 400.0);
     let mut faces = FaceRegistry::default();

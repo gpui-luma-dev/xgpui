@@ -3,6 +3,7 @@ use xgpui_ext_lab::{LabApp, LabWindowTitle};
 mod alignment;
 mod axes;
 mod bidi;
+mod bitmap_strikes;
 mod color_glyphs;
 #[cfg(test)]
 mod editing_tests;
@@ -56,6 +57,8 @@ enum Workload {
     InlineChips,
     /// Compare CPAL palettes and styled COLR foregrounds.
     ColorGlyphs,
+    /// Native and enlarged monochrome embedded bitmaps.
+    BitmapStrikes,
     /// Right-to-left labels, styled runs and GPUI paragraphs; same code on both backends.
     Bidi,
     /// Localization QA: one screen in several locales, checked after layout (#355).
@@ -101,6 +104,9 @@ struct Lab {
 }
 impl Render for Lab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.workload == Workload::BitmapStrikes {
+            return bitmap_strikes::demo(window.scale_factor());
+        }
         if self.workload == Workload::ColorGlyphs {
             return color_glyphs::demo(window, cx);
         }
@@ -207,6 +213,7 @@ fn main() -> Result<()> {
             | Workload::InlineBadges
             | Workload::InlineChips
             | Workload::ColorGlyphs
+            | Workload::BitmapStrikes
     ) {
         ensure!(
             options.backend != Backend::Native,
@@ -279,9 +286,14 @@ fn main() -> Result<()> {
                         .register_fonts(parley::fontique::Blob::new(Arc::new(data.to_vec())), None);
                 }
             }
-            if options.workload == Workload::ColorGlyphs {
+            let demo_font = match options.workload {
+                Workload::ColorGlyphs => Some(color_glyphs::FONT),
+                Workload::BitmapStrikes => Some(bitmap_strikes::FONT),
+                _ => None,
+            };
+            if let Some(font) = demo_font {
                 fonts.collection.register_fonts(
-                    parley::fontique::Blob::new(Arc::new(color_glyphs::FONT.to_vec())),
+                    parley::fontique::Blob::new(Arc::new(font.to_vec())),
                     None,
                 );
             }
@@ -430,6 +442,7 @@ fn main() -> Result<()> {
                 | Workload::InlineBadges
                 | Workload::InlineChips
                 | Workload::ColorGlyphs
+                | Workload::BitmapStrikes
         );
         if standalone_demo {
             xgpui_parley::typeset::install(
@@ -478,6 +491,8 @@ fn main() -> Result<()> {
                     window.set_lab_title("Text Lab - Inline chips");
                 } else if options.workload == Workload::ColorGlyphs {
                     window.set_lab_title("Text Lab - Color glyphs");
+                } else if options.workload == Workload::BitmapStrikes {
+                    window.set_lab_title("Text Lab - Bitmap strikes");
                 } else {
                     window.set_lab_title(&format!("Text Lab - {name}"));
                 }
@@ -566,6 +581,7 @@ fn launch_pair(options: &Options) -> Result<()> {
                 Workload::InlineBadges => "inline-badges",
                 Workload::InlineChips => "inline-chips",
                 Workload::ColorGlyphs => "color-glyphs",
+                Workload::BitmapStrikes => "bitmap-strikes",
                 Workload::Bidi => "bidi",
                 Workload::L10n => "l10n",
             },
