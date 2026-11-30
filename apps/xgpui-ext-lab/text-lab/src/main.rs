@@ -6,6 +6,7 @@ mod bidi;
 #[cfg(test)]
 mod editing_tests;
 mod inline_badges;
+mod inline_chips;
 mod inline_icons;
 #[cfg(test)]
 mod layout_cost;
@@ -50,6 +51,8 @@ enum Workload {
     InlineIcons,
     /// Source text displayed as a passive inline badge.
     InlineBadges,
+    /// Interactive text badges with pointer and keyboard activation.
+    InlineChips,
     /// Right-to-left labels, styled runs and GPUI paragraphs; same code on both backends.
     Bidi,
     /// Localization QA: one screen in several locales, checked after layout (#355).
@@ -94,7 +97,10 @@ struct Lab {
     l10n: Option<Entity<l10n::L10nLab>>,
 }
 impl Render for Lab {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.workload == Workload::InlineChips {
+            return inline_chips::demo(window, cx);
+        }
         if self.workload == Workload::InlineBadges {
             return inline_badges::demo();
         }
@@ -193,6 +199,7 @@ fn main() -> Result<()> {
             | Workload::RunStyles
             | Workload::InlineIcons
             | Workload::InlineBadges
+            | Workload::InlineChips
     ) {
         ensure!(
             options.backend != Backend::Native,
@@ -255,6 +262,7 @@ fn main() -> Result<()> {
                     | Workload::RunStyles
                     | Workload::InlineIcons
                     | Workload::InlineBadges
+                    | Workload::InlineChips
                     | Workload::Bidi
                     | Workload::L10n
             ) {
@@ -407,6 +415,7 @@ fn main() -> Result<()> {
                 | Workload::RunStyles
                 | Workload::InlineIcons
                 | Workload::InlineBadges
+                | Workload::InlineChips
         );
         if standalone_demo {
             xgpui_parley::typeset::install(
@@ -451,6 +460,8 @@ fn main() -> Result<()> {
                     window.set_lab_title("Text Lab - Inline icons");
                 } else if options.workload == Workload::InlineBadges {
                     window.set_lab_title("Text Lab - Inline badges");
+                } else if options.workload == Workload::InlineChips {
+                    window.set_lab_title("Text Lab - Inline chips");
                 } else {
                     window.set_lab_title(&format!("Text Lab - {name}"));
                 }
@@ -537,6 +548,7 @@ fn launch_pair(options: &Options) -> Result<()> {
                 Workload::RunStyles => "run-styles",
                 Workload::InlineIcons => "inline-icons",
                 Workload::InlineBadges => "inline-badges",
+                Workload::InlineChips => "inline-chips",
                 Workload::Bidi => "bidi",
                 Workload::L10n => "l10n",
             },

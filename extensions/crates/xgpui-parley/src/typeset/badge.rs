@@ -1,13 +1,14 @@
 use super::{Breaks, Piece, Shaped, TextRun};
 use anyhow::{Result, ensure};
-use gpui::{Hsla, SharedString};
+use gpui::{Action, ElementId, Hsla, SharedString};
 use std::{ops::Range, sync::Arc};
 
-/// A passive badge showing a nonempty, single-line range of the original text.
+/// A badge showing a nonempty, single-line range of the original text.
 #[derive(Clone, Debug)]
 pub struct InlineBadge {
     pub(super) range: Range<usize>,
     pub(super) background: Hsla,
+    pub(super) chip: Option<super::chip::ChipAction>,
 }
 
 impl InlineBadge {
@@ -16,13 +17,26 @@ impl InlineBadge {
         Self {
             range,
             background: background.into(),
+            chip: None,
         }
+    }
+
+    /// Turn this badge into a focusable chip that dispatches a GPUI action on
+    /// click, Enter or Space. Give each chip a stable ID unique within its
+    /// paragraph. Use `Typeset::selectable` to also allow drag selection.
+    pub fn with_action(mut self, id: impl Into<ElementId>, action: impl Action + Sync) -> Self {
+        self.chip = Some(super::chip::ChipAction::new(id.into(), action));
+        self
     }
 }
 
 pub(super) fn validate(text: &str, badges: &[InlineBadge]) -> Result<()> {
     let mut previous = 0;
+    let mut chip_ids = std::collections::HashSet::new();
     for badge in badges {
+        if let Some(chip) = &badge.chip {
+            ensure!(chip_ids.insert(&chip.id), "inline chips require unique IDs");
+        }
         let range = &badge.range;
         ensure!(
             previous <= range.start && !range.is_empty(),
