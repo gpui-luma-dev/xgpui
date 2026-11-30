@@ -1,5 +1,4 @@
 use super::*;
-use anyhow::Context as _;
 
 #[test]
 fn preview_pages_survive_pending_commands_and_rebuild_after_eviction() -> Result<()> {
@@ -35,6 +34,9 @@ fn preview_pages_survive_pending_commands_and_rebuild_after_eviction() -> Result
     };
     let resident = |result| match result {
         PreviewAtlasTile::Resident(tile, Some(pin)) => Ok((tile, pin)),
+        gpui::PreviewAtlasTile::Deferred(pages) => {
+            anyhow::bail!("expected resident page, {} pages blocking", pages.len())
+        }
         _ => anyhow::bail!("expected resident preview page"),
     };
     let scene = |mono: AtlasTile, color: AtlasTile| {
@@ -203,7 +205,14 @@ fn retained_shaped_line_repaints_after_its_page_is_reclaimed() -> Result<()> {
     };
     let blank = draw(None)?;
     let before = draw(Some(preview.clone()))?;
-    assert_ne!(blank, before);
+    assert!(
+        atlas.allocation_counts()[0].0 > 0,
+        "the preview line allocated no glyphs"
+    );
+    assert!(
+        blank != before,
+        "painting the preview line changed no pixels"
+    );
     assert_eq!(draw(Some(committed.clone()))?, before);
     assert_eq!(atlas.allocation_counts()[0].0, 2);
 

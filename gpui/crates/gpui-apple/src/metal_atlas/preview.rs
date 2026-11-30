@@ -5,7 +5,7 @@ use gpui::{
     Size,
 };
 use objc2::runtime::ProtocolObject;
-use objc2_metal::{MTLDevice, MTLResource};
+use objc2_metal::{MTLDevice, MTLResource, MTLTexture as _};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     sync::Arc,
@@ -117,10 +117,21 @@ impl PreviewPages {
             return Ok(PreviewAtlasTile::Deferred(Vec::new()));
         }
         let descriptor = page_descriptor(size, kind, shared);
-        let required = device
-            .heapTextureSizeAndAlignWithDescriptor(&descriptor)
-            .size
-            .max(descriptor.width() * descriptor.height() * if params.is_emoji { 4 } else { 1 });
+        // These are standalone CPU-visible textures. Metal's heap sizing API
+        // can report an unsupported size for their storage mode. Reuse the
+        // measured footprint for this page shape when it is already resident.
+        let required = self
+            .pages
+            .iter()
+            .find(|page| {
+                page.texture.id.kind == kind
+                    && page.texture.metal_texture.width() == descriptor.width()
+                    && page.texture.metal_texture.height() == descriptor.height()
+            })
+            .map_or_else(
+                || descriptor.width() * descriptor.height() * if params.is_emoji { 4 } else { 1 },
+                |page| page.bytes,
+            );
         if let Some(blocked) = self.make_room(required) {
             return Ok(self.deferred_upload(blocked, kind, size));
         }
