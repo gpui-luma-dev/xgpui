@@ -198,6 +198,66 @@ fn registered_emoji_fonts_are_automatic_fallbacks() -> Result<()> {
     Ok(())
 }
 
+mod real_gradients {
+    use super::*;
+
+    // At 500 ppem each device pixel spans two of the fixture's 1000 font units.
+    fn raster(character: char) -> Result<ColorRaster> {
+        let font = FontRef::new(include_bytes!(
+            "../../tests/fonts/test_glyphs-glyf_colr_1.ttf"
+        ))?;
+        let glyph = font.charmap().map(character).context("fixture glyph")?;
+        render(&font, &[], glyph.to_u32(), 500.0)?.context("empty gradient glyph")
+    }
+
+    // Samples are device pixels relative to the glyph origin, y down.
+    fn assert_rgb(raster: &ColorRaster, x: i32, y: i32, expected: [u8; 3]) {
+        let col = (x - raster.left) as u32;
+        let row = (y - raster.top) as u32;
+        assert!(
+            col < raster.width && row < raster.height,
+            "outside raster at ({x}, {y})"
+        );
+        let [b, g, r, a] = raster.bgra.as_chunks::<4>().0[(row * raster.width + col) as usize];
+        assert_eq!(a, 255, "alpha at ({x}, {y})");
+        let rgb = [r, g, b];
+        // Allow for pixel-center offsets and rounding in the interpolated color.
+        assert!(
+            rgb.into_iter()
+                .zip(expected)
+                .all(|(v, e)| v.abs_diff(e) <= 5),
+            "at ({x}, {y}): got {rgb:?}, expected {expected:?}"
+        );
+    }
+
+    #[test]
+    fn radial_gradient_follows_radius_and_pads_beyond_outer_circle() -> Result<()> {
+        let glyph = raster('\u{f0503}')?;
+        // Concentric circles at (166, 768), radii 0 and 256. CPAL stops are
+        // green, white and red at radii 0, 128 and 256 font units.
+        assert_rgb(&glyph, 83, -384, [0, 128, 0]);
+        assert_rgb(&glyph, 115, -384, [128, 192, 128]);
+        assert_rgb(&glyph, 83, -416, [128, 192, 128]);
+        assert_rgb(&glyph, 147, -384, [255, 255, 255]);
+        assert_rgb(&glyph, 179, -384, [255, 128, 128]);
+        assert_rgb(&glyph, 235, -384, [255, 0, 0]);
+        Ok(())
+    }
+
+    #[test]
+    fn sweep_gradient_follows_counterclockwise_stops_and_pads_both_ends() -> Result<()> {
+        let glyph = raster('\u{f0201}')?;
+        // Center (500, 600), sweep 60..300 degrees. The narrow color line puts
+        // linen, blue, red and dark slate gray at 120, 160, 200 and 240 degrees.
+        assert_rgb(&glyph, 250, -400, [250, 240, 230]); // 90 degrees, padded
+        assert_rgb(&glyph, 173, -364, [125, 120, 243]); // 140 degrees
+        assert_rgb(&glyph, 150, -300, [128, 0, 128]); // 180 degrees
+        assert_rgb(&glyph, 173, -236, [151, 40, 40]); // 220 degrees
+        assert_rgb(&glyph, 250, -200, [47, 79, 79]); // 270 degrees, padded
+        Ok(())
+    }
+}
+
 mod synthetic {
     //! COLR fonts built from Inter's outlines, so every platform exercises the
     //! COLR painter without bundling an emoji font.

@@ -246,13 +246,16 @@ CBDT, as in Noto Color Emoji). Register the platform emoji font like any other
 font; families named "…Emoji…" with color tables become automatic last-resort
 fallbacks, so text styles need not list them.
 
+The raster tests sample a concentric radial gradient and a partial sweep from
+Google's COLRv1 Static Test Glyphs font. They check interpolated palette colors,
+sweep direction and the colors beyond the gradient stops.
+
 ## Current limits
 
 Synthetic styles, LCD rasterization, dilation, arbitrary embedded widgets, vertical layout and
 split-style cluster fragments are unsupported. Color glyphs use the font's first
 palette and black for the foreground color; monochrome bitmap strikes are not
-drawn. COLR sweep and radial gradients are implemented but not yet verified
-against a real font.
+drawn.
 Raster requests above 4096 pixels per device dimension are rejected.
 An empty right-to-left paragraph places its caret
 slightly inside the right edge, following Parley's nominal empty-line advance.
