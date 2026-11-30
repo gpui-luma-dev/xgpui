@@ -721,6 +721,111 @@ pub(super) fn axes(settings: &[(&str, f32)]) -> gpui::FontVariations {
 }
 
 #[test]
+fn preview_controllers_share_a_budget_while_author_fonts_and_borrowed_wrappers_survive()
+-> Result<()> {
+    let backend = Arc::new(ParleyTextSystem::new(fonts(), "IBM Plex Sans")?);
+    let system = Arc::new(TextSystem::new(backend.clone()));
+    let mut author = font("Roboto Flex");
+    author.variations = axes(&[("wght", 300.125)]);
+    let author_id = system.resolve_font(&author);
+    let author_face = Arc::downgrade(&backend.face(author_id)?);
+    let height = system.ascent(author_id, px(24.));
+    drop(system.line_wrapper(author.clone(), px(24.)));
+    let baseline = system.cache_counts();
+    let gpui::FontQuery::Supported(available) = backend.font_axes(author_id)? else {
+        anyhow::bail!("fixture must expose variable axes")
+    };
+    let weight = available
+        .into_iter()
+        .find(|axis| axis.tag == gpui::FontTag::WEIGHT)
+        .unwrap();
+    let mut left = crate::VariationPreview::new(author.clone(), [(weight.clone(), 1.)], 128)?;
+    let mut right = crate::VariationPreview::new(author.clone(), [(weight, 1.)], 128)?;
+    let first = left.font(&author.variations)?;
+    let first_id = system.resolve_font(&first);
+    let held = system.line_wrapper(first.clone(), px(24.));
+    for weight in 301..390 {
+        let controller = if weight % 2 == 0 {
+            &mut left
+        } else {
+            &mut right
+        };
+        let descriptor = controller.font(&axes(&[("wght", weight as f32)]))?;
+        system.ascent(system.resolve_font(&descriptor), px(24.));
+        let a = system.line_wrapper(descriptor.clone(), px(24.));
+        let b = system.line_wrapper(descriptor, px(24.));
+        drop((a, b));
+    }
+    drop(held);
+    let counts = system.cache_counts();
+    assert_eq!(counts.descriptors, baseline.descriptors + 32);
+    assert_eq!(counts.metrics, baseline.metrics + 32);
+    assert_eq!(counts.wrapper_keys, baseline.wrapper_keys + 32);
+    assert_eq!(counts.pooled_wrappers, baseline.pooled_wrappers + 32);
+    assert_eq!(system.get_font_for_id(first_id), Some(first.clone()));
+    assert_eq!(system.resolve_font(&first), first_id);
+    assert_eq!(system.resolve_font(&author), author_id);
+    assert!(author_face.upgrade().is_some());
+    assert_eq!(system.ascent(author_id, px(24.)), height);
+    Ok(())
+}
+
+#[test]
+fn retained_preview_line_rasterizes_after_its_face_is_reclaimed() -> Result<()> {
+    let backend = ParleyTextSystem::new(fonts(), "IBM Plex Sans")?;
+    let base = font("Roboto Flex");
+    let gpui::FontQuery::Supported(available) = backend.font_axes(backend.font_id(&base)?)? else {
+        anyhow::bail!("fixture must expose variable axes")
+    };
+    let weight = available
+        .into_iter()
+        .find(|axis| axis.tag == gpui::FontTag::WEIGHT)
+        .unwrap();
+    let mut preview = crate::VariationPreview::new(base, [(weight, 1.0)], 128)?;
+    let first = preview.font(&axes(&[("wght", 300.0)]))?;
+    let requested = backend.font_id(&first)?;
+    let retained = backend.try_layout_line(
+        "H",
+        px(32.),
+        &[FontRun {
+            len: 1,
+            font_id: requested,
+        }],
+    )?;
+    let run = &retained.runs[0];
+    let original = Arc::downgrade(&backend.face(run.font_id)?);
+    let render = |id| -> Result<_> {
+        let params = RenderGlyphParams {
+            font_id: id,
+            glyph_id: run.glyphs[0].id,
+            font_size: retained.font_size,
+            scale_factor: 1.,
+            subpixel_variant: point(0, 0),
+            is_emoji: false,
+            color_glyph: Default::default(),
+            subpixel_rendering: false,
+            dilation: 0,
+        };
+        let bounds = backend.glyph_raster_bounds(&params)?;
+        Ok((bounds, backend.rasterize_glyph(&params, bounds)?))
+    };
+    let pixels = render(run.font_id)?;
+    assert!(!pixels.1.1.is_empty());
+    for weight in 301..390 {
+        let descriptor = preview.font(&axes(&[("wght", weight as f32)]))?;
+        assert_ne!(backend.font_id(&descriptor)?, requested);
+    }
+    assert!(
+        original.upgrade().is_none(),
+        "old preview face is still resident"
+    );
+    assert_eq!(render(run.font_id)?, pixels);
+    assert_eq!(render(requested)?, pixels);
+    assert_eq!(backend.font_id(&first)?, requested);
+    Ok(())
+}
+
+#[test]
 fn static_axes_keep_precise_instances_metrics_and_rasterization_consistent() -> Result<()> {
     let backend = ParleyTextSystem::new(fonts(), "IBM Plex Sans")?;
     assert!(backend.font_capabilities().static_variations);
@@ -860,13 +965,55 @@ fn unsupported_primary_axes_are_preserved_for_variable_fallback() -> Result<()> 
 #[test]
 #[ignore = "CPU baseline diagnostic; run explicitly with --nocapture"]
 fn multi_axis_sweep_baseline() -> Result<()> {
-    use std::{collections::HashSet, time::Instant};
-    for quantized in [false, true] {
+    preview_frames::each_case(|case| {
+        PreviewWorkload {
+            text: case.text,
+            size: px(case.size),
+            scale: case.scale,
+            subpixel: case.subpixel,
+        }
+        .sweep(case.specimen, case.quantized)
+    })
+}
+
+#[path = "../../tests/support/preview_frames.rs"]
+mod preview_frames;
+
+#[test]
+#[ignore = "headless GPUI frame and cache diagnostic; run explicitly with --nocapture"]
+fn preview_frame_cache_matrix() -> Result<()> {
+    preview_frames::each_case(|case| {
+        let backend = Arc::new(ParleyTextSystem::new(fonts(), "IBM Plex Sans")?);
+        let app = gpui::HeadlessAppContext::new(backend.clone());
+        case.measure(
+            app,
+            || {
+                let descriptors = backend.state.lock().unwrap().descriptors.len();
+                let faces = backend.faces.read().unwrap().faces_count_for_tests();
+                let (live, ids, sources) = backend.preview_faces.lock().unwrap().counts();
+                assert!((1..=64).contains(&live));
+                (descriptors, faces, live, ids, sources)
+            },
+            |counts| *counts,
+        )
+    })
+}
+
+struct PreviewWorkload {
+    text: &'static str,
+    size: Pixels,
+    scale: f32,
+    subpixel: bool,
+}
+
+impl PreviewWorkload {
+    fn sweep(&self, specimen: &str, quantized: bool) -> Result<()> {
+        use std::time::Instant;
         let backend = ParleyTextSystem::new(fonts(), "IBM Plex Sans")?;
         let base = font("Roboto Flex");
         let id = backend.font_id(&base)?;
         let gpui::FontQuery::Supported(available) = backend.font_axes(id)? else {
-            unreachable!()
+            anyhow::bail!("Roboto Flex must expose the sweep axes")
         };
         let policies = available.into_iter().filter_map(|axis| {
             let interval = match axis.tag.to_string().as_str() {
@@ -879,13 +1026,14 @@ fn multi_axis_sweep_baseline() -> Result<()> {
         });
         let mut preview = crate::VariationPreview::new(base.clone(), policies, 64)?;
         let mut glyph_keys = HashSet::new();
-        let mut mask_bytes = 0;
+        let mut generated_mask_bytes = 0u64;
         let mut previous = None;
-        let now = Instant::now();
-        for cycle in 0..3 {
+        for cycle in 1..=3 {
+            let mut samples = Vec::with_capacity(256);
             for w in 0..8 {
                 for d in 0..8 {
                     for s in 0..4 {
+                        let start = Instant::now();
                         let author = axes(&[
                             ("wght", 100.0 + w as f32 * 800.0 / 7.0),
                             ("wdth", 50.0 + d as f32 * 100.0 / 7.0),
@@ -894,68 +1042,100 @@ fn multi_axis_sweep_baseline() -> Result<()> {
                         let descriptor = if quantized {
                             preview.font(&author)?
                         } else {
-                            let mut f = base.clone();
-                            f.variations = author;
-                            f
+                            Font {
+                                variations: author,
+                                ..base.clone()
+                            }
                         };
                         let id = backend.font_id(&descriptor)?;
-                        let text = "Hamburgefonts 012345";
-                        let line = backend.try_layout_line(
-                            text,
-                            px(28.0),
-                            &[FontRun {
-                                len: text.len(),
-                                font_id: id,
-                            }],
-                        )?;
-                        for run in line.runs {
-                            for glyph in run.glyphs {
-                                let params = RenderGlyphParams {
-                                    font_id: run.font_id,
-                                    glyph_id: glyph.id,
-                                    font_size: px(28.0),
-                                    scale_factor: 1.0,
-                                    subpixel_variant: point(0, 0),
-                                    is_emoji: false,
-                                    color_glyph: Default::default(),
-                                    subpixel_rendering: false,
-                                    dilation: 0,
-                                };
-                                if glyph_keys.insert(params.clone()) {
-                                    let bounds = backend.glyph_raster_bounds(&params)?;
-                                    if bounds.size.width.0 > 0 && bounds.size.height.0 > 0 {
-                                        mask_bytes +=
-                                            backend.rasterize_glyph(&params, bounds)?.1.len();
-                                    }
-                                }
-                            }
-                        }
+                        generated_mask_bytes +=
+                            self.shape_and_rasterize(&backend, id, &mut glyph_keys)?;
+                        samples.push(start.elapsed());
                     }
                 }
             }
-            let state = backend.state.lock().unwrap();
+            let descriptors = backend.state.lock().unwrap().descriptors.len();
+            let faces = backend.faces.read().unwrap().faces_count_for_tests();
+            let (preview_faces, preview_ids, preview_sources) =
+                backend.preview_faces.lock().unwrap().counts();
+            let keys = glyph_keys.len();
             let snapshot = (
-                state.descriptors.len(),
-                backend.faces.read().unwrap().faces_count_for_tests(),
-                glyph_keys.len(),
-                mask_bytes,
-            );
-            println!(
-                "quantized={quantized} cycle={cycle} requested={} registered={} raster_keys={} mask_bytes={} elapsed_ms={:.2}",
-                snapshot.0,
-                snapshot.1,
-                snapshot.2,
-                snapshot.3,
-                now.elapsed().as_secs_f64() * 1000.0
+                descriptors,
+                faces,
+                preview_faces,
+                preview_ids,
+                preview_sources,
+                keys,
+                generated_mask_bytes,
             );
             if let Some(previous) = previous {
                 assert_eq!(
                     snapshot, previous,
-                    "identical sweeps must stop growing after warmup"
+                    "identical sweeps must plateau after warmup"
                 );
             }
             previous = Some(snapshot);
+            samples.sort_unstable();
+            // Nearest-rank percentiles of one preview update, measured on the calling thread.
+            let percentile_us = |percent: usize| {
+                samples[(samples.len() * percent).div_ceil(100) - 1].as_secs_f64() * 1e6
+            };
+            println!(
+                "preview specimen={specimen} size={} scale={} subpixel={} quantized={quantized} cycle={cycle} updates={} ordinary_descriptors={descriptors} ordinary_faces={faces} preview_faces={preview_faces} preview_ids={preview_ids} preview_sources={preview_sources} raster_keys={keys} generated_mask_bytes={generated_mask_bytes} cpu_p50_us={:.2} cpu_p95_us={:.2} cpu_p99_us={:.2}",
+                f32::from(self.size),
+                self.scale,
+                self.subpixel,
+                samples.len(),
+                percentile_us(50),
+                percentile_us(95),
+                percentile_us(99)
+            );
         }
+        Ok(())
     }
-    Ok(())
+
+    fn shape_and_rasterize(
+        &self,
+        backend: &ParleyTextSystem,
+        font_id: FontId,
+        keys: &mut HashSet<RenderGlyphParams>,
+    ) -> Result<u64> {
+        let run = FontRun {
+            len: self.text.len(),
+            font_id,
+        };
+        let line = backend.try_layout_line(self.text, self.size, &[run])?;
+        let mut bytes = 0;
+        // Exercise every horizontal placement when enabled, including the integer origin.
+        // Grayscale coverage stays the same mode in both workloads.
+        let variants = if self.subpixel {
+            gpui::SUBPIXEL_VARIANTS_X
+        } else {
+            1
+        };
+        for run in line.runs {
+            for glyph in run.glyphs {
+                for variant in 0..variants {
+                    let params = RenderGlyphParams {
+                        font_id: run.font_id,
+                        glyph_id: glyph.id,
+                        font_size: self.size,
+                        scale_factor: self.scale,
+                        subpixel_variant: point(variant, 0),
+                        is_emoji: glyph.is_emoji,
+                        color_glyph: Default::default(),
+                        subpixel_rendering: false,
+                        dilation: 0,
+                    };
+                    if keys.insert(params.clone()) {
+                        let bounds = backend.glyph_raster_bounds(&params)?;
+                        if bounds.size.width.0 > 0 && bounds.size.height.0 > 0 {
+                            bytes += backend.rasterize_glyph(&params, bounds)?.1.len() as u64;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(bytes)
+    }
 }

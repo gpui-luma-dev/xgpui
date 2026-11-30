@@ -52,10 +52,182 @@ face.variations = FontVariations::new([
 `FontTag::ITALIC` selects the registered italic-design axis; custom tags can be
 parsed explicitly. Both paragraph and flat-line paths retain effective axes for
 metrics and rasterization. GPUI's `font_axes`, `opentype_features` and
-`font_capabilities` expose resolved-face inspection. Optional `VariationPreview`
-quantizes before resolution and limits admitted descriptors without evicting
-resources. See the [font-controls guide](https://xgpui.dev/font-controls.html)
-for styling, fallback, backend support and migration.
+`font_capabilities` expose resolved-face inspection. Keep one `VariationPreview`
+per inspector and pass precise author settings to `font(&author)` during a drag.
+It snaps before resolution and marks the returned font for preview caching.
+If the controller runs out of combinations, keep displaying the last admitted
+font. On release, commit the original author settings to the document font.
+For precise intermediate rendering, mark a clone with `into_preview()`.
+The marker is runtime-only. Serialization preserves the coordinates in the
+value being saved. See the [slider example](https://xgpui.dev/font-controls.html#interactive-preview-policy).
+
+### Measuring variation previews
+
+Run the headless CPU sweep from the repository root:
+
+```sh
+cargo test --locked --config .cargo/validation.toml --release -p xgpui-parley --lib multi_axis_sweep_baseline -- --ignored --nocapture
+```
+
+Each case starts with a fresh Parley backend and the bundled Roboto Flex font.
+It visits 256 weight, width and slant combinations three times, using either
+precise coordinates or the preview controller. The matrix covers a short Latin
+specimen and a multilingual paragraph shaped as one line, sizes 14/28/48 px,
+scale factors 1/2, and either integer origins or all four horizontal subpixel
+placements. The four-placement case deliberately exercises every mask variant
+for each glyph in a single update.
+
+Each output row covers one cycle. CPU p50/p95/p99 measure one descriptor
+selection, line shape, raster-key lookup and generation of any new masks.
+The harness remembers keys and discards the generated pixels. Mask bytes
+therefore measure cumulative raster output. Window layout, presentation,
+GPUI cache allocations and GPU memory require separate measurements.
+
+For the 48 px paragraph at 2× with all four placements, one Windows release
+run (Ryzen 7 255, rustc 1.100.0) measured:
+
+| Coordinates | Backend descriptors | Registered faces | Raster keys | Generated mask bytes | First-cycle CPU p95 | Third-cycle CPU p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Precise | 257 | 515 | 93,184 | 291,909,171 | 8.29 ms | 0.16 ms |
+| Quantized | 28 | 57 | 9,828 | 32,283,676 | 7.30 ms | 0.17 ms |
+
+Counts include setup entries. All 48 cases repeated their first-cycle counts
+on cycles two and three. These historical CPU measurements predate reclamation.
+The draw matrix below measures resident caches and Metal pages.
+
+#### GPUI draw and cache measurements
+
+The companion `preview_frame_cache_matrix` diagnostic runs the same 48 cases
+through a GPUI headless window. Each update draws a fresh scene, shapes a line,
+exercises the line-wrapper pool and paints glyphs through the window's atlas.
+The fixture precomputes descriptors before timing. Draw percentiles include
+CPU layout, painting and atlas insertion through arena cleanup. Presentation,
+GPU execution and display latency are outside that interval.
+
+```sh
+cargo test --release --locked --config .cargo/validation.toml -p xgpui-parley --lib preview_frame_cache_matrix -- --ignored --nocapture
+cargo test --release --locked --config .cargo/validation.toml -p xgpui-apple --features test-support,font-kit,runtime_shaders --lib metal_renderer::preview_frame_cache_matrix -- --exact --ignored --nocapture
+```
+
+The first command uses Parley with the headless CPU atlas. Its backend counts
+now include ordinary selections, ordinary faces, resident preview faces, stable preview IDs and distinct preview font sources. The second uses CoreText and
+a real Metal atlas on Apple hardware. It reports the same first four counts and the number of distinct source texts retained for context-dependent fallback,
+then pages, allocated bytes and live tiles for the monochrome and polychrome
+textures separately. This grayscale workload exercises the monochrome pages.
+The **Text layout** workflow also accepts a manual `metal_preview` run.
+
+On Windows (Ryzen 7 255, release), the largest workload produced the following
+counts after each of three cycles. Each font/size key held one pooled wrapper.
+
+| Coordinates | Core descriptors | Metrics | Raster bounds | Wrapper keys | First-cycle draw p95 | Third-cycle draw p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Precise | 256 | 256 | 93,184 | 256 | 8.99 ms | 0.35 ms |
+| Quantized | 27 | 27 | 9,828 | 27 | 8.02 ms | 0.22 ms |
+
+On the macOS 15 Metal runner, the same paragraph produced the following
+native allocations and CPU draw times. Every measured page in this workload
+was monochrome. All 48 cases held their first-cycle counts through cycles
+two and three. [Native run and full measurement artifact](https://github.com/gpui-luma-dev/xgpui/actions/runs/46417890977)
+
+| Coordinates | Native fonts | Live tiles | Active pages | Allocated texture bytes | First-cycle draw p95 | Third-cycle draw p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Precise | 513 | 93,184 | 409 | 428,867,584 | 55.80 ms | 2.23 ms |
+| Quantized | 55 | 9,828 | 45 | 47,185,920 | 46.10 ms | 2.80 ms |
+
+GPUI limits marked previews across controllers in a text system to 32 preview
+descriptors, 32 metric entries, 32 wrapper keys, 32 idle wrappers and 12,288
+raster-bounds entries on Parley and Apple font-kit / CoreText. The quantized cases
+used at most 27 of each descriptor/metric/wrapper resource and 9,828 raster
+bounds. Each of these backends keeps up to 64 resident preview faces. Both measured
+backends registered at most 55 faces in quantized cases, including setup.
+The frame diagnostic checks those limits after each cycle. On Windows the
+largest precise sweep held at 32 descriptors, 32 metrics, 32 wrapper keys,
+32 idle wrappers, 12,288 raster bounds and 64 resident Parley faces. The
+tables above report measurements before eviction.
+
+The same precise 48 px paragraph on macOS reached those five core limits
+and 64 resident CoreText faces. Both backends kept 512 stable preview IDs.
+Third-cycle CPU draw p95 rose from 0.35 to 2.16 ms on Windows and from
+2.23 to 36.06 ms on the macOS runner. With quantization the corresponding
+p95 values after reclamation were 0.28 and 1.43 ms. The Metal atlas still
+allocated 409 MiB for the precise case and 45 MiB for the quantized case.
+All 48 native workloads used single-character replay for shaped IDs.
+[Native regression and 144 cycle measurements](https://github.com/gpui-luma-dev/xgpui/actions/runs/46428381728).
+
+Parley and CoreText assign stable IDs to preview fonts. On a cache miss, the
+Parley backend restores the original font data and effective coordinates.
+CoreText replays the original font selection. For a shaped face, it first
+verifies that shaping a single character selects the same native descriptor
+and variation coordinates. If selection depends on surrounding text, it keeps
+the original text, font IDs, size and run position. Those records share text
+across sweeps. A retained line can therefore draw after eviction. Ordinary document fonts
+and committed author coordinates have their own lifetime. Each distinct
+preview ID keeps a lookup record for the lifetime of the text system. The
+diagnostic reports these records separately from resident faces.
+
+Metal budgets **56 MiB of resident preview texture storage per window atlas**,
+shared by all preview controllers and both texture kinds.
+The largest quantized case used 45 MiB. The extra 11 MiB allows about 24%
+headroom for packing and variation in glyph coverage. Measure the change in
+whole-page allocation above an equivalent scene with previews disabled. Pages
+awaiting GPU completion count toward the budget. For a new page shape, Metal
+reports its actual allocation after creation, so a temporary allocation peak
+can exceed the resident limit.
+
+Metal stores preview glyphs in dedicated monochrome and color pages. Each scene
+holds its pages through paint replay. Metal also holds them through command
+completion and skips uploads to pages with pending reads. Under pressure the
+atlas releases the oldest idle pages. A subsequent paint of an evicted glyph
+rasterizes it again from its stable font ID. When the visible preview alone
+cannot fit, additional glyphs are deferred. Ordinary glyph and image pages
+have their existing lifetime.
+
+All 48 native workloads held their allocated byte counts across three sweeps.
+For the 48 px paragraph at scale 2 with all subpixel placements, the precise
+preview fell from 409 MiB to 56 MiB. Its third-cycle CPU draw p95 increased
+from 36.06 ms to 46.58 ms. The quantized case used 45 MiB in both runs, with
+p95 of 1.43 ms before and 1.32 ms after. Separate Metal readbacks verified
+both texture kinds through pending commands and identical pixels when a
+retained `ShapedLine` repainted after eviction.
+[Native Metal regressions and 144 measurements](https://github.com/gpui-luma-dev/xgpui/actions/runs/46435931783).
+
+**Core API review for #139c (approved 2026-11-30).**
+
+- `PlatformAtlas::preview_glyph` passes the preview policy and raster builder from
+  window painting to the platform atlas. Its default uses the existing glyph
+  cache. Existing backends require no migration.
+- `PreviewAtlasTile` reports a resident tile with an optional scene lifetime
+  token, the pages whose retirement can unblock a deferred glyph, or a pending
+  GPU read that currently prevents an upload into available space. It adds
+  no fields to the GPU sprite or tile layouts.
+
+Both additions are source-compatible and have no serialized representation.
+An extension cannot transfer page ownership across core scene replay and
+native command submission.
+
+**Core API review for #139b (approved 2026-11-30).**
+
+| Approved API | Purpose and ownership |
+| --- | --- |
+| `FontVariations::into_preview()` | A controller marks coordinates so GPUI and the native backend can apply the shared preview budget. Existing constructors produce ordinary settings. |
+| `FontVariations::is_preview()` | Core and backend code read the same marker during descriptor resolution and shaping. |
+| `PlatformTextSystem::is_preview_font(id)` | The backend identifies preview-owned requested and shaped IDs when core caches receive an opaque ID. The default returns false. |
+| `PlatformTextSystem::preview_descriptor(id)` | The backend recovers the requested descriptor for reverse lookup after core evicts it. The default returns `None`. |
+
+All four additions are source-compatible. Existing callers require no migration.
+New backends opting in should implement both trait methods. Marked settings have
+distinct runtime equality and hash identity. The existing JSON map and schema
+remain valid, and deserialization produces ordinary author coordinates. The
+trait methods carry no serialized data. The core must own these entry points
+because an extension cannot inspect native shaped IDs inside the core caches.
+
+**Core API review for #139 (approved 2026-11-30).** The `test-support` feature gains
+`TextSystem::cache_counts()` and its return type `TextCacheCounts`. The
+five public fields count descriptors, metrics, raster bounds, wrapper keys
+and pooled wrappers. They let backend tests inspect the private core maps
+between draws. The additions are source-compatible and require no migration.
+The snapshot has no serialization contract. An extension can drive the
+workload but cannot read the underlying maps.
 
 ## Lines and paragraphs
 

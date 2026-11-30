@@ -1,3 +1,6 @@
+mod preview;
+use preview::PreviewPages;
+
 use anyhow::{Context as _, Result, ensure};
 use derive_more::Deref;
 use etagere::BucketedAtlasAllocator;
@@ -16,6 +19,36 @@ use std::{borrow::Cow, ptr::NonNull};
 pub struct MetalAtlas(Mutex<AtlasState<MetalAtlasTextures>>);
 
 impl MetalAtlas {
+    /// Live page, allocated byte and tile counts for monochrome and color textures.
+    #[cfg(all(test, feature = "font-kit"))]
+    pub(crate) fn allocation_counts(&self) -> [(usize, usize, usize); 2] {
+        use objc2_metal::MTLResource;
+        let state = self.0.lock();
+        let mut counts = [
+            &state.backend.monochrome_textures,
+            &state.backend.polychrome_textures,
+        ]
+        .map(|list| {
+            list.textures
+                .iter()
+                .flatten()
+                .fold((0, 0, 0), |(pages, bytes, tiles), page| {
+                    (
+                        pages + 1,
+                        bytes + page.metal_texture.allocatedSize(),
+                        tiles + page.live_atlas_keys as usize,
+                    )
+                })
+        });
+        for page in state.backend.preview.textures() {
+            let count = &mut counts[usize::from(page.id.kind == AtlasTextureKind::Polychrome)];
+            count.0 += 1;
+            count.1 += page.metal_texture.allocatedSize();
+            count.2 += page.live_atlas_keys as usize;
+        }
+        counts
+    }
+
     pub(crate) fn new(
         device: Retained<ProtocolObject<dyn MTLDevice>>,
         supports_shared_storage: bool,
@@ -23,9 +56,14 @@ impl MetalAtlas {
         MetalAtlas(Mutex::new(AtlasState::new(MetalAtlasTextures {
             device,
             supports_shared_storage,
+            preview: PreviewPages::default(),
             monochrome_textures: AtlasTextureList::default(),
             polychrome_textures: AtlasTextureList::default(),
         })))
+    }
+
+    pub(crate) fn pin_preview_pages(&self, scene: &gpui::Scene) -> Vec<std::sync::Arc<()>> {
+        self.0.lock().backend.preview.pin_for_submission(scene)
     }
 
     /// Returns the GPU texture backing `id`, or `None` once every tile in it
@@ -41,6 +79,7 @@ impl MetalAtlas {
 }
 
 struct MetalAtlasTextures {
+    preview: PreviewPages,
     device: Retained<ProtocolObject<dyn MTLDevice>>,
     supports_shared_storage: bool,
     monochrome_textures: AtlasTextureList<MetalAtlasTexture>,
@@ -48,6 +87,21 @@ struct MetalAtlasTextures {
 }
 
 impl PlatformAtlas for MetalAtlas {
+    fn preview_glyph(
+        &self,
+        params: &gpui::RenderGlyphParams,
+        build: &mut dyn FnMut() -> Result<(Size<DevicePixels>, Vec<u8>)>,
+    ) -> Result<gpui::PreviewAtlasTile> {
+        let mut state = self.0.lock();
+        let textures = &mut state.backend;
+        textures.preview.glyph(
+            &textures.device,
+            textures.supports_shared_storage,
+            params,
+            build,
+        )
+    }
+
     fn get_or_insert_with<'a>(
         &self,
         key: AtlasKey,
@@ -57,7 +111,11 @@ impl PlatformAtlas for MetalAtlas {
     }
 
     fn remove(&self, key: &AtlasKey) {
-        self.0.lock().remove(key);
+        let mut state = self.0.lock();
+        if let AtlasKey::Glyph(params) = key {
+            state.backend.preview.forget(params);
+        }
+        state.remove(key);
     }
 }
 
@@ -137,44 +195,11 @@ impl MetalAtlasTextures {
         min_size: Size<DevicePixels>,
         kind: AtlasTextureKind,
     ) -> Result<&mut MetalAtlasTexture> {
-        const DEFAULT_ATLAS_SIZE: Size<DevicePixels> = Size {
-            width: DevicePixels(1024),
-            height: DevicePixels(1024),
+        let texture_descriptor = page_descriptor(min_size, kind, self.supports_shared_storage);
+        let size = Size {
+            width: DevicePixels(texture_descriptor.width() as i32),
+            height: DevicePixels(texture_descriptor.height() as i32),
         };
-        // Max texture size on all modern Apple GPUs. Anything bigger than that crashes in validateWithDevice.
-        const MAX_ATLAS_SIZE: Size<DevicePixels> = Size {
-            width: DevicePixels(16384),
-            height: DevicePixels(16384),
-        };
-        let size = min_size.min(&MAX_ATLAS_SIZE).max(&DEFAULT_ATLAS_SIZE);
-        let texture_descriptor = MTLTextureDescriptor::new();
-        // SAFETY: Both dimensions are clamped to the existing 1024..=16384 atlas size limits.
-        unsafe {
-            texture_descriptor.setWidth(size.width.0 as usize);
-            texture_descriptor.setHeight(size.height.0 as usize);
-        }
-        let pixel_format;
-        let usage;
-        match kind {
-            AtlasTextureKind::Monochrome => {
-                pixel_format = MTLPixelFormat::A8Unorm;
-                usage = MTLTextureUsage::ShaderRead;
-            }
-            AtlasTextureKind::Polychrome => {
-                pixel_format = MTLPixelFormat::BGRA8Unorm;
-                usage = MTLTextureUsage::ShaderRead;
-            }
-            AtlasTextureKind::Subpixel => unreachable!(),
-        }
-        texture_descriptor.setPixelFormat(pixel_format);
-        texture_descriptor.setUsage(usage);
-        // Shared memory mode can be used only on Apple GPU families
-        // https://developer.apple.com/documentation/metal/mtlresourceoptions/storagemodeshared
-        texture_descriptor.setStorageMode(if self.supports_shared_storage {
-            MTLStorageMode::Shared
-        } else {
-            MTLStorageMode::Managed
-        });
         let metal_texture = self
             .device
             .newTextureWithDescriptor(&texture_descriptor)
@@ -206,6 +231,9 @@ impl MetalAtlasTextures {
     }
 
     fn texture(&self, id: AtlasTextureId) -> Option<&MetalAtlasTexture> {
+        if preview::is_preview_page(id) {
+            return self.preview.texture(id);
+        }
         let textures = match id.kind {
             AtlasTextureKind::Monochrome => &self.monochrome_textures,
             AtlasTextureKind::Polychrome => &self.polychrome_textures,
@@ -213,6 +241,53 @@ impl MetalAtlasTextures {
         };
         textures.textures.get(id.index as usize)?.as_ref()
     }
+}
+
+fn page_descriptor(
+    min_size: Size<DevicePixels>,
+    kind: AtlasTextureKind,
+    supports_shared_storage: bool,
+) -> Retained<MTLTextureDescriptor> {
+    const DEFAULT_ATLAS_SIZE: Size<DevicePixels> = Size {
+        width: DevicePixels(1024),
+        height: DevicePixels(1024),
+    };
+    // Max texture size on all modern Apple GPUs. Anything bigger than that crashes in validateWithDevice.
+    const MAX_ATLAS_SIZE: Size<DevicePixels> = Size {
+        width: DevicePixels(16384),
+        height: DevicePixels(16384),
+    };
+    let size = min_size.min(&MAX_ATLAS_SIZE).max(&DEFAULT_ATLAS_SIZE);
+    let texture_descriptor = MTLTextureDescriptor::new();
+    // SAFETY: Both dimensions are clamped to the existing 1024..=16384 atlas size limits.
+    unsafe {
+        texture_descriptor.setWidth(size.width.0 as usize);
+        texture_descriptor.setHeight(size.height.0 as usize);
+    }
+    let pixel_format;
+    let usage;
+    match kind {
+        AtlasTextureKind::Monochrome => {
+            pixel_format = MTLPixelFormat::A8Unorm;
+            usage = MTLTextureUsage::ShaderRead;
+        }
+        AtlasTextureKind::Polychrome => {
+            pixel_format = MTLPixelFormat::BGRA8Unorm;
+            usage = MTLTextureUsage::ShaderRead;
+        }
+        AtlasTextureKind::Subpixel => unreachable!(),
+    }
+    texture_descriptor.setPixelFormat(pixel_format);
+    texture_descriptor.setUsage(usage);
+    // Shared memory mode can be used only on Apple GPU families
+    // https://developer.apple.com/documentation/metal/mtlresourceoptions/storagemodeshared
+    texture_descriptor.setStorageMode(if supports_shared_storage {
+        MTLStorageMode::Shared
+    } else {
+        MTLStorageMode::Managed
+    });
+
+    texture_descriptor
 }
 
 struct MetalAtlasTexture {
@@ -653,22 +728,7 @@ mod variation_diagnostics {
             let mut requested = HashSet::<FontId>::new();
             let mut previous = None;
             let now = Instant::now();
-            let snapshot = |atlas: &MetalAtlas| {
-                let state = atlas.0.lock();
-                state
-                    .backend
-                    .monochrome_textures
-                    .textures
-                    .iter()
-                    .flatten()
-                    .fold((0usize, 0usize, 0usize), |(pages, bytes, tiles), page| {
-                        (
-                            pages + 1,
-                            bytes + page.metal_texture.allocatedSize(),
-                            tiles + page.live_atlas_keys as usize,
-                        )
-                    })
-            };
+            let snapshot = |atlas: &MetalAtlas| atlas.allocation_counts()[0];
             for cycle in 0..3 {
                 for w in 0..8 {
                     for d in 0..8 {

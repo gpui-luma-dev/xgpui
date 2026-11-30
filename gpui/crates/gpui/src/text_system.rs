@@ -238,13 +238,58 @@ impl Drop for MissingGlyphReceiver {
     }
 }
 
+/// Entry counts for one text system, sampled between frames in diagnostics.
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextCacheCounts {
+    /// Cached font descriptors, including fallbacks and failed resolutions.
+    pub descriptors: usize,
+    /// Font IDs with cached metrics.
+    pub metrics: usize,
+    /// Distinct glyph raster parameters with cached bounds.
+    pub raster_bounds: usize,
+    /// Distinct font ID and size pairs in the wrapper pool.
+    pub wrapper_keys: usize,
+    /// Character-width caches currently returned to the pool.
+    pub pooled_wrappers: usize,
+}
+
+// Ordinary entries follow the text system lifetime. Only newly admitted
+// preview keys enter the FIFO, so other documents cannot displace them.
+struct TextCache<K, V, const LIMIT: usize> {
+    entries: FxHashMap<K, V>,
+    preview_order: VecDeque<K>,
+}
+
+impl<K, V, const LIMIT: usize> Default for TextCache<K, V, LIMIT> {
+    fn default() -> Self {
+        Self {
+            entries: FxHashMap::default(),
+            preview_order: VecDeque::new(),
+        }
+    }
+}
+
+impl<K: Hash + Eq + Clone, V, const LIMIT: usize> TextCache<K, V, LIMIT> {
+    fn insert(&mut self, key: K, value: V, preview: bool) -> &mut V {
+        if preview && !self.entries.contains_key(&key) {
+            if self.preview_order.len() == LIMIT {
+                self.entries
+                    .remove(&self.preview_order.pop_front().unwrap());
+            }
+            self.preview_order.push_back(key.clone());
+        }
+        self.entries.entry(key).insert_entry(value).into_mut()
+    }
+}
+
 /// The GPUI text rendering sub system.
 pub struct TextSystem {
     platform_text_system: Arc<dyn PlatformTextSystem>,
-    font_ids_by_font: RwLock<FxHashMap<Font, CachedFont>>,
-    font_metrics: RwLock<FxHashMap<FontId, FontMetrics>>,
-    raster_bounds: RwLock<FxHashMap<RenderGlyphParams, Bounds<DevicePixels>>>,
-    wrapper_pool: Mutex<FxHashMap<FontIdWithSize, Vec<CharWidthCache>>>,
+    font_ids_by_font: RwLock<TextCache<Font, CachedFont, 32>>,
+    font_metrics: RwLock<TextCache<FontId, FontMetrics, 32>>,
+    raster_bounds: RwLock<TextCache<RenderGlyphParams, Bounds<DevicePixels>, 12288>>,
+    wrapper_pool: Mutex<TextCache<FontIdWithSize, Vec<CharWidthCache>, 32>>,
     fallback_font_stack: SmallVec<[Font; 2]>,
     font_generation: Arc<AtomicUsize>,
     missing_glyph_reporter: Arc<MissingGlyphReporter>,
@@ -259,6 +304,22 @@ enum CachedFont {
 }
 
 impl TextSystem {
+    /// Samples cache cardinalities for a quiescent test or benchmark.
+    #[cfg(feature = "test-support")]
+    pub fn cache_counts(&self) -> TextCacheCounts {
+        let descriptors = self.font_ids_by_font.read().entries.len();
+        let metrics = self.font_metrics.read().entries.len();
+        let raster_bounds = self.raster_bounds.read().entries.len();
+        let wrappers = self.wrapper_pool.lock();
+        TextCacheCounts {
+            descriptors,
+            metrics,
+            raster_bounds,
+            wrapper_keys: wrappers.entries.len(),
+            pooled_wrappers: wrappers.entries.values().map(Vec::len).sum(),
+        }
+    }
+
     /// Create a new TextSystem with the given platform text system.
     pub fn new(platform_text_system: Arc<dyn PlatformTextSystem>) -> Self {
         let (sender, receiver) = async_channel::bounded(MAX_REPORTED_MISSING_GLYPHS);
@@ -311,7 +372,7 @@ impl TextSystem {
     /// Layouts already in progress may complete against the previous font set.
     pub fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
         self.platform_text_system.add_fonts(fonts)?;
-        self.font_ids_by_font.write().clear();
+        *self.font_ids_by_font.write() = TextCache::default();
         self.missing_glyph_reporter.reset();
         self.font_generation.fetch_add(1, Ordering::Release);
         Ok(())
@@ -368,8 +429,12 @@ impl TextSystem {
 
     /// Get the Font for the Font Id.
     pub fn get_font_for_id(&self, id: FontId) -> Option<Font> {
+        if self.platform_text_system.is_preview_font(id) {
+            return self.platform_text_system.preview_descriptor(id);
+        }
         let lock = self.font_ids_by_font.read();
-        lock.iter()
+        lock.entries
+            .iter()
             .filter_map(|(font, result)| match result {
                 CachedFont::Direct(font_id) if *font_id == id => Some(font.clone()),
                 _ => None,
@@ -385,7 +450,7 @@ impl TextSystem {
     /// Panics if the font and none of the fallbacks can be resolved.
     pub fn resolve_font(&self, font: &Font) -> FontId {
         if let Some(CachedFont::Direct(font_id) | CachedFont::Fallback(font_id)) =
-            self.font_ids_by_font.read().get(font)
+            self.font_ids_by_font.read().entries.get(font)
         {
             return *font_id;
         }
@@ -535,30 +600,36 @@ impl TextSystem {
     fn read_metrics<T>(&self, font_id: FontId, read: impl FnOnce(&FontMetrics) -> T) -> T {
         let lock = self.font_metrics.upgradable_read();
 
-        if let Some(metrics) = lock.get(&font_id) {
+        if let Some(metrics) = lock.entries.get(&font_id) {
             read(metrics)
         } else {
             let mut lock = RwLockUpgradableReadGuard::upgrade(lock);
-            let metrics = lock
-                .entry(font_id)
-                .or_insert_with(|| self.platform_text_system.font_metrics(font_id));
+            let metrics = lock.insert(
+                font_id,
+                self.platform_text_system.font_metrics(font_id),
+                self.platform_text_system.is_preview_font(font_id),
+            );
             read(metrics)
         }
     }
 
     /// Returns a handle to a line wrapper, for the given font and font size.
     pub fn line_wrapper(self: &Arc<Self>, font: Font, font_size: Pixels) -> LineWrapperHandle {
-        let lock = &mut self.wrapper_pool.lock();
         let font_id = self.resolve_font(&font);
-        let char_widths = lock
-            .entry(FontIdWithSize { font_id, font_size })
-            .or_default()
-            .pop()
-            .unwrap_or_default();
+        let preview = self.platform_text_system.is_preview_font(font_id);
+        let key = FontIdWithSize { font_id, font_size };
+        let mut pool = self.wrapper_pool.lock();
+        let char_widths = if let Some(widths) = pool.entries.get_mut(&key) {
+            widths.pop().unwrap_or_default()
+        } else {
+            pool.insert(key, Vec::new(), preview);
+            CharWidthCache::default()
+        };
         let wrapper = LineWrapper::new(font_id, font_size, self.clone(), char_widths);
 
         LineWrapperHandle {
             wrapper: Some(wrapper),
+            preview,
             text_system: self.clone(),
         }
     }
@@ -566,14 +637,22 @@ impl TextSystem {
     /// Get the rasterized size and location of a specific, rendered glyph.
     pub(crate) fn raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
         let raster_bounds = self.raster_bounds.upgradable_read();
-        if let Some(bounds) = raster_bounds.get(params) {
+        if let Some(bounds) = raster_bounds.entries.get(params) {
             Ok(*bounds)
         } else {
             let mut raster_bounds = RwLockUpgradableReadGuard::upgrade(raster_bounds);
             let bounds = self.platform_text_system.glyph_raster_bounds(params)?;
-            raster_bounds.insert(params.clone(), bounds);
+            raster_bounds.insert(
+                params.clone(),
+                bounds,
+                self.platform_text_system.is_preview_font(params.font_id),
+            );
             Ok(bounds)
         }
+    }
+
+    pub(crate) fn is_preview_font(&self, id: FontId) -> bool {
+        self.platform_text_system.is_preview_font(id)
     }
 
     pub(crate) fn rasterize_glyph(
@@ -606,21 +685,30 @@ impl TextSystem {
         let font_id = {
             let mut font_ids = self.font_ids_by_font.upgradable_read();
             if let Some(CachedFont::Direct(font_id) | CachedFont::Fallback(font_id)) =
-                font_ids.get(font)
+                font_ids.entries.get(font)
             {
                 return *font_id;
             }
 
             let mut lookup_font = |candidate: &Font| {
-                let cached = if let Some(cached) = font_ids.get(candidate) {
+                let cached = if let Some(cached) = font_ids.entries.get(candidate) {
                     cached.clone()
                 } else {
                     let cached = match self.platform_text_system.font_id(candidate) {
                         Ok(font_id) => CachedFont::Direct(font_id),
                         Err(error) => CachedFont::Missing(Arc::new(error)),
                     };
+                    // Backends that use ordinary IDs also rely on this map for
+                    // reverse lookup throughout the ID's lifetime.
+                    let preview = candidate.variations.is_preview()
+                        && match &cached {
+                            CachedFont::Direct(id) => {
+                                self.platform_text_system.is_preview_font(*id)
+                            }
+                            _ => true,
+                        };
                     font_ids.with_upgraded(|font_ids| {
-                        font_ids.insert(candidate.clone(), cached.clone());
+                        font_ids.insert(candidate.clone(), cached.clone(), preview);
                     });
                     cached
                 };
@@ -642,7 +730,11 @@ impl TextSystem {
                 let font_id = self.fallback_font_stack.iter().find_map(lookup_font);
                 if let Some(font_id) = font_id {
                     font_ids.with_upgraded(|font_ids| {
-                        font_ids.insert(font.clone(), CachedFont::Fallback(font_id));
+                        font_ids.insert(
+                            font.clone(),
+                            CachedFont::Fallback(font_id),
+                            font.variations.is_preview(),
+                        );
                     });
                 }
                 font_id
@@ -1014,7 +1106,7 @@ impl WindowTextSystem {
     }
 }
 
-#[derive(Hash, Eq, PartialEq)]
+#[derive(Clone, Hash, Eq, PartialEq)]
 struct FontIdWithSize {
     font_id: FontId,
     font_size: Pixels,
@@ -1022,6 +1114,7 @@ struct FontIdWithSize {
 
 /// A handle into the text system, which can be used to compute the wrapped layout of text
 pub struct LineWrapperHandle {
+    preview: bool,
     wrapper: Option<LineWrapper>,
     text_system: Arc<TextSystem>,
 }
@@ -1030,13 +1123,13 @@ impl Drop for LineWrapperHandle {
     fn drop(&mut self) {
         let mut state = self.text_system.wrapper_pool.lock();
         let wrapper = self.wrapper.take().unwrap();
-        state
-            .get_mut(&FontIdWithSize {
-                font_id: wrapper.font_id,
-                font_size: wrapper.font_size,
-            })
-            .unwrap()
-            .push(wrapper.into_char_widths());
+        if let Some(widths) = state.entries.get_mut(&FontIdWithSize {
+            font_id: wrapper.font_id,
+            font_size: wrapper.font_size,
+        }) && (!self.preview || widths.is_empty())
+        {
+            widths.push(wrapper.into_char_widths());
+        }
     }
 }
 
@@ -1416,11 +1509,11 @@ mod font_resolution_tests {
         let missing = CachedFont::Missing(Arc::new(anyhow::anyhow!("missing font")));
         {
             let mut font_ids = text_system.font_ids_by_font.write();
-            font_ids.insert(requested.clone(), missing.clone());
+            font_ids.insert(requested.clone(), missing.clone(), false);
             for fallback in &text_system.fallback_font_stack {
-                font_ids.insert(fallback.clone(), missing.clone());
+                font_ids.insert(fallback.clone(), missing.clone(), false);
             }
-            font_ids.insert(font("Arial"), CachedFont::Direct(FontId(42)));
+            font_ids.insert(font("Arial"), CachedFont::Direct(FontId(42)), false);
         }
 
         assert_eq!(text_system.resolve_font(&requested), FontId(42));

@@ -128,9 +128,10 @@ tags need no parsing; coordinates remain validated and clamp per resolved face.<
 <p><code>VariationPreview</code> is an optional extension utility for a fixed font descriptor:
 configure axis-specific intervals and a finite capacity, then obtain quantized
 GPUI fonts before resolution. It works with native text backends too. Retain the
-controller throughout the inspector session; keep precise author values separate.
-It never recycles font IDs or evicts atlas resources. See the
-<a href="font-controls.html#interactive-preview-policy">preview policy</a> and live lab.</p>
+controller throughout the inspector session and commit the exact author values
+when the drag ends. Parley can reclaim resident preview faces while retained
+layouts keep their font IDs. See the <a href="font-controls.html#interactive-preview-policy">slider example</a>
+and <a href="font-controls-reference.html#preview-cache-budgets">CPU and Metal limits</a>.</p>
 <h2 id="paragraphs-and-input">Paragraphs and input</h2>
 <pre><code class="language-rust">// FontRuns contain descriptor IDs resolved by this application's TextSystem.
 let system = window.text_system();

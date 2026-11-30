@@ -6,7 +6,10 @@ use skrifa::{
     instance::{LocationRef, NormalizedCoord, Size as FontSize},
     metrics::BoundingBox,
 };
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Arc,
+};
 
 #[derive(Clone, Default, Hash, PartialEq, Eq)]
 struct FaceKey {
@@ -36,16 +39,13 @@ impl FaceRegistry {
     /// Faux bold/italic are rejected until metrics and rasterization can apply
     /// identical synthesis. Variable-font weight/slant coordinates are supported.
     pub fn register(&mut self, run: &Run<'_, ()>) -> Result<FontId> {
-        let synthesis = run.synthesis();
-        ensure!(
-            !synthesis.embolden() && synthesis.skew().is_none(),
-            "synthetic bold/italic is not supported yet"
-        );
-        let coords = run
-            .normalized_coords()
-            .iter()
-            .map(|coord| NormalizedCoord::from_bits(coord.to_bits()));
-        self.insert(run.font(), coords)
+        check_synthesis(run)?;
+        self.insert(
+            run.font(),
+            run.normalized_coords()
+                .iter()
+                .map(|coord| NormalizedCoord::from_bits(coord.to_bits())),
+        )
     }
 
     fn insert(
@@ -53,30 +53,12 @@ impl FaceRegistry {
         font: &FontData,
         coords: impl IntoIterator<Item = NormalizedCoord>,
     ) -> Result<FontId> {
-        self.query.blob = font.data.id();
-        self.query.index = font.index;
-        self.query.coords.clear();
-        self.query.coords.extend(coords);
-        // Parley can omit trailing default axes. Equivalent locations share IDs.
-        while self.query.coords.last() == Some(&NormalizedCoord::default()) {
-            self.query.coords.pop();
-        }
+        self.query.set(font, coords);
         if let Some(id) = self.ids.get(&self.query) {
             return Ok(*id);
         }
         let key = &self.query;
-        let parsed = FontRef::from_index(font.data.data(), font.index)?;
-        ensure!(
-            key.coords.len() <= parsed.axes().len(),
-            "too many variation coordinates: {} for {} axes",
-            key.coords.len(),
-            parsed.axes().len()
-        );
-        let metrics = parsed.metrics(FontSize::unscaled(), LocationRef::new(&key.coords));
-        ensure!(
-            metrics.units_per_em > 0 && metrics.glyph_count > 0,
-            "invalid font metrics"
-        );
+        key.validate(font)?;
         let id = FontId(self.faces.len());
         self.faces.push(Arc::new(RegisteredFace {
             font: font.clone(),
@@ -108,6 +90,133 @@ impl FaceRegistry {
         let id = FontId(self.faces.len());
         self.faces.push(face);
         Ok(id)
+    }
+}
+
+fn check_synthesis(run: &Run<'_, ()>) -> Result<()> {
+    let synthesis = run.synthesis();
+    ensure!(
+        !synthesis.embolden() && synthesis.skew().is_none(),
+        "synthetic bold/italic is not supported yet"
+    );
+    Ok(())
+}
+
+impl FaceKey {
+    fn set(&mut self, font: &FontData, coords: impl IntoIterator<Item = NormalizedCoord>) {
+        self.blob = font.data.id();
+        self.index = font.index;
+        self.coords.clear();
+        self.coords.extend(coords);
+        while self.coords.last() == Some(&NormalizedCoord::default()) {
+            self.coords.pop();
+        }
+    }
+
+    fn validate(&self, font: &FontData) -> Result<()> {
+        let parsed = FontRef::from_index(font.data.data(), font.index)?;
+        ensure!(
+            self.coords.len() <= parsed.axes().len(),
+            "too many variation coordinates: {} for {} axes",
+            self.coords.len(),
+            parsed.axes().len()
+        );
+        let metrics = parsed.metrics(FontSize::unscaled(), LocationRef::new(&self.coords));
+        ensure!(
+            metrics.units_per_em > 0 && metrics.glyph_count > 0,
+            "invalid font metrics"
+        );
+        Ok(())
+    }
+}
+
+const PREVIEW_BIT: usize = 1 << (usize::BITS - 1);
+pub(crate) fn is_preview_id(id: FontId) -> bool {
+    id.0 & PREVIEW_BIT != 0
+}
+
+/// Preview IDs address immutable recipes. Aliases and canonical IDs share a
+/// recipe and therefore occupy only one slot in the resident face cache.
+#[derive(Default)]
+pub(crate) struct PreviewFaces {
+    sources: HashMap<(u64, u32), FontData>,
+    canonical: HashMap<FaceKey, FontId>,
+    recipes: Vec<PreviewRecipe>,
+    slots: Vec<usize>,
+    query: FaceKey,
+    live: HashMap<usize, Arc<RegisteredFace>>,
+    order: VecDeque<usize>,
+}
+
+struct PreviewRecipe {
+    source: (u64, u32),
+    coords: Arc<[NormalizedCoord]>,
+}
+
+impl PreviewFaces {
+    #[cfg(test)]
+    pub(crate) fn counts(&self) -> (usize, usize, usize) {
+        (self.live.len(), self.slots.len(), self.sources.len())
+    }
+    pub(crate) fn register(&mut self, run: &Run<'_, ()>) -> Result<FontId> {
+        check_synthesis(run)?;
+        let font = run.font();
+        self.query.set(
+            font,
+            run.normalized_coords()
+                .iter()
+                .map(|coord| NormalizedCoord::from_bits(coord.to_bits())),
+        );
+        if let Some(&id) = self.canonical.get(&self.query) {
+            return Ok(id);
+        }
+        self.query.validate(font)?;
+        let source = (font.data.id(), font.index);
+        self.sources.entry(source).or_insert_with(|| font.clone());
+        let recipe = self.recipes.len();
+        self.recipes.push(PreviewRecipe {
+            source,
+            coords: self.query.coords.clone().into(),
+        });
+        let id = self.slot(recipe);
+        self.canonical.insert(self.query.clone(), id);
+        self.shared(id)?;
+        Ok(id)
+    }
+
+    fn slot(&mut self, recipe: usize) -> FontId {
+        let id = FontId(PREVIEW_BIT | self.slots.len());
+        self.slots.push(recipe);
+        id
+    }
+
+    fn recipe(&self, id: FontId) -> Result<usize> {
+        self.slots
+            .get(id.0 ^ PREVIEW_BIT)
+            .copied()
+            .context("unknown preview font ID")
+    }
+
+    pub(crate) fn alias(&mut self, id: FontId) -> Result<FontId> {
+        Ok(self.slot(self.recipe(id)?))
+    }
+
+    pub(crate) fn shared(&mut self, id: FontId) -> Result<Arc<RegisteredFace>> {
+        let recipe = self.recipe(id)?;
+        if let Some(face) = self.live.get(&recipe) {
+            return Ok(face.clone());
+        }
+        let identity = &self.recipes[recipe];
+        let face = Arc::new(RegisteredFace {
+            font: self.sources[&identity.source].clone(),
+            coords: identity.coords.clone(),
+        });
+        if self.order.len() == 64 {
+            self.live.remove(&self.order.pop_front().unwrap());
+        }
+        self.order.push_back(recipe);
+        self.live.insert(recipe, face.clone());
+        Ok(face)
     }
 }
 

@@ -13,7 +13,10 @@ use std::{
     iter::Peekable,
     ops::{Add, Range, Sub},
     slice,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -80,6 +83,10 @@ impl From<bool> for PaddedBool32 {
 #[derive(Default)]
 #[expect(missing_docs)]
 pub struct Scene {
+    pub(crate) preview_pages: collections::FxHashMap<AtlasTextureId, Arc<()>>,
+    pub(crate) deferred_preview: bool,
+    pub(crate) retry_preview_upload: bool,
+    pub(crate) blocked_preview_pages: collections::FxHashSet<AtlasTextureId>,
     pub(crate) paint_operations: Vec<PaintOperation>,
     primitive_bounds: BoundsTree<ScaledPixels>,
     layer_stack: Vec<DrawOrder>,
@@ -105,6 +112,10 @@ pub struct Scene {
 #[expect(missing_docs)]
 impl Scene {
     pub fn clear(&mut self) {
+        self.preview_pages.clear();
+        self.deferred_preview = false;
+        self.retry_preview_upload = false;
+        self.blocked_preview_pages.clear();
         self.paint_operations.clear();
         self.sprite_animations.clear();
         self.primitive_bounds.clear();
@@ -284,6 +295,22 @@ impl Scene {
         for operation in &prev_scene.paint_operations[range] {
             match operation {
                 PaintOperation::Primitive(primitive, identity) => {
+                    if !prev_scene.preview_pages.is_empty() {
+                        let tile = match primitive {
+                            Primitive::MonochromeSprite(s) => Some(s.tile),
+                            Primitive::SubpixelSprite(s) => Some(s.tile),
+                            Primitive::PolychromeSprite(s) => Some(s.tile),
+                            Primitive::Shader(s) => s.glyph_mask,
+                            _ => None,
+                        };
+                        if let Some(tile) = tile
+                            && let Some(page) = prev_scene.preview_pages.get(&tile.texture_id)
+                        {
+                            self.preview_pages
+                                .entry(tile.texture_id)
+                                .or_insert_with(|| page.clone());
+                        }
+                    }
                     if let Some(animation) = prev_scene.sprite_animations.get(identity) {
                         self.sprite_animations.insert(*identity, animation.clone());
                     }
@@ -2019,4 +2046,53 @@ pub trait GlyphBrush: std::fmt::Debug + Send + Sync + 'static {
         brush_bounds: Bounds<Pixels>,
         opacity: f32,
     ) -> anyhow::Result<()>;
+}
+
+#[cfg(test)]
+mod preview_atlas_tests {
+    use super::*;
+    use crate::{AtlasTextureKind, DevicePixels, TileId, size};
+
+    #[test]
+    fn cached_paint_replay_retains_only_the_referenced_preview_pages() {
+        let mut original = Scene::default();
+        let mut observers = Vec::new();
+        for index in 0..2 {
+            let id = AtlasTextureId {
+                index,
+                kind: AtlasTextureKind::Monochrome,
+            };
+            let page = Arc::new(());
+            observers.push(Arc::downgrade(&page));
+            original.preview_pages.insert(id, page);
+            let bounds = Bounds::new(
+                point(ScaledPixels(0.), ScaledPixels(0.)),
+                size(ScaledPixels(8.), ScaledPixels(8.)),
+            );
+            original.insert_primitive(MonochromeSprite {
+                order: 0,
+                pad: 0,
+                bounds,
+                content_mask: ContentMask { bounds },
+                color: crate::white(),
+                transformation: Default::default(),
+                tile: AtlasTile {
+                    texture_id: id,
+                    tile_id: TileId(0),
+                    padding: 0,
+                    bounds: Bounds::new(
+                        point(DevicePixels(0), DevicePixels(0)),
+                        size(DevicePixels(8), DevicePixels(8)),
+                    ),
+                },
+            });
+        }
+        let mut cached = Scene::default();
+        cached.replay(1..2, &original);
+        original.clear();
+        assert!(observers[0].upgrade().is_none());
+        assert!(observers[1].upgrade().is_some());
+        cached.clear();
+        assert!(observers[1].upgrade().is_none());
+    }
 }
