@@ -721,6 +721,56 @@ pub(super) fn axes(settings: &[(&str, f32)]) -> gpui::FontVariations {
 }
 
 #[test]
+fn preview_controllers_share_a_budget_while_author_fonts_and_borrowed_wrappers_survive()
+-> Result<()> {
+    let backend = Arc::new(ParleyTextSystem::new(fonts(), "IBM Plex Sans")?);
+    let system = Arc::new(TextSystem::new(backend.clone()));
+    let mut author = font("Roboto Flex");
+    author.variations = axes(&[("wght", 300.125)]);
+    let author_id = system.resolve_font(&author);
+    let author_face = Arc::downgrade(&backend.face(author_id)?);
+    let height = system.ascent(author_id, px(24.));
+    drop(system.line_wrapper(author.clone(), px(24.)));
+    let baseline = system.cache_counts();
+    let gpui::FontQuery::Supported(available) = backend.font_axes(author_id)? else {
+        anyhow::bail!("fixture must expose variable axes")
+    };
+    let weight = available
+        .into_iter()
+        .find(|axis| axis.tag == gpui::FontTag::WEIGHT)
+        .unwrap();
+    let mut left = crate::VariationPreview::new(author.clone(), [(weight.clone(), 1.)], 128)?;
+    let mut right = crate::VariationPreview::new(author.clone(), [(weight, 1.)], 128)?;
+    let first = left.font(&author.variations)?;
+    let first_id = system.resolve_font(&first);
+    let held = system.line_wrapper(first.clone(), px(24.));
+    for weight in 301..390 {
+        let controller = if weight % 2 == 0 {
+            &mut left
+        } else {
+            &mut right
+        };
+        let descriptor = controller.font(&axes(&[("wght", weight as f32)]))?;
+        system.ascent(system.resolve_font(&descriptor), px(24.));
+        let a = system.line_wrapper(descriptor.clone(), px(24.));
+        let b = system.line_wrapper(descriptor, px(24.));
+        drop((a, b));
+    }
+    drop(held);
+    let counts = system.cache_counts();
+    assert_eq!(counts.descriptors, baseline.descriptors + 32);
+    assert_eq!(counts.metrics, baseline.metrics + 32);
+    assert_eq!(counts.wrapper_keys, baseline.wrapper_keys + 32);
+    assert_eq!(counts.pooled_wrappers, baseline.pooled_wrappers + 32);
+    assert_eq!(system.get_font_for_id(first_id), Some(first.clone()));
+    assert_eq!(system.resolve_font(&first), first_id);
+    assert_eq!(system.resolve_font(&author), author_id);
+    assert!(author_face.upgrade().is_some());
+    assert_eq!(system.ascent(author_id, px(24.)), height);
+    Ok(())
+}
+
+#[test]
 fn retained_preview_line_rasterizes_after_its_face_is_reclaimed() -> Result<()> {
     let backend = ParleyTextSystem::new(fonts(), "IBM Plex Sans")?;
     let base = font("Roboto Flex");
@@ -938,9 +988,9 @@ fn preview_frame_cache_matrix() -> Result<()> {
         case.measure(app, || {
             let descriptors = backend.state.lock().unwrap().descriptors.len();
             let faces = backend.faces.read().unwrap().faces_count_for_tests();
-            let preview = backend.preview_faces.lock().unwrap().resident_count();
-            assert!(preview > 0 && preview <= 64);
-            (descriptors, faces, preview)
+            let (live, ids, sources) = backend.preview_faces.lock().unwrap().counts();
+            assert!((1..=64).contains(&live));
+            (descriptors, faces, live, ids, sources)
         })
     })
 }

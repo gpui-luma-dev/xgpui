@@ -141,17 +141,22 @@ pub(crate) fn is_preview_id(id: FontId) -> bool {
 pub(crate) struct PreviewFaces {
     sources: HashMap<(u64, u32), FontData>,
     canonical: HashMap<FaceKey, FontId>,
-    recipes: Vec<((u64, u32), Arc<[NormalizedCoord]>)>,
+    recipes: Vec<PreviewRecipe>,
     slots: Vec<usize>,
     query: FaceKey,
     live: HashMap<usize, Arc<RegisteredFace>>,
     order: VecDeque<usize>,
 }
 
+struct PreviewRecipe {
+    source: (u64, u32),
+    coords: Arc<[NormalizedCoord]>,
+}
+
 impl PreviewFaces {
     #[cfg(test)]
-    pub(crate) fn resident_count(&self) -> usize {
-        self.live.len()
+    pub(crate) fn counts(&self) -> (usize, usize, usize) {
+        (self.live.len(), self.slots.len(), self.sources.len())
     }
     pub(crate) fn register(&mut self, run: &Run<'_, ()>) -> Result<FontId> {
         check_synthesis(run)?;
@@ -169,8 +174,10 @@ impl PreviewFaces {
         let source = (font.data.id(), font.index);
         self.sources.entry(source).or_insert_with(|| font.clone());
         let recipe = self.recipes.len();
-        self.recipes
-            .push((source, self.query.coords.clone().into()));
+        self.recipes.push(PreviewRecipe {
+            source,
+            coords: self.query.coords.clone().into(),
+        });
         let id = self.slot(recipe);
         self.canonical.insert(self.query.clone(), id);
         self.shared(id)?;
@@ -199,10 +206,10 @@ impl PreviewFaces {
         if let Some(face) = self.live.get(&recipe) {
             return Ok(face.clone());
         }
-        let (source, coords) = &self.recipes[recipe];
+        let identity = &self.recipes[recipe];
         let face = Arc::new(RegisteredFace {
-            font: self.sources[source].clone(),
-            coords: coords.clone(),
+            font: self.sources[&identity.source].clone(),
+            coords: identity.coords.clone(),
         });
         if self.order.len() == 64 {
             self.live.remove(&self.order.pop_front().unwrap());

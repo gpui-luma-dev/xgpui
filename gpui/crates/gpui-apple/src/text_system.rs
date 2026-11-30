@@ -396,11 +396,16 @@ struct AppleTextSystemState {
 
 impl AppleTextSystem {
     #[cfg(test)]
-    pub(crate) fn instance_counts(&self) -> (usize, usize) {
+    pub(crate) fn instance_counts(&self) -> (usize, usize, usize, usize, usize) {
         let state = self.0.read();
+        let live = state.preview_live.lock().fonts.len();
+        assert!((1..=64).contains(&live));
         (
             state.font_selections.len(),
-            state.fonts.len() + state.preview_live.lock().fonts.len(),
+            state.fonts.len(),
+            live,
+            state.preview_recipes.len(),
+            state.preview_sources.values().map(Vec::len).sum(),
         )
     }
 
@@ -1100,7 +1105,7 @@ impl AppleTextSystemState {
         let mut max_ascent = 0.0f32;
         let mut max_descent = 0.0f32;
         let mut variation_ranges = Vec::new();
-        let mut preview_ranges = Vec::new();
+        let mut preview_ranges: Vec<(CFRange, FontId)> = Vec::new();
 
         {
             let mut text = text;
@@ -1123,7 +1128,13 @@ impl AppleTextSystemState {
                 let cf_range = CFRange::init(utf16_start, length);
                 let font = self.font(run.font_id).expect("registered font run");
                 if run.font_id.0 & PREVIEW_BIT != 0 && length > 0 {
-                    preview_ranges.push((cf_range, run.font_id));
+                    if let Some((previous, _)) = preview_ranges.last_mut()
+                        && previous.location + previous.length == utf16_start
+                    {
+                        previous.length += length;
+                    } else {
+                        preview_ranges.push((cf_range, run.font_id));
+                    }
                 }
                 if let Some(settings) = self.requested_variations.get(&run.font_id) {
                     variation_ranges.push((cf_range, settings.clone()));
@@ -1653,16 +1664,39 @@ mod tests {
     #[test]
     fn retained_preview_line_rasterizes_after_its_face_is_reclaimed() {
         let fonts = flex_backend();
-        let mut descriptor = font("Roboto Flex");
+        verify_retained_preview(&fonts, font("Roboto Flex"), "H");
+        fonts
+            .add_fonts(vec![std::borrow::Cow::Borrowed(include_bytes!(
+                "../../gpui/assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf"
+            ))])
+            .unwrap();
+        let mut descriptor = font("IBM Plex Sans");
+        descriptor.fallbacks = Some(FontFallbacks::from_fonts(vec!["Roboto Flex".into()]));
+        let primary = fonts.font_id(&descriptor).unwrap();
+        let flex = fonts.font_id(&font("Roboto Flex")).unwrap();
+        let ch = (0x20..0x3000)
+            .filter_map(char::from_u32)
+            .find(|&ch| {
+                fonts.glyph_for_char(primary, ch).is_none()
+                    && fonts
+                        .glyph_for_char(flex, ch)
+                        .and_then(|glyph| fonts.typographic_bounds(flex, glyph).ok())
+                        .is_some_and(|bounds| bounds.size.width > 0. && bounds.size.height > 0.)
+            })
+            .expect("visible fallback-only glyph");
+        verify_retained_preview(&fonts, descriptor, &ch.to_string());
+    }
+
+    fn verify_retained_preview(fonts: &AppleTextSystem, mut descriptor: gpui::Font, text: &str) {
         descriptor.variations =
             static_axes(&[("wght", 300.), ("slnt", -8.), ("opsz", 14.)]).into_preview();
         let first = descriptor.clone();
         let requested = fonts.font_id(&first).unwrap();
         let line = fonts.layout_line(
-            "H",
+            text,
             px(32.),
             &[FontRun {
-                len: 1,
+                len: text.len(),
                 font_id: requested,
             }],
         );
@@ -1688,7 +1722,20 @@ mod tests {
         assert!(pixels.1.1.iter().any(|&value| value != 0));
         for weight in 301..390 {
             descriptor.variations = static_axes(&[("wght", weight as f32)]).into_preview();
-            assert_ne!(fonts.font_id(&descriptor).unwrap(), requested);
+            let next = fonts.font_id(&descriptor).unwrap();
+            assert_ne!(next, requested);
+            fonts.layout_line(
+                text,
+                px(32.),
+                &[FontRun {
+                    len: text.len(),
+                    font_id: next,
+                }],
+            );
+        }
+        {
+            let state = fonts.0.read();
+            assert!(state.preview_sources.values().map(Vec::len).sum::<usize>() <= 2);
         }
         assert!(original.upgrade().is_none());
         assert_eq!(fonts.0.read().preview_live.lock().fonts.len(), 64);

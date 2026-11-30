@@ -153,6 +153,23 @@ mod tests {
     }
 
     #[test]
+    fn preview_marker_is_runtime_only() {
+        let author = FontVariations::new([(FontTag::WEIGHT, 312.5)]).unwrap();
+        let preview = author.clone().into_preview();
+        assert_ne!(author, preview);
+        assert!(preview.is_preview());
+        assert_eq!(
+            serde_json::to_value(&preview).unwrap(),
+            serde_json::to_value(&author).unwrap()
+        );
+        assert_eq!(
+            serde_json::from_value::<FontVariations>(serde_json::to_value(preview).unwrap())
+                .unwrap(),
+            author
+        );
+    }
+
+    #[test]
     fn rejects_invalid_coordinates_and_tags() {
         for (tag, name) in [
             (FontTag::WEIGHT, "wght"),
