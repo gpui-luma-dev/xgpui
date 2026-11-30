@@ -344,6 +344,7 @@ fn preview_run(styles: &[(Font, Range<usize>)], range: Range<usize>) -> bool {
     let mut intersecting = styles[start..]
         .iter()
         .take_while(|(_, style)| style.start < range.end)
+        .filter(|(_, style)| !style.is_empty())
         .peekable();
     intersecting.peek().is_some() && intersecting.all(|(font, _)| font.variations.is_preview())
 }

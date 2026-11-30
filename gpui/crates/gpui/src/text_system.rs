@@ -694,12 +694,17 @@ impl TextSystem {
                         Ok(font_id) => CachedFont::Direct(font_id),
                         Err(error) => CachedFont::Missing(Arc::new(error)),
                     };
+                    // Backends that use ordinary IDs also rely on this map for
+                    // reverse lookup throughout the ID's lifetime.
+                    let preview = candidate.variations.is_preview()
+                        && match &cached {
+                            CachedFont::Direct(id) => {
+                                self.platform_text_system.is_preview_font(*id)
+                            }
+                            _ => true,
+                        };
                     font_ids.with_upgraded(|font_ids| {
-                        font_ids.insert(
-                            candidate.clone(),
-                            cached.clone(),
-                            candidate.variations.is_preview(),
-                        );
+                        font_ids.insert(candidate.clone(), cached.clone(), preview);
                     });
                     cached
                 };
