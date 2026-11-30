@@ -108,7 +108,7 @@ cargo test --release --locked --config .cargo/validation.toml -p xgpui-apple --f
 
 The first command uses Parley with the headless CPU atlas. Its backend counts
 now include ordinary selections, ordinary faces, resident preview faces, stable preview IDs and distinct preview font sources. The second uses CoreText and
-a real Metal atlas on Apple hardware. It reports the same first four counts and the number of pooled fallback sources,
+a real Metal atlas on Apple hardware. It reports the same first four counts and the number of distinct source texts retained for context-dependent fallback,
 then pages, allocated bytes and live tiles for the monochrome and polychrome
 textures separately. This grayscale workload exercises the monochrome pages.
 The **Text layout** workflow also accepts a manual `metal_preview` run.
@@ -143,8 +143,12 @@ largest precise sweep held at 32 descriptors, 32 metrics, 32 wrapper keys,
 tables above report measurements before eviction.
 
 Parley and CoreText assign stable IDs to preview fonts. On a cache miss, the
-backend recreates the face from its original source and effective coordinates.
-A retained line can therefore draw after eviction. Ordinary document fonts
+Parley backend restores the original font data and effective coordinates.
+CoreText replays the original font selection. For a shaped face, it first
+verifies that shaping a single character selects the same native descriptor
+and variation coordinates. If selection depends on surrounding text, it keeps
+the original text, font IDs, size and run position. Those records share text
+across sweeps. A retained line can therefore draw after eviction. Ordinary document fonts
 and committed author coordinates have their own lifetime. Each distinct
 preview ID keeps a lookup record for the lifetime of the text system. The
 diagnostic reports these records separately from resident faces.

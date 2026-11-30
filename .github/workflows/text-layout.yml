@@ -48,7 +48,6 @@ jobs:
       - name: Verify retained CoreText faces after reclamation
         run: cargo test --release --locked --config .cargo/validation.toml -p xgpui-apple --features test-support,font-kit,runtime_shaders --lib retained_preview_line_rasterizes_after_its_face_is_reclaimed
       - name: Measure native preview frames and Metal atlas allocations
-        if: ${{ !cancelled() }}
         shell: bash
         run: |
           set -o pipefail

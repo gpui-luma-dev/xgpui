@@ -182,48 +182,6 @@ fn copy_with_descriptor(font: &CTFont, descriptor: &CTFontDescriptor) -> CTFont 
     }
 }
 
-fn same_font_tables(left: &CTFont, right: &CTFont) -> bool {
-    let Some(tags) = left.get_available_font_tables() else {
-        return false;
-    };
-    let Some(other) = right.get_available_font_tables() else {
-        return false;
-    };
-    tags.len() == other.len()
-        && tags.iter().all(|tag| {
-            other.iter().any(|other| *tag == *other)
-                && left.get_font_table(*tag) == right.get_font_table(*tag)
-        })
-}
-
-fn default_variation_source(native: &CTFont) -> CTFont {
-    let mut defaults = CFMutableDictionary::<CFNumber, CFNumber>::new();
-    if let Some(axes) = native.get_variation_axes() {
-        for axis in axes.iter() {
-            let number = |key| {
-                axis.find(key)
-                    .and_then(|value| value.downcast::<CFNumber>())
-            };
-            if let (Some(tag), Some(value)) = (
-                number(unsafe { kCTFontVariationAxisIdentifierKey }),
-                number(unsafe { kCTFontVariationAxisDefaultValueKey }),
-            ) {
-                defaults.set(tag, value);
-            }
-        }
-    }
-    let attrs = CFDictionary::from_CFType_pairs(&[(
-        unsafe { CFString::wrap_under_get_rule(kCTFontVariationAttribute) },
-        defaults.as_CFType(),
-    )]);
-    let descriptor = native
-        .copy_descriptor()
-        .create_copy_with_attributes(attrs.to_untyped())
-        .unwrap();
-    let neutral = copy_with_descriptor(native, &descriptor);
-    sized_font(&neutral, 12.)
-}
-
 fn sized_font(font: &CTFont, size: CGFloat) -> CTFont {
     let coords = variations(font);
     if coords.is_empty() {
@@ -368,12 +326,40 @@ impl PreviewRequest {
 
 enum PreviewRecipe {
     Requested(Arc<PreviewRequest>),
-    SizedRequest(Arc<PreviewRequest>, CGFloat),
-    Fallback {
-        source: CTFont,
-        descriptor: CTFontDescriptor,
-        size: CGFloat,
+    Character {
+        requested: FontId,
+        ch: char,
+        size: Pixels,
+        ordinal: usize,
     },
+    Context {
+        input: Arc<PreviewLine>,
+        ordinal: usize,
+    },
+}
+
+struct PreviewLine {
+    text: Arc<str>,
+    runs: Box<[FontRun]>,
+    size: Pixels,
+}
+
+struct NativeLine {
+    line: CTLine,
+    ascent: f32,
+    descent: f32,
+    variation_ranges: Vec<(CFRange, (gpui::FontVariations, FontWeight))>,
+    preview_ranges: Vec<(CFRange, FontId)>,
+}
+
+fn run_font(run: &core_text::run::CTRun) -> CTFont {
+    unsafe {
+        run.attributes()
+            .unwrap()
+            .get(kCTFontAttributeName)
+            .downcast::<CTFont>()
+            .unwrap()
+    }
 }
 
 #[derive(Default)]
@@ -402,7 +388,7 @@ struct AppleTextSystemState {
     preview_live: parking_lot::Mutex<ResidentPreviewFonts>,
     preview_selections: HashMap<Font, FontId>,
     preview_native: HashMap<NativeFontKey, FontId>,
-    preview_sources: HashMap<String, Vec<CTFont>>,
+    preview_context_texts: HashSet<Arc<str>>,
     font_selections: HashMap<Font, FontId>,
     requested_variations: HashMap<FontId, (gpui::FontVariations, FontWeight)>,
     frozen_variation_ids: HashSet<FontId>,
@@ -422,7 +408,7 @@ impl AppleTextSystem {
             state.fonts.len(),
             live,
             state.preview_recipes.len(),
-            state.preview_sources.values().map(Vec::len).sum(),
+            state.preview_context_texts.len(),
         )
     }
 
@@ -436,7 +422,7 @@ impl AppleTextSystem {
             preview_live: Default::default(),
             preview_selections: Default::default(),
             preview_native: Default::default(),
-            preview_sources: Default::default(),
+            preview_context_texts: Default::default(),
             font_selections: HashMap::default(),
             requested_variations: HashMap::default(),
             frozen_variation_ids: HashSet::default(),
@@ -912,25 +898,51 @@ impl AppleTextSystemState {
             return self.fonts.get(id.0).cloned();
         }
         let recipe = self.preview_recipes.get(id.0 ^ PREVIEW_BIT)?;
-        let mut live = self.preview_live.lock();
-        if let Some(font) = live.fonts.get(&id) {
-            return Some(font.clone());
+        if let Some(font) = self.preview_live.lock().fonts.get(&id).cloned() {
+            return Some(font);
         }
+        // Replay can resolve requested IDs. Release the resident-cache lock
+        // before entering the native shaper and recheck after reacquiring it.
         let native = match recipe {
             PreviewRecipe::Requested(request) => request.resolve().ok()?,
-            PreviewRecipe::SizedRequest(request, size) => {
-                sized_font(&request.resolve().ok()?, *size)
-            }
-            PreviewRecipe::Fallback {
-                source,
-                descriptor,
+            PreviewRecipe::Character {
+                requested,
+                ch,
                 size,
+                ordinal,
             } => {
-                let native = copy_with_descriptor(source, descriptor);
-                sized_font(&native, *size)
+                let mut buffer = [0; 4];
+                let text = ch.encode_utf8(&mut buffer);
+                let runs = [FontRun {
+                    len: text.len(),
+                    font_id: *requested,
+                }];
+                self.replay_font(text, *size, &runs, *ordinal)?
+            }
+            PreviewRecipe::Context { input, ordinal } => {
+                self.replay_font(&input.text, input.size, &input.runs, *ordinal)?
             }
         };
+        let mut live = self.preview_live.lock();
+        if let Some(existing) = live.fonts.get(&id) {
+            return Some(existing.clone());
+        }
         Some(live.insert(id, &native))
+    }
+
+    fn replay_font(
+        &self,
+        text: &str,
+        size: Pixels,
+        runs: &[FontRun],
+        ordinal: usize,
+    ) -> Option<CTFont> {
+        let line = self.native_line(text, size, runs);
+        line.line
+            .glyph_runs()
+            .into_iter()
+            .nth(ordinal)
+            .map(|run| run_font(&run))
     }
 
     fn register_preview(&mut self, font: &CTFont, recipe: PreviewRecipe) -> FontId {
@@ -942,68 +954,31 @@ impl AppleTextSystemState {
         id
     }
 
-    fn id_for_preview_run(&mut self, native: &CTFont, requested: FontId) -> FontId {
-        let key = NativeFontKey::new(native);
-        if let Some(&id) = self.preview_native.get(&key) {
-            return id;
-        }
-        let recipe = if let Some(PreviewRecipe::Requested(request)) =
-            self.preview_recipes.get(requested.0 ^ PREVIEW_BIT)
-            && let Some(primary) = self.font(requested)
-            && {
-                let sized = sized_font(&primary.native_font(), native.pt_size());
-                sized.postscript_name() == native.postscript_name()
-                    && same_font_tables(&sized, native)
-                    && NativeFontKey::new(&sized).coordinates == key.coordinates
-            } {
-            PreviewRecipe::SizedRequest(request.clone(), native.pt_size())
-        } else {
-            self.fallback_recipe(native)
-        };
-        let id = self.register_preview(native, recipe);
-        self.preview_native.insert(key, id);
-        self.frozen_variation_ids.insert(id);
-        id
-    }
-
-    fn fallback_recipe(&mut self, native: &CTFont) -> PreviewRecipe {
-        // CoreText can synthesize different names and SFNT table contents at
-        // different design coordinates. Compare two default-location fonts.
-        let neutral = default_variation_source(native);
-        let sources = self
-            .preview_sources
-            .entry(neutral.family_name())
-            .or_default();
-        let source = if let Some(source) = sources
-            .iter()
-            .find(|source| same_font_tables(source, &neutral))
-        {
-            source.clone()
-        } else {
-            sources.push(neutral.clone());
-            neutral
-        };
-        let coords = variations(native);
-        let mut pairs = vec![(
-            unsafe { CFString::wrap_under_get_rule(kCTFontVariationAttribute) },
-            coords.as_CFType(),
-        )];
-        if let Some(optical) = coords.find(&CFNumber::from(u32::from_be_bytes(*b"opsz") as i64)) {
-            pairs.push((
-                unsafe { CFString::wrap_under_get_rule(kCTFontOpticalSizeAttribute) },
-                optical.as_CFType(),
-            ));
-        }
-        let attrs = CFDictionary::from_CFType_pairs(&pairs);
-        let descriptor = source
-            .copy_descriptor()
-            .create_copy_with_attributes(attrs.to_untyped())
-            .unwrap();
-        PreviewRecipe::Fallback {
-            source,
-            descriptor,
-            size: native.pt_size(),
-        }
+    fn character_recipe(
+        &self,
+        key: &NativeFontKey,
+        requested: FontId,
+        ch: char,
+        size: Pixels,
+    ) -> Option<PreviewRecipe> {
+        let mut buffer = [0; 4];
+        let text = ch.encode_utf8(&mut buffer);
+        let runs = [FontRun {
+            len: text.len(),
+            font_id: requested,
+        }];
+        let line = self.native_line(text, size, &runs);
+        let ordinal = line
+            .line
+            .glyph_runs()
+            .into_iter()
+            .position(|run| NativeFontKey::new(&run_font(&run)) == *key)?;
+        Some(PreviewRecipe::Character {
+            requested,
+            ch,
+            size,
+            ordinal,
+        })
     }
 
     fn id_for_native_font(&mut self, requested_font: CTFont, freeze_variations: bool) -> FontId {
@@ -1154,7 +1129,7 @@ impl AppleTextSystemState {
         }
     }
 
-    fn layout_line(&mut self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
+    fn native_line(&self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> NativeLine {
         // Construct the attributed string, converting UTF8 ranges to UTF16 ranges.
         let mut string = CFMutableAttributedString::new();
         let mut max_ascent = 0.0f32;
@@ -1278,17 +1253,29 @@ impl AppleTextSystemState {
                 line = CTLine::new_with_attributed_string(string.as_concrete_TypeRef());
             }
         }
+        NativeLine {
+            line,
+            ascent: max_ascent,
+            descent: max_descent,
+            variation_ranges,
+            preview_ranges,
+        }
+    }
+
+    fn layout_line(&mut self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
+        let NativeLine {
+            line,
+            ascent: mut max_ascent,
+            descent: mut max_descent,
+            variation_ranges,
+            preview_ranges,
+        } = self.native_line(text, font_size, font_runs);
+        let mut context = None;
         let glyph_runs = line.glyph_runs();
         let mut runs = <Vec<ShapedRun>>::with_capacity(glyph_runs.len() as usize);
         let mut ix_converter = StringIndexConverter::new(text);
-        for run in glyph_runs.into_iter() {
-            let attributes = run.attributes().unwrap();
-            let font = unsafe {
-                attributes
-                    .get(kCTFontAttributeName)
-                    .downcast::<CTFont>()
-                    .unwrap()
-            };
+        for (ordinal, run) in glyph_runs.into_iter().enumerate() {
+            let font = run_font(&run);
             unsafe extern "C" {
                 fn CTRunGetStringRange(run: core_text::run::CTRunRef) -> CFRange;
             }
@@ -1306,7 +1293,47 @@ impl AppleTextSystemState {
                     && range.location + range.length <= request.location + request.length
             });
             let font_id = if let Some((_, requested)) = preview {
-                self.id_for_preview_run(&font, *requested)
+                let key = NativeFontKey::new(&font);
+                if let Some(&id) = self.preview_native.get(&key) {
+                    id
+                } else {
+                    // First try one character with the original requested face.
+                    // Context-sensitive fallback may need the original line.
+                    // Keep that input once per line and share text across sweeps.
+                    let mut start = StringIndexConverter::new(text);
+                    start.advance_to_utf16_ix(range.location as usize);
+                    let recipe = text[start.utf8_ix..]
+                        .chars()
+                        .next()
+                        .and_then(|ch| {
+                            self.character_recipe(&key, *requested, ch, px(font.pt_size() as f32))
+                        })
+                        .unwrap_or_else(|| {
+                            let input = context.get_or_insert_with(|| {
+                                let shared =
+                                    if let Some(existing) = self.preview_context_texts.get(text) {
+                                        existing.clone()
+                                    } else {
+                                        let shared = Arc::<str>::from(text);
+                                        self.preview_context_texts.insert(shared.clone());
+                                        shared
+                                    };
+                                Arc::new(PreviewLine {
+                                    text: shared,
+                                    runs: font_runs.into(),
+                                    size: font_size,
+                                })
+                            });
+                            PreviewRecipe::Context {
+                                input: input.clone(),
+                                ordinal,
+                            }
+                        });
+                    let id = self.register_preview(&font, recipe);
+                    self.preview_native.insert(key, id);
+                    self.frozen_variation_ids.insert(id);
+                    id
+                }
             } else {
                 self.id_for_native_font(font, freeze_variations)
             };
@@ -1801,32 +1828,7 @@ mod tests {
                 }],
             );
         }
-        {
-            let state = fonts.0.read();
-            let sources: Vec<_> = state.preview_sources.values().flatten().collect();
-            if sources.len() > 2 {
-                let a = sources[0];
-                let b = sources[1];
-                let tags = a.get_available_font_tables().unwrap();
-                let different: Vec<_> = tags
-                    .iter()
-                    .filter(|tag| a.get_font_table(**tag) != b.get_font_table(**tag))
-                    .map(|tag| tag.to_be_bytes())
-                    .collect();
-                panic!(
-                    "{} sources for {text:?}, first pair {:?} {:?}, differing tables {different:?}",
-                    sources.len(),
-                    (
-                        a.postscript_name(),
-                        super::NativeFontKey::new(a).coordinates
-                    ),
-                    (
-                        b.postscript_name(),
-                        super::NativeFontKey::new(b).coordinates
-                    )
-                );
-            }
-        }
+        assert!(fonts.0.read().preview_context_texts.len() <= 2);
         assert!(original.upgrade().is_none());
         assert_eq!(fonts.0.read().preview_live.lock().fonts.len(), 64);
         assert_eq!(
