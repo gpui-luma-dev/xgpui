@@ -16,6 +16,29 @@ use std::{borrow::Cow, ptr::NonNull};
 pub struct MetalAtlas(Mutex<AtlasState<MetalAtlasTextures>>);
 
 impl MetalAtlas {
+    /// Live page, allocated byte and tile counts for monochrome and color textures.
+    #[cfg(all(test, feature = "font-kit"))]
+    pub(crate) fn allocation_counts(&self) -> [(usize, usize, usize); 2] {
+        use objc2_metal::MTLResource;
+        let state = self.0.lock();
+        [
+            &state.backend.monochrome_textures,
+            &state.backend.polychrome_textures,
+        ]
+        .map(|list| {
+            list.textures
+                .iter()
+                .flatten()
+                .fold((0, 0, 0), |(pages, bytes, tiles), page| {
+                    (
+                        pages + 1,
+                        bytes + page.metal_texture.allocatedSize(),
+                        tiles + page.live_atlas_keys as usize,
+                    )
+                })
+        })
+    }
+
     pub(crate) fn new(
         device: Retained<ProtocolObject<dyn MTLDevice>>,
         supports_shared_storage: bool,
@@ -653,22 +676,7 @@ mod variation_diagnostics {
             let mut requested = HashSet::<FontId>::new();
             let mut previous = None;
             let now = Instant::now();
-            let snapshot = |atlas: &MetalAtlas| {
-                let state = atlas.0.lock();
-                state
-                    .backend
-                    .monochrome_textures
-                    .textures
-                    .iter()
-                    .flatten()
-                    .fold((0usize, 0usize, 0usize), |(pages, bytes, tiles), page| {
-                        (
-                            pages + 1,
-                            bytes + page.metal_texture.allocatedSize(),
-                            tiles + page.live_atlas_keys as usize,
-                        )
-                    })
-            };
+            let snapshot = |atlas: &MetalAtlas| atlas.allocation_counts()[0];
             for cycle in 0..3 {
                 for w in 0..8 {
                     for d in 0..8 {

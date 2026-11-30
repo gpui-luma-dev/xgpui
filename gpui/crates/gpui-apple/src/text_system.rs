@@ -321,6 +321,12 @@ struct AppleTextSystemState {
 }
 
 impl AppleTextSystem {
+    #[cfg(test)]
+    pub(crate) fn instance_counts(&self) -> (usize, usize) {
+        let state = self.0.read();
+        (state.font_selections.len(), state.fonts.len())
+    }
+
     /// Create a new AppleTextSystem.
     pub fn new() -> Self {
         Self(RwLock::new(AppleTextSystemState {

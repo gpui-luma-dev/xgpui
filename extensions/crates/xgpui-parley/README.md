@@ -92,6 +92,43 @@ on cycles two and three. These figures characterize repeated coordinates;
 long-lived sessions visiting new coordinates and frame-safe reclamation
 remain part of [issue #139](https://github.com/gpui-luma-dev/xgpui/issues/139).
 
+#### GPUI draw and cache measurements
+
+The companion `preview_frame_cache_matrix` diagnostic runs the same 48 cases
+through a GPUI headless window. Each update draws a fresh scene, shapes a line,
+exercises the line-wrapper pool and paints glyphs through the window's atlas.
+The fixture precomputes descriptors before timing. Draw percentiles include
+CPU layout, painting and atlas insertion through arena cleanup. Presentation,
+GPU execution and display latency are outside that interval.
+
+```sh
+cargo test --release --locked --config .cargo/validation.toml -p xgpui-parley --lib preview_frame_cache_matrix -- --ignored --nocapture
+cargo test --release --locked --config .cargo/validation.toml -p xgpui-apple --features test-support,font-kit,runtime_shaders --lib metal_renderer::preview_frame_cache_matrix -- --exact --ignored --nocapture
+```
+
+The first command uses Parley with the headless CPU atlas. Its backend counts
+are descriptor selections and registered faces. The second uses CoreText and
+a real Metal atlas on Apple hardware. It reports native selections and fonts,
+then pages, allocated bytes and live tiles for the monochrome and polychrome
+textures separately. This grayscale workload exercises the monochrome pages.
+The **Text layout** workflow also accepts a manual `metal_preview` run.
+
+On Windows (Ryzen 7 255, release), the largest workload produced the following
+counts after each of three cycles. Each font/size key held one pooled wrapper.
+
+| Coordinates | Core descriptors | Metrics | Raster bounds | Wrapper keys | First-cycle draw p95 | Third-cycle draw p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Precise | 256 | 256 | 93,184 | 256 | 8.99 ms | 0.35 ms |
+| Quantized | 27 | 27 | 9,828 | 27 | 8.02 ms | 0.22 ms |
+
+**Core API review for #139 (pending).** The `test-support` feature gains
+`TextSystem::cache_counts()` and its return type `TextCacheCounts`. The
+five public fields count descriptors, metrics, raster bounds, wrapper keys
+and pooled wrappers. They let backend tests inspect the private core maps
+between draws. The additions are source-compatible and require no migration.
+The snapshot has no serialization contract. An extension can drive the
+workload but cannot read the underlying maps.
+
 ## Lines and paragraphs
 
 | Path | Supported behavior |

@@ -860,32 +860,32 @@ fn unsupported_primary_axes_are_preserved_for_variable_fallback() -> Result<()> 
 #[test]
 #[ignore = "CPU baseline diagnostic; run explicitly with --nocapture"]
 fn multi_axis_sweep_baseline() -> Result<()> {
-    let specimens = [
-        ("latin", "Hamburgefonts 012345"),
-        (
-            "paragraph",
-            "Sphinx of black quartz, judge my vow! Pack my box with five dozen liquor jugs. \
-         À Noël, François goûte un café crème. Ελληνικά: Αλφάβητο. Кириллица: Съешь ещё этих мягких французских булок. 0123456789",
-        ),
-    ];
-    for (specimen, text) in specimens {
-        for size in [14.0, 28.0, 48.0] {
-            for scale in [1.0, 2.0] {
-                for subpixel in [false, true] {
-                    for quantized in [false, true] {
-                        let workload = PreviewWorkload {
-                            text,
-                            size: px(size),
-                            scale,
-                            subpixel,
-                        };
-                        workload.sweep(specimen, quantized)?;
-                    }
-                }
-            }
+    preview_frames::each_case(|case| {
+        PreviewWorkload {
+            text: case.text,
+            size: px(case.size),
+            scale: case.scale,
+            subpixel: case.subpixel,
         }
-    }
-    Ok(())
+        .sweep(case.specimen, case.quantized)
+    })
+}
+
+#[path = "../../tests/support/preview_frames.rs"]
+mod preview_frames;
+
+#[test]
+#[ignore = "headless GPUI frame and cache diagnostic; run explicitly with --nocapture"]
+fn preview_frame_cache_matrix() -> Result<()> {
+    preview_frames::each_case(|case| {
+        let backend = Arc::new(ParleyTextSystem::new(fonts(), "IBM Plex Sans")?);
+        let app = gpui::HeadlessAppContext::new(backend.clone());
+        case.measure(app, || {
+            let descriptors = backend.state.lock().unwrap().descriptors.len();
+            let faces = backend.faces.read().unwrap().faces_count_for_tests();
+            (descriptors, faces)
+        })
+    })
 }
 
 struct PreviewWorkload {
