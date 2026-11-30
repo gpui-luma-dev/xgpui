@@ -895,23 +895,32 @@ impl AppleTextSystemState {
         if let Some(font) = live.fonts.get(&id) {
             return Some(font.clone());
         }
-        let native = unsafe {
-            CTFont::wrap_under_create_rule(CTFontCreateCopyWithAttributes(
-                recipe.source.as_concrete_TypeRef(),
-                recipe.size,
-                std::ptr::null(),
-                recipe.descriptor.as_concrete_TypeRef(),
-            ))
+        let native = copy_with_descriptor(&recipe.source, &recipe.descriptor);
+        let native = if recipe.request.is_some() {
+            native
+        } else {
+            sized_font(&native, recipe.size)
         };
         Some(live.insert(id, &native))
     }
 
     fn register_preview(&mut self, font: &CTFont, source: CTFont, request: Option<Font>) -> FontId {
         let id = FontId(PREVIEW_BIT | self.preview_recipes.len());
-        let key = NativeFontKey::new(font);
+        // Apply the effective axes to the original source first. Copying a
+        // shaped run's size-normalized identity descriptor onto an embedded
+        // font can substitute another face or lose its slant. Resize separately
+        // using the same optical-size handling as the normal shaping path.
+        let attrs = CFDictionary::from_CFType_pairs(&[(
+            unsafe { CFString::wrap_under_get_rule(kCTFontVariationAttribute) },
+            variations(font).as_CFType(),
+        )]);
+        let descriptor = source
+            .copy_descriptor()
+            .create_copy_with_attributes(attrs.to_untyped())
+            .unwrap();
         self.preview_recipes.push(PreviewRecipe {
             source,
-            descriptor: key.descriptor,
+            descriptor,
             size: font.pt_size(),
             request,
         });
@@ -1703,10 +1712,10 @@ mod tests {
         let run = &line.runs[0];
         assert!(fonts.is_preview_font(run.font_id));
         let original = std::sync::Arc::downgrade(&fonts.0.read().font(run.font_id).unwrap());
-        let render = |font_id| {
+        let render = |font_id, glyph_id| {
             let params = gpui::RenderGlyphParams {
                 font_id,
-                glyph_id: run.glyphs[0].id,
+                glyph_id,
                 font_size: line.font_size,
                 scale_factor: 1.,
                 subpixel_variant: gpui::point(0, 0),
@@ -1718,7 +1727,20 @@ mod tests {
             let bounds = fonts.glyph_raster_bounds(&params).unwrap();
             (bounds, fonts.rasterize_glyph(&params, bounds).unwrap())
         };
-        let pixels = render(run.font_id);
+        let signature = |id| {
+            let native = fonts.0.read().font(id).unwrap().native_font();
+            (
+                native.family_name(),
+                native.postscript_name(),
+                native.pt_size(),
+                super::NativeFontKey::new(&native).coordinates,
+            )
+        };
+        let shaped = signature(run.font_id);
+        let requested_signature = signature(requested);
+        let h = fonts.glyph_for_char(requested, 'H').unwrap();
+        let requested_pixels = render(requested, h);
+        let pixels = render(run.font_id, run.glyphs[0].id);
         assert!(pixels.1.1.iter().any(|&value| value != 0));
         for weight in 301..390 {
             descriptor.variations = static_axes(&[("wght", weight as f32)]).into_preview();
@@ -1739,7 +1761,14 @@ mod tests {
         }
         assert!(original.upgrade().is_none());
         assert_eq!(fonts.0.read().preview_live.lock().fonts.len(), 64);
-        assert_eq!(render(run.font_id), pixels);
+        assert_eq!(
+            signature(requested),
+            requested_signature,
+            "requested native face changed"
+        );
+        assert_eq!(signature(run.font_id), shaped, "shaped native face changed");
+        assert_eq!(render(run.font_id, run.glyphs[0].id), pixels);
+        assert_eq!(render(requested, h), requested_pixels);
         assert_eq!(fonts.font_id(&first).unwrap(), requested);
         assert_eq!(fonts.preview_descriptor(requested), Some(first));
     }
