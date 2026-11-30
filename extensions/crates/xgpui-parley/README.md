@@ -121,6 +121,37 @@ counts after each of three cycles. Each font/size key held one pooled wrapper.
 | Precise | 256 | 256 | 93,184 | 256 | 8.99 ms | 0.35 ms |
 | Quantized | 27 | 27 | 9,828 | 27 | 8.02 ms | 0.22 ms |
 
+On the macOS 15 Metal runner, the same paragraph produced the following
+native allocations and CPU draw times. Every measured page in this workload
+was monochrome. All 48 cases held their first-cycle counts through cycles
+two and three. [Native run and full measurement artifact](https://github.com/gpui-luma-dev/xgpui/actions/runs/46417890977)
+
+| Coordinates | Native fonts | Live tiles | Active pages | Allocated texture bytes | First-cycle draw p95 | Third-cycle draw p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Precise | 513 | 93,184 | 409 | 428,867,584 | 55.80 ms | 2.23 ms |
+| Quantized | 55 | 9,828 | 45 | 47,185,920 | 46.10 ms | 2.80 ms |
+
+For the CPU reclamation work, use a per-text-system budget shared by preview
+controllers. Start with 32 preview descriptors, 32 metric entries, 32 wrapper
+keys, 32 idle wrappers and 12,288 raster-bounds entries. The quantized cases
+used at most 27 of each descriptor/metric/wrapper resource and 9,828 raster
+bounds. Allow 64 live preview faces per backend text system. Both measured
+backends registered at most 55 faces in quantized cases, including setup.
+These limits count live preview-owned entries. Ordinary
+document fonts, committed author coordinates and the lightweight records
+needed to resolve a retained font ID have separate lifetimes. The proposed
+limits are targets for the eviction implementation. Current caches can exceed
+them as the user visits new coordinates, glyphs or sizes.
+
+For Metal reclamation, use **56 MiB of incremental allocated texture storage
+per window atlas**, shared by all preview controllers and both texture kinds.
+The largest quantized case used 45 MiB. The extra 11 MiB allows about 24%
+headroom for packing and variation in glyph coverage. Measure the change in
+whole-page allocation above an equivalent scene with previews disabled. Keep
+pages awaiting GPU completion charged until retirement. When the limit would
+be exceeded, defer admission until retirement makes room. The color-texture
+workload and in-flight safety checks belong to the reclamation stage.
+
 **Core API review for #139 (pending).** The `test-support` feature gains
 `TextSystem::cache_counts()` and its return type `TextCacheCounts`. The
 five public fields count descriptors, metrics, raster bounds, wrapper keys
