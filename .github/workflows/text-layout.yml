@@ -49,6 +49,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
+          cargo test --release --locked --config .cargo/validation.toml -p xgpui-apple --features test-support,font-kit,runtime_shaders --lib retained_preview_line_rasterizes_after_its_face_is_reclaimed
           cargo test --release --locked --config .cargo/validation.toml -p xgpui-apple --features test-support,font-kit,runtime_shaders --lib metal_renderer::preview_frame_cache_matrix -- --exact --ignored --nocapture | tee preview-frames.log
           test "$(grep -c '^preview_frame ' preview-frames.log)" -eq 144
       - uses: actions/upload-artifact@v4

@@ -721,6 +721,61 @@ pub(super) fn axes(settings: &[(&str, f32)]) -> gpui::FontVariations {
 }
 
 #[test]
+fn retained_preview_line_rasterizes_after_its_face_is_reclaimed() -> Result<()> {
+    let backend = ParleyTextSystem::new(fonts(), "IBM Plex Sans")?;
+    let base = font("Roboto Flex");
+    let gpui::FontQuery::Supported(available) = backend.font_axes(backend.font_id(&base)?)? else {
+        anyhow::bail!("fixture must expose variable axes")
+    };
+    let weight = available
+        .into_iter()
+        .find(|axis| axis.tag == gpui::FontTag::WEIGHT)
+        .unwrap();
+    let mut preview = crate::VariationPreview::new(base, [(weight, 1.0)], 128)?;
+    let first = preview.font(&axes(&[("wght", 300.0)]))?;
+    let requested = backend.font_id(&first)?;
+    let retained = backend.try_layout_line(
+        "H",
+        px(32.),
+        &[FontRun {
+            len: 1,
+            font_id: requested,
+        }],
+    )?;
+    let run = &retained.runs[0];
+    let original = Arc::downgrade(&backend.face(run.font_id)?);
+    let render = |id| -> Result<_> {
+        let params = RenderGlyphParams {
+            font_id: id,
+            glyph_id: run.glyphs[0].id,
+            font_size: retained.font_size,
+            scale_factor: 1.,
+            subpixel_variant: point(0, 0),
+            is_emoji: false,
+            color_glyph: Default::default(),
+            subpixel_rendering: false,
+            dilation: 0,
+        };
+        let bounds = backend.glyph_raster_bounds(&params)?;
+        Ok((bounds, backend.rasterize_glyph(&params, bounds)?))
+    };
+    let pixels = render(run.font_id)?;
+    assert!(!pixels.1.1.is_empty());
+    for weight in 301..390 {
+        let descriptor = preview.font(&axes(&[("wght", weight as f32)]))?;
+        assert_ne!(backend.font_id(&descriptor)?, requested);
+    }
+    assert!(
+        original.upgrade().is_none(),
+        "old preview face is still resident"
+    );
+    assert_eq!(render(run.font_id)?, pixels);
+    assert_eq!(render(requested)?, pixels);
+    assert_eq!(backend.font_id(&first)?, requested);
+    Ok(())
+}
+
+#[test]
 fn static_axes_keep_precise_instances_metrics_and_rasterization_consistent() -> Result<()> {
     let backend = ParleyTextSystem::new(fonts(), "IBM Plex Sans")?;
     assert!(backend.font_capabilities().static_variations);
@@ -883,7 +938,9 @@ fn preview_frame_cache_matrix() -> Result<()> {
         case.measure(app, || {
             let descriptors = backend.state.lock().unwrap().descriptors.len();
             let faces = backend.faces.read().unwrap().faces_count_for_tests();
-            (descriptors, faces)
+            let preview = backend.preview_faces.lock().unwrap().resident_count();
+            assert!(preview > 0 && preview <= 64);
+            (descriptors, faces, preview)
         })
     })
 }

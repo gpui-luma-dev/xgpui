@@ -182,6 +182,48 @@ fn copy_with_descriptor(font: &CTFont, descriptor: &CTFontDescriptor) -> CTFont 
     }
 }
 
+fn same_font_tables(left: &CTFont, right: &CTFont) -> bool {
+    let Some(tags) = left.get_available_font_tables() else {
+        return false;
+    };
+    let Some(other) = right.get_available_font_tables() else {
+        return false;
+    };
+    tags.len() == other.len()
+        && tags.iter().all(|tag| {
+            left.get_font_table(*tag)
+                .zip(right.get_font_table(*tag))
+                .is_some_and(|(a, b)| a == b)
+        })
+}
+
+fn default_variation_source(native: &CTFont) -> CTFont {
+    let mut defaults = CFMutableDictionary::<CFNumber, CFNumber>::new();
+    if let Some(axes) = native.get_variation_axes() {
+        for axis in axes.iter() {
+            let number = |key| {
+                axis.find(key)
+                    .and_then(|value| value.downcast::<CFNumber>())
+            };
+            if let (Some(tag), Some(value)) = (
+                number(unsafe { kCTFontVariationAxisIdentifierKey }),
+                number(unsafe { kCTFontVariationAxisDefaultValueKey }),
+            ) {
+                defaults.set(tag, value);
+            }
+        }
+    }
+    let attrs = CFDictionary::from_CFType_pairs(&[(
+        unsafe { CFString::wrap_under_get_rule(kCTFontVariationAttribute) },
+        defaults.as_CFType(),
+    )]);
+    let descriptor = native
+        .copy_descriptor()
+        .create_copy_with_attributes(attrs.to_untyped())
+        .unwrap();
+    copy_with_descriptor(native, &descriptor)
+}
+
 fn sized_font(font: &CTFont, size: CGFloat) -> CTFont {
     let coords = variations(font);
     if coords.is_empty() {
@@ -308,10 +350,42 @@ fn with_variations(font: &CTFont, settings: &gpui::FontVariations) -> Result<CTF
     Ok(copy_with_descriptor(font, &descriptor))
 }
 
+const PREVIEW_BIT: usize = 1 << (usize::BITS - 1);
+
+struct PreviewRecipe {
+    source: CTFont,
+    descriptor: CTFontDescriptor,
+    size: CGFloat,
+    request: Option<Font>,
+}
+
+#[derive(Default)]
+struct ResidentPreviewFonts {
+    fonts: HashMap<FontId, Arc<FontKitFont>>,
+    order: std::collections::VecDeque<FontId>,
+}
+
+impl ResidentPreviewFonts {
+    fn insert(&mut self, id: FontId, font: &CTFont) -> Arc<FontKitFont> {
+        if self.order.len() == 64 {
+            self.fonts.remove(&self.order.pop_front().unwrap());
+        }
+        let font = Arc::new(unsafe { FontKitFont::from_native_font(font) });
+        self.fonts.insert(id, font.clone());
+        self.order.push_back(id);
+        font
+    }
+}
+
 struct AppleTextSystemState {
     memory_source: MemSource,
     system_source: SystemSource,
-    fonts: Vec<FontKitFont>,
+    fonts: Vec<Arc<FontKitFont>>,
+    preview_recipes: Vec<PreviewRecipe>,
+    preview_live: parking_lot::Mutex<ResidentPreviewFonts>,
+    preview_selections: HashMap<Font, FontId>,
+    preview_native: HashMap<NativeFontKey, FontId>,
+    preview_sources: HashMap<String, Vec<CTFont>>,
     font_selections: HashMap<Font, FontId>,
     requested_variations: HashMap<FontId, (gpui::FontVariations, FontWeight)>,
     frozen_variation_ids: HashSet<FontId>,
@@ -324,7 +398,10 @@ impl AppleTextSystem {
     #[cfg(test)]
     pub(crate) fn instance_counts(&self) -> (usize, usize) {
         let state = self.0.read();
-        (state.font_selections.len(), state.fonts.len())
+        (
+            state.font_selections.len(),
+            state.fonts.len() + state.preview_live.lock().fonts.len(),
+        )
     }
 
     /// Create a new AppleTextSystem.
@@ -333,6 +410,11 @@ impl AppleTextSystem {
             memory_source: MemSource::empty(),
             system_source: SystemSource::new(),
             fonts: Vec::new(),
+            preview_recipes: Vec::new(),
+            preview_live: Default::default(),
+            preview_selections: Default::default(),
+            preview_native: Default::default(),
+            preview_sources: Default::default(),
             font_selections: HashMap::default(),
             requested_variations: HashMap::default(),
             frozen_variation_ids: HashSet::default(),
@@ -350,6 +432,18 @@ impl Default for AppleTextSystem {
 }
 
 impl PlatformTextSystem for AppleTextSystem {
+    fn is_preview_font(&self, id: FontId) -> bool {
+        id.0 & PREVIEW_BIT != 0
+    }
+    fn preview_descriptor(&self, id: FontId) -> Option<Font> {
+        self.0
+            .read()
+            .preview_recipes
+            .get(id.0 ^ PREVIEW_BIT)?
+            .request
+            .clone()
+    }
+
     fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
         self.0.write().add_fonts(fonts)
     }
@@ -390,7 +484,13 @@ impl PlatformTextSystem for AppleTextSystem {
 
     fn font_id(&self, font: &Font) -> Result<FontId> {
         let lock = self.0.upgradable_read();
-        if let Some(font_id) = lock.font_selections.get(font) {
+        let preview = font.variations.is_preview();
+        let selections = if preview {
+            &lock.preview_selections
+        } else {
+            &lock.font_selections
+        };
+        if let Some(font_id) = selections.get(font) {
             Ok(*font_id)
         } else {
             let mut lock = RwLockUpgradableReadGuard::upgrade(lock);
@@ -425,6 +525,14 @@ impl PlatformTextSystem for AppleTextSystem {
             let base_id = candidates[ix];
             let native = lock.fonts[base_id.0].native_font();
             let instance = with_variations(&with_weight(&native, font.weight)?, &font.variations)?;
+            if preview {
+                let id = lock.register_preview(&instance, native, Some(font.clone()));
+                lock.preview_selections.insert(font.clone(), id);
+                lock.requested_variations
+                    .insert(id, (font.variations.clone(), font.weight));
+                lock.frozen_variation_ids.insert(id);
+                return Ok(id);
+            }
             let font_id = if font.variations.settings().is_empty() {
                 lock.id_for_native_font(instance, false)
             } else {
@@ -433,8 +541,9 @@ impl PlatformTextSystem for AppleTextSystem {
                 let id = FontId(lock.fonts.len());
                 lock.postscript_names_by_font_id
                     .insert(id, instance.postscript_name());
-                lock.fonts
-                    .push(unsafe { FontKitFont::from_native_font(&instance) });
+                lock.fonts.push(Arc::new(unsafe {
+                    FontKitFont::from_native_font(&instance)
+                }));
                 lock.requested_variations
                     .insert(id, (font.variations.clone(), font.weight));
                 lock.frozen_variation_ids.insert(id);
@@ -460,8 +569,7 @@ impl PlatformTextSystem for AppleTextSystem {
     ) -> Result<gpui::FontQuery<Option<Vec<u8>>>> {
         let state = self.0.read();
         let font = state
-            .fonts
-            .get(id.0)
+            .font(id)
             .ok_or_else(|| anyhow!("invalid font ID"))?
             .native_font();
         drop(state);
@@ -483,12 +591,22 @@ impl PlatformTextSystem for AppleTextSystem {
     }
 
     fn font_metrics(&self, font_id: FontId) -> FontMetrics {
-        font_kit_metrics_to_metrics(self.0.read().fonts[font_id.0].metrics())
+        font_kit_metrics_to_metrics(
+            self.0
+                .read()
+                .font(font_id)
+                .expect("registered font ID")
+                .metrics(),
+        )
     }
 
     fn typographic_bounds(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Bounds<f32>> {
         Ok(bounds_from_rect(
-            self.0.read().fonts[font_id.0].typographic_bounds(glyph_id.0)?,
+            self.0
+                .read()
+                .font(font_id)
+                .ok_or_else(|| anyhow!("invalid font ID"))?
+                .typographic_bounds(glyph_id.0)?,
         ))
     }
 
@@ -746,19 +864,86 @@ impl AppleTextSystemState {
                 .insert(NativeFontKey::new(&font.native_font()), font_id);
             self.postscript_names_by_font_id
                 .insert(font_id, postscript_name);
-            self.fonts.push(font);
+            self.fonts.push(Arc::new(font));
         }
         Ok(font_ids)
     }
 
     fn advance(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Size<f32>> {
         Ok(size_from_vector2f(
-            self.fonts[font_id.0].advance(glyph_id.0)?,
+            self.font(font_id)
+                .ok_or_else(|| anyhow!("invalid font ID"))?
+                .advance(glyph_id.0)?,
         ))
     }
 
     fn glyph_for_char(&self, font_id: FontId, ch: char) -> Option<GlyphId> {
-        self.fonts[font_id.0].glyph_for_char(ch).map(GlyphId)
+        self.font(font_id)?.glyph_for_char(ch).map(GlyphId)
+    }
+
+    fn font(&self, id: FontId) -> Option<Arc<FontKitFont>> {
+        if id.0 & PREVIEW_BIT == 0 {
+            return self.fonts.get(id.0).cloned();
+        }
+        let recipe = self.preview_recipes.get(id.0 ^ PREVIEW_BIT)?;
+        let mut live = self.preview_live.lock();
+        if let Some(font) = live.fonts.get(&id) {
+            return Some(font.clone());
+        }
+        let native = unsafe {
+            CTFont::wrap_under_create_rule(CTFontCreateCopyWithAttributes(
+                recipe.source.as_concrete_TypeRef(),
+                recipe.size,
+                std::ptr::null(),
+                recipe.descriptor.as_concrete_TypeRef(),
+            ))
+        };
+        Some(live.insert(id, &native))
+    }
+
+    fn register_preview(&mut self, font: &CTFont, source: CTFont, request: Option<Font>) -> FontId {
+        let id = FontId(PREVIEW_BIT | self.preview_recipes.len());
+        let key = NativeFontKey::new(font);
+        self.preview_recipes.push(PreviewRecipe {
+            source,
+            descriptor: key.descriptor,
+            size: font.pt_size(),
+            request,
+        });
+        self.preview_live.get_mut().insert(id, font);
+        self.postscript_names_by_font_id
+            .insert(id, font.postscript_name());
+        id
+    }
+
+    fn id_for_preview_run(&mut self, native: &CTFont, requested: FontId) -> FontId {
+        let key = NativeFontKey::new(native);
+        if let Some(&id) = self.preview_native.get(&key) {
+            return id;
+        }
+        let primary = &self.preview_recipes[requested.0 ^ PREVIEW_BIT].source;
+        let name = native.postscript_name();
+        let source = if primary.postscript_name() == name && same_font_tables(primary, native) {
+            primary.clone()
+        } else {
+            // A fallback need not be installed on the system. Intern its actual
+            // source by font contents so embedded faces with equal names stay distinct.
+            let sources = self.preview_sources.entry(name).or_default();
+            if let Some(source) = sources
+                .iter()
+                .find(|source| same_font_tables(source, native))
+            {
+                source.clone()
+            } else {
+                let source = default_variation_source(native);
+                sources.push(source.clone());
+                source
+            }
+        };
+        let id = self.register_preview(native, source, None);
+        self.preview_native.insert(key, id);
+        self.frozen_variation_ids.insert(id);
+        id
     }
 
     fn id_for_native_font(&mut self, requested_font: CTFont, freeze_variations: bool) -> FontId {
@@ -775,8 +960,9 @@ impl AppleTextSystemState {
             self.postscript_names_by_font_id
                 .insert(font_id, requested_font.postscript_name());
             // Keep variations, features and cascade attributes through rasterization.
-            self.fonts
-                .push(unsafe { FontKitFont::from_native_font(&requested_font) });
+            self.fonts.push(Arc::new(unsafe {
+                FontKitFont::from_native_font(&requested_font)
+            }));
             font_id
         }
     }
@@ -790,7 +976,9 @@ impl AppleTextSystemState {
     }
 
     fn raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
-        let font = &self.fonts[params.font_id.0];
+        let font = self
+            .font(params.font_id)
+            .ok_or_else(|| anyhow!("invalid font ID"))?;
         let scale = Transform2F::from_scale(params.scale_factor);
         let bounds: Bounds<DevicePixels> = bounds_from_rect_i(font.raster_bounds(
             params.glyph_id.0,
@@ -877,7 +1065,10 @@ impl AppleTextSystemState {
             } else {
                 cx.set_gray_fill_color(0.0, 1.0);
             }
-            let native = self.fonts[params.font_id.0].native_font();
+            let native = self
+                .font(params.font_id)
+                .ok_or_else(|| anyhow!("invalid font ID"))?
+                .native_font();
             let native = if self.frozen_variation_ids.contains(&params.font_id) {
                 sized_font(&native, f32::from(params.font_size) as CGFloat)
             } else {
@@ -909,6 +1100,7 @@ impl AppleTextSystemState {
         let mut max_ascent = 0.0f32;
         let mut max_descent = 0.0f32;
         let mut variation_ranges = Vec::new();
+        let mut preview_ranges = Vec::new();
 
         {
             let mut text = text;
@@ -929,7 +1121,10 @@ impl AppleTextSystemState {
 
                 let length = utf16_end - utf16_start;
                 let cf_range = CFRange::init(utf16_start, length);
-                let font = &self.fonts[run.font_id.0];
+                let font = self.font(run.font_id).expect("registered font run");
+                if run.font_id.0 & PREVIEW_BIT != 0 && length > 0 {
+                    preview_ranges.push((cf_range, run.font_id));
+                }
                 if let Some(settings) = self.requested_variations.get(&run.font_id) {
                     variation_ranges.push((cf_range, settings.clone()));
                 }
@@ -1040,7 +1235,15 @@ impl AppleTextSystemState {
                 max_ascent = max_ascent.max(font.ascent() as f32);
                 max_descent = max_descent.max(font.descent() as f32);
             }
-            let font_id = self.id_for_native_font(font, freeze_variations);
+            let preview = preview_ranges.iter().find(|(request, _)| {
+                range.location >= request.location
+                    && range.location + range.length <= request.location + request.length
+            });
+            let font_id = if let Some((_, requested)) = preview {
+                self.id_for_preview_run(&font, *requested)
+            } else {
+                self.id_for_native_font(font, freeze_variations)
+            };
 
             let glyphs = match runs.last_mut() {
                 Some(run) if run.font_id == font_id => &mut run.glyphs,
@@ -1445,6 +1648,53 @@ mod tests {
             layout.caret_bounds(left).unwrap().left() < x0,
             "Left moves left"
         );
+    }
+
+    #[test]
+    fn retained_preview_line_rasterizes_after_its_face_is_reclaimed() {
+        let fonts = flex_backend();
+        let mut descriptor = font("Roboto Flex");
+        descriptor.variations =
+            static_axes(&[("wght", 300.), ("slnt", -8.), ("opsz", 14.)]).into_preview();
+        let first = descriptor.clone();
+        let requested = fonts.font_id(&first).unwrap();
+        let line = fonts.layout_line(
+            "H",
+            px(32.),
+            &[FontRun {
+                len: 1,
+                font_id: requested,
+            }],
+        );
+        let run = &line.runs[0];
+        assert!(fonts.is_preview_font(run.font_id));
+        let original = std::sync::Arc::downgrade(&fonts.0.read().font(run.font_id).unwrap());
+        let render = |font_id| {
+            let params = gpui::RenderGlyphParams {
+                font_id,
+                glyph_id: run.glyphs[0].id,
+                font_size: line.font_size,
+                scale_factor: 1.,
+                subpixel_variant: gpui::point(0, 0),
+                is_emoji: false,
+                color_glyph: Default::default(),
+                subpixel_rendering: false,
+                dilation: 0,
+            };
+            let bounds = fonts.glyph_raster_bounds(&params).unwrap();
+            (bounds, fonts.rasterize_glyph(&params, bounds).unwrap())
+        };
+        let pixels = render(run.font_id);
+        assert!(pixels.1.1.iter().any(|&value| value != 0));
+        for weight in 301..390 {
+            descriptor.variations = static_axes(&[("wght", weight as f32)]).into_preview();
+            assert_ne!(fonts.font_id(&descriptor).unwrap(), requested);
+        }
+        assert!(original.upgrade().is_none());
+        assert_eq!(fonts.0.read().preview_live.lock().fonts.len(), 64);
+        assert_eq!(render(run.font_id), pixels);
+        assert_eq!(fonts.font_id(&first).unwrap(), requested);
+        assert_eq!(fonts.preview_descriptor(requested), Some(first));
     }
 
     #[test]

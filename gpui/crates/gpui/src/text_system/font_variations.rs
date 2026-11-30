@@ -55,13 +55,17 @@ impl std::fmt::Display for FontTag {
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, schemars::JsonSchema)]
 #[serde(into = "BTreeMap<String, f32>")]
 #[schemars(with = "BTreeMap<String, f32>")]
-pub struct FontVariations(Arc<Vec<(FontTag, f32)>>);
+pub struct FontVariations {
+    settings: Arc<Vec<(FontTag, f32)>>,
+    preview: bool,
+}
 
 impl Eq for FontVariations {}
 impl Hash for FontVariations {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.0.len().hash(state);
-        for (tag, value) in self.0.iter() {
+        self.preview.hash(state);
+        self.settings.len().hash(state);
+        for (tag, value) in self.settings.iter() {
             tag.hash(state);
             value.to_bits().hash(state);
         }
@@ -77,12 +81,27 @@ impl FontVariations {
             anyhow::ensure!(value.is_finite(), "axis {tag} must be finite");
             axes.insert(tag, if value == 0.0 { 0.0 } else { value });
         }
-        Ok(Self(Arc::new(axes.into_iter().collect())))
+        Ok(Self {
+            settings: Arc::new(axes.into_iter().collect()),
+            preview: false,
+        })
     }
 
     /// Returns canonical settings in tag order, in the font's design units.
     pub fn settings(&self) -> &[(FontTag, f32)] {
-        &self.0
+        &self.settings
+    }
+
+    /// Mark these coordinates for the shared interactive-preview cache budget.
+    /// The marker participates in runtime identity. Serialization stores only coordinates.
+    pub fn into_preview(mut self) -> Self {
+        self.preview = true;
+        self
+    }
+
+    /// Whether this descriptor was explicitly created for an interactive preview.
+    pub fn is_preview(&self) -> bool {
+        self.preview
     }
 }
 

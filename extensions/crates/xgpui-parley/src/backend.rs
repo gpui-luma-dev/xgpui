@@ -21,6 +21,7 @@ use std::{
 pub struct ParleyTextSystem {
     state: Mutex<State>,
     faces: RwLock<FaceRegistry>,
+    preview_faces: Mutex<crate::registry::PreviewFaces>,
     raster: Mutex<GlyphRasterizer>,
     #[cfg(test)]
     raster_calls: std::sync::atomic::AtomicUsize,
@@ -110,6 +111,7 @@ impl ParleyTextSystem {
         Ok(Self {
             state: Mutex::new(state),
             faces: RwLock::new(faces),
+            preview_faces: Mutex::default(),
             raster: Mutex::new(GlyphRasterizer::default()),
             #[cfg(test)]
             raster_calls: std::sync::atomic::AtomicUsize::new(0),
@@ -120,7 +122,18 @@ impl ParleyTextSystem {
     // Clone the immutable face handle under a short read lock; font parsing and
     // raster work must never retain the registry lock or acquire shaping state.
     fn face(&self, id: FontId) -> Result<Arc<crate::RegisteredFace>> {
+        if crate::registry::is_preview_id(id) {
+            return self.preview_faces.lock().unwrap().shared(id);
+        }
         self.faces.read().unwrap().shared(id)
+    }
+
+    fn register(&self, run: &parley::Run<'_, ()>, preview: bool) -> Result<FontId> {
+        if preview {
+            self.preview_faces.lock().unwrap().register(run)
+        } else {
+            self.faces.write().unwrap().register(run)
+        }
     }
 
     /// Replace the rejection diagnostic (default: stderr). Rejections remain
@@ -201,7 +214,7 @@ impl ParleyTextSystem {
         let styles = state.styles(text, runs)?;
         let layout = state.shape(text, size, &styles)?;
         let result = line_layout(&layout, size, |run| {
-            self.faces.write().unwrap().register(run)
+            self.register(run, preview_run(&styles, run.text_range()))
         })?;
         let sink = state.missing_sink.clone();
         let mut missing = Vec::new();
@@ -303,17 +316,15 @@ impl ParleyTextSystem {
         let mut faces = Vec::new();
         let mut seen_faces = HashSet::new();
         let mut face_runs = Vec::new();
-        let mut registry = self.faces.write().unwrap();
         for line in layout.lines() {
             for run in line.runs() {
-                let id = registry.register(&run)?;
+                let id = self.register(&run, preview_run(&styles, run.text_range()))?;
                 face_runs.push((run.text_range(), id));
                 if seen_faces.insert(id) {
                     faces.push(id);
                 }
             }
         }
-        drop(registry);
         face_runs.sort_by_key(|(range, _)| range.start);
         Ok(crate::ParagraphShape::new(
             Arc::from(text),
@@ -324,6 +335,17 @@ impl ParleyTextSystem {
             inline.icons.clone(),
         ))
     }
+}
+
+// Parley may coalesce adjacent styles. A run shared with document text
+// keeps its ordinary lifetime.
+fn preview_run(styles: &[(Font, Range<usize>)], range: Range<usize>) -> bool {
+    let start = styles.partition_point(|(_, style)| style.end <= range.start);
+    let mut intersecting = styles[start..]
+        .iter()
+        .take_while(|(_, style)| style.start < range.end)
+        .peekable();
+    intersecting.peek().is_some() && intersecting.all(|(font, _)| font.variations.is_preview())
 }
 
 /// The primary family, explicit fallbacks, then any emoji families not listed.
@@ -560,6 +582,13 @@ impl State {
 }
 
 impl PlatformTextSystem for ParleyTextSystem {
+    fn is_preview_font(&self, id: FontId) -> bool {
+        crate::registry::is_preview_id(id)
+    }
+    fn preview_descriptor(&self, id: FontId) -> Option<Font> {
+        self.state.lock().unwrap().bindings.get(&id).cloned()
+    }
+
     fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
         // Validate the entire batch before changing the collection or generation.
         let mut validation =
@@ -645,7 +674,8 @@ impl PlatformTextSystem for ParleyTextSystem {
             .next()
             .context("font probe produced no line")?;
         let run = line.runs().next().context("font probe produced no face")?;
-        let resolved = self.faces.write().unwrap().register(&run)?;
+        let preview = descriptor.variations.is_preview();
+        let resolved = self.register(&run, preview)?;
         let id = if let Some(&id) = state
             .aliases
             .get(descriptor)
@@ -653,7 +683,11 @@ impl PlatformTextSystem for ParleyTextSystem {
         {
             id
         } else {
-            let id = self.faces.write().unwrap().alias(resolved)?;
+            let id = if preview {
+                self.preview_faces.lock().unwrap().alias(resolved)?
+            } else {
+                self.faces.write().unwrap().alias(resolved)?
+            };
             state.bindings.insert(id, descriptor.clone());
             state
                 .aliases
@@ -662,7 +696,9 @@ impl PlatformTextSystem for ParleyTextSystem {
                 .insert(resolved, id);
             id
         };
-        state.descriptors.insert(descriptor.clone(), id);
+        if !preview {
+            state.descriptors.insert(descriptor.clone(), id);
+        }
         Ok(id)
     }
 

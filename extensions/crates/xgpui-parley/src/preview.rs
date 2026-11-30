@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 
 /// A preview policy for one fixed font descriptor and one bounded set of
 /// requested instances. Quantization happens before font resolution, so shaping
-/// and rendering see the same coordinates. No font IDs or atlas tiles are evicted.
+/// and rendering see the same coordinates. The backend may reclaim resident preview faces while their IDs remain valid.
 ///
 /// This caps admitted descriptors in this controller only. It is not a global
 /// CPU/GPU memory budget: fallback, glyphs, sizes, caches, and multiple controllers
@@ -57,7 +57,7 @@ impl VariationPreview {
 
     /// Returns a complete preview descriptor. After capacity is reached, already
     /// admitted settings remain usable; new settings return an error without
-    /// resolving a font or evicting anything. The caller can keep its last preview.
+    /// resolving a font. The caller can keep its last preview.
     /// Commit the precise author coordinates separately when editing finishes.
     pub fn font(&mut self, author: &FontVariations) -> Result<Font> {
         let mut settings = Vec::with_capacity(author.settings().len());
@@ -81,7 +81,7 @@ impl VariationPreview {
         );
         self.admitted.insert(settings.clone());
         let mut font = self.base.clone();
-        font.variations = settings;
+        font.variations = settings.into_preview();
         Ok(font)
     }
 

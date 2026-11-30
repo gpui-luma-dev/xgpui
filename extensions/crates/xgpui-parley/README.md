@@ -137,11 +137,10 @@ keys, 32 idle wrappers and 12,288 raster-bounds entries. The quantized cases
 used at most 27 of each descriptor/metric/wrapper resource and 9,828 raster
 bounds. Allow 64 live preview faces per backend text system. Both measured
 backends registered at most 55 faces in quantized cases, including setup.
+The CPU implementations now enforce these limits for descriptors explicitly marked as previews. The tables above report the pre-eviction measurement. The frame diagnostic now checks the CPU limits after every sweep cycle.
 These limits count live preview-owned entries. Ordinary
 document fonts, committed author coordinates and the lightweight records
-needed to resolve a retained font ID have separate lifetimes. The proposed
-limits are targets for the eviction implementation. Current caches can exceed
-them as the user visits new coordinates, glyphs or sizes.
+needed to resolve a retained font ID have separate lifetimes. Parley and CoreText use stable IDs for previews. On a cache miss the backend recreates a face from its original font source and effective variation coordinates. A cache eviction can release the resident face even while a shaped line holds its ID. Each distinct ID still needs an identity record for the lifetime of the text system.
 
 For Metal reclamation, use **56 MiB of incremental allocated texture storage
 per window atlas**, shared by all preview controllers and both texture kinds.
@@ -151,6 +150,11 @@ whole-page allocation above an equivalent scene with previews disabled. Keep
 pages awaiting GPU completion charged until retirement. When the limit would
 be exceeded, defer admission until retirement makes room. The color-texture
 workload and in-flight safety checks belong to the reclamation stage.
+
+**Core API review for #139b (pending).**
+
+- `FontVariations::into_preview()` marks a descriptor for the shared CPU budget. `FontVariations::is_preview()` reads the marker. Existing constructors create ordinary coordinates. Runtime equality and hashing distinguish marked values. The JSON format and schema still contain only the axis map, so deserialization produces ordinary author coordinates. Existing callers require no migration. The core caches and native backend both need to see the marker.
+- `PlatformTextSystem::is_preview_font(id)` lets each backend identify preview-owned requested and shaped IDs. The default returns false. `PlatformTextSystem::preview_descriptor(id)` recovers the original requested descriptor for reverse lookup after a cache eviction. Its default returns `None`. Both are source-compatible default methods. Neither changes serialization or the representation of `FontId`. An extension alone cannot classify IDs inside core metric and raster caches. A backend opting in to preview IDs should implement both methods.
 
 **Core API review for #139 (approved 2026-11-30).** The `test-support` feature gains
 `TextSystem::cache_counts()` and its return type `TextCacheCounts`. The
