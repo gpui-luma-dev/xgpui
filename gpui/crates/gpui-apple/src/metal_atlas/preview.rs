@@ -7,7 +7,7 @@ use gpui::{
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{MTLDevice, MTLResource};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::Arc,
 };
 
@@ -58,10 +58,22 @@ impl PreviewPages {
         self.tiles.remove(params);
     }
 
-    pub(super) fn pin_for_submission(&self) -> Vec<Arc<()>> {
+    pub(super) fn pin_for_submission(&self, scene: &gpui::Scene) -> Vec<Arc<()>> {
+        if self.pages.is_empty() {
+            return Vec::new();
+        }
+        let sampled: HashSet<_> = scene
+            .monochrome_sprites
+            .iter()
+            .map(|s| s.tile)
+            .chain(scene.polychrome_sprites.iter().map(|s| s.tile))
+            .chain(scene.shader_draws.iter().filter_map(|s| s.glyph_mask))
+            .map(|tile| tile.texture_id)
+            .filter(|id| is_preview_page(*id))
+            .collect();
         self.pages
             .iter()
-            .filter(|p| Arc::strong_count(&p.scene) > 1)
+            .filter(|p| sampled.contains(&p.texture.id))
             .map(|p| p.gpu.clone())
             .collect()
     }

@@ -62,8 +62,8 @@ impl MetalAtlas {
         })))
     }
 
-    pub(crate) fn pin_preview_pages(&self) -> Vec<std::sync::Arc<()>> {
-        self.0.lock().backend.preview.pin_for_submission()
+    pub(crate) fn pin_preview_pages(&self, scene: &gpui::Scene) -> Vec<std::sync::Arc<()>> {
+        self.0.lock().backend.preview.pin_for_submission(scene)
     }
 
     /// Returns the GPU texture backing `id`, or `None` once every tile in it

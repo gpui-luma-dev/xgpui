@@ -766,7 +766,7 @@ impl MetalRenderer {
         texture: &metal::TextureRef,
         viewport_size: Size<DevicePixels>,
     ) -> Result<metal::CommandBuffer> {
-        let preview_pages = Cell::new(Some(self.sprite_atlas.pin_preview_pages()));
+        let preview_pages = Cell::new(Some(self.sprite_atlas.pin_preview_pages(scene)));
         if scene.backdrops.is_empty() && scene.layer_boundaries.is_empty() {
             if let Some(effects) = &mut self.backdrops {
                 effects.clear();
@@ -2833,112 +2833,7 @@ fn preview_frame_cache_matrix() -> Result<()> {
 }
 
 #[cfg(all(test, feature = "font-kit"))]
-#[test]
-fn preview_pages_survive_pending_commands_and_rebuild_after_eviction() -> Result<()> {
-    use gpui::{
-        AtlasTile, FontId, GlyphId, PlatformAtlas as _, PreviewAtlasTile, RenderGlyphParams,
-    };
-    let mut renderer = MetalHeadlessRenderer::new()?;
-    let atlas = renderer.renderer.sprite_atlas().clone();
-    let builds = Cell::new(0);
-    let insert = |id, color| {
-        let params = RenderGlyphParams {
-            font_id: FontId(1),
-            glyph_id: GlyphId(id),
-            font_size: gpui::px(32.),
-            scale_factor: 1.,
-            subpixel_variant: Default::default(),
-            is_emoji: color,
-            color_glyph: Default::default(),
-            subpixel_rendering: false,
-            dilation: 0,
-        };
-        atlas.preview_glyph(&params, &mut || {
-            builds.set(builds.get() + 1);
-            let count = 1024 * 1024;
-            let mask = if color {
-                [0, 0, 255, 255].repeat(count)
-            } else {
-                vec![255; count]
-            };
-            Ok((size(DevicePixels(1024), DevicePixels(1024)), mask))
-        })
-    };
-    let resident = |result| match result {
-        PreviewAtlasTile::Resident(tile, Some(pin)) => Ok((tile, pin)),
-        _ => anyhow::bail!("expected resident preview page"),
-    };
-    let scene = |mono: AtlasTile, color: AtlasTile| {
-        let mut scene = Scene::default();
-        let bounds = Bounds::new(
-            point(ScaledPixels(0.), ScaledPixels(0.)),
-            size(ScaledPixels(8.), ScaledPixels(8.)),
-        );
-        scene.insert_primitive(gpui::MonochromeSprite {
-            order: 0,
-            pad: 0,
-            tile: mono,
-            bounds,
-            content_mask: ContentMask { bounds },
-            color: gpui::white(),
-            transformation: Default::default(),
-        });
-        let bounds = Bounds::new(point(ScaledPixels(8.), ScaledPixels(0.)), bounds.size);
-        scene.insert_primitive(gpui::PolychromeSprite {
-            order: 0,
-            pad: 0,
-            tile: color,
-            bounds,
-            content_mask: ContentMask { bounds },
-            grayscale: false.into(),
-            opacity: 1.,
-            corner_radii: Default::default(),
-        });
-        scene.finish();
-        scene
-    };
-    let (mono, mono_pin) = resident(insert(0, false)?)?;
-    let (color, color_pin) = resident(insert(1, true)?)?;
-    let extent = size(DevicePixels(16), DevicePixels(8));
-    let mono_texture =
-        objc2::rc::Weak::from_retained(&atlas.metal_texture(mono.texture_id).unwrap());
-    let color_texture =
-        objc2::rc::Weak::from_retained(&atlas.metal_texture(color.texture_id).unwrap());
-    let mut held = Vec::new();
-    let before = objc2::rc::autoreleasepool(|_| -> Result<_> {
-        let frame = renderer.prepare_validation_frame(&scene(mono, color), extent)?;
-        drop((mono_pin, color_pin));
-        // Protect every other page as a still-replayable scene would. The first
-        // five MiB can become reclaimable only through command completion.
-        for id in 2..17 {
-            held.push(resident(insert(id, id < 14)?)?.1);
-        }
-        let counts = atlas.allocation_counts();
-        assert_eq!(counts[0].1 + counts[1].1, 56 * 1024 * 1024);
-        assert!(matches!(insert(17, true)?, PreviewAtlasTile::Deferred(_)));
-        assert!(mono_texture.load().is_some() && color_texture.load().is_some());
-        frame.command.commit();
-        frame.command.waitUntilCompleted();
-        let image = frame.read_completed_image()?;
-        assert_eq!(image.get_pixel(4, 4).0, [255, 255, 255, 255]);
-        assert_eq!(image.get_pixel(12, 4).0, [255, 0, 0, 255]);
-        Ok(image)
-    })?;
-    let (_, replacement) = resident(insert(17, true)?)?;
-    assert!(atlas.metal_texture(mono.texture_id).is_none());
-    assert!(atlas.metal_texture(color.texture_id).is_none());
-    assert!(mono_texture.load().is_none() && color_texture.load().is_none());
-    drop((held, replacement));
-    let calls = builds.get();
-    let (new_mono, _mono_pin) = resident(insert(0, false)?)?;
-    let (new_color, _color_pin) = resident(insert(1, true)?)?;
-    assert_eq!(builds.get(), calls + 2);
-    let frame = renderer.prepare_validation_frame(&scene(new_mono, new_color), extent)?;
-    frame.command.commit();
-    frame.command.waitUntilCompleted();
-    assert_eq!(frame.read_completed_image()?, before);
-    Ok(())
-}
+mod preview_tests;
 
 /// Owned, unsubmitted native frame for lifecycle validation only.
 #[cfg(any(test, feature = "test-support"))]
