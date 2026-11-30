@@ -1996,8 +1996,34 @@ impl From<RenderImageParams> for AtlasKey {
     }
 }
 
+/// Result of admitting a glyph into a preview atlas.
+pub enum PreviewAtlasTile {
+    /// The scene holds the optional page lease while it can replay this tile.
+    Resident(AtlasTile, Option<Arc<()>>),
+    /// Admission would exceed the budget. These pages can make room after
+    /// retirement. An empty list means another frame cannot help this request.
+    Deferred(Vec<AtlasTextureId>),
+}
+
 #[expect(missing_docs)]
 pub trait PlatformAtlas {
+    /// Admit an explicitly marked preview glyph. The default uses the regular
+    /// glyph cache. Reclaiming backends must pin sampled pages through GPU completion.
+    fn preview_glyph(
+        &self,
+        params: &RenderGlyphParams,
+        build: &mut dyn FnMut() -> Result<(Size<DevicePixels>, Vec<u8>)>,
+    ) -> Result<PreviewAtlasTile> {
+        let tile = self.get_or_insert_with(params.clone().into(), &mut || {
+            let (size, bytes) = build()?;
+            Ok(Some((size, Cow::Owned(bytes))))
+        })?;
+        Ok(match tile {
+            Some(tile) => PreviewAtlasTile::Resident(tile, None),
+            None => PreviewAtlasTile::Deferred(Vec::new()),
+        })
+    }
+
     /// The builder runs with the atlas locked and must not re-enter the same atlas.
     fn get_or_insert_with<'a>(
         &self,

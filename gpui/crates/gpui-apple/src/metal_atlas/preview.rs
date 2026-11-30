@@ -1,0 +1,211 @@
+use super::{AtlasTextureHandle, AtlasUpload, MetalAtlasTexture, page_descriptor, size_to_etagere};
+use anyhow::{Context as _, Result, ensure};
+use gpui::{
+    AtlasTextureId, AtlasTextureKind, AtlasTile, DevicePixels, PreviewAtlasTile, RenderGlyphParams,
+    Size,
+};
+use objc2::runtime::ProtocolObject;
+use objc2_metal::{MTLDevice, MTLResource};
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Arc,
+};
+
+const BUDGET: usize = 56 * 1024 * 1024;
+const PREVIEW_BIT: u32 = 1 << 31;
+
+pub(super) fn is_preview_page(id: AtlasTextureId) -> bool {
+    id.index & PREVIEW_BIT != 0
+}
+
+struct Page {
+    texture: MetalAtlasTexture,
+    scene: Arc<()>,
+    gpu: Arc<()>,
+    keys: Vec<RenderGlyphParams>,
+    bytes: usize,
+}
+
+impl Page {
+    fn idle(&self) -> bool {
+        Arc::strong_count(&self.scene) == 1 && Arc::strong_count(&self.gpu) == 1
+    }
+}
+
+#[derive(Default)]
+pub(super) struct PreviewPages {
+    pages: VecDeque<Page>,
+    tiles: HashMap<RenderGlyphParams, AtlasTile>,
+    allocated: usize,
+    next_id: u32,
+}
+
+impl PreviewPages {
+    pub(super) fn texture(&self, id: AtlasTextureId) -> Option<&MetalAtlasTexture> {
+        self.pages
+            .iter()
+            .find(|p| p.texture.id == id)
+            .map(|p| &p.texture)
+    }
+
+    #[cfg(all(test, feature = "font-kit"))]
+    pub(super) fn textures(&self) -> impl Iterator<Item = &MetalAtlasTexture> {
+        self.pages.iter().map(|p| &p.texture)
+    }
+
+    pub(super) fn forget(&mut self, params: &RenderGlyphParams) {
+        // The allocation remains occupied until its entire page retires.
+        self.tiles.remove(params);
+    }
+
+    pub(super) fn pin_for_submission(&self) -> Vec<Arc<()>> {
+        self.pages
+            .iter()
+            .filter(|p| Arc::strong_count(&p.scene) > 1)
+            .map(|p| p.gpu.clone())
+            .collect()
+    }
+
+    pub(super) fn glyph(
+        &mut self,
+        device: &ProtocolObject<dyn MTLDevice>,
+        shared: bool,
+        params: &RenderGlyphParams,
+        build: &mut dyn FnMut() -> Result<(Size<DevicePixels>, Vec<u8>)>,
+    ) -> Result<PreviewAtlasTile> {
+        if let Some(&tile) = self.tiles.get(params) {
+            let page = self
+                .pages
+                .iter()
+                .find(|p| p.texture.id == tile.texture_id)
+                .context("preview tile lost its atlas page")?;
+            return Ok(PreviewAtlasTile::Resident(tile, Some(page.scene.clone())));
+        }
+        let (size, bytes) = build()?;
+        ensure!(
+            !params.subpixel_rendering,
+            "Metal preview glyphs require grayscale or color coverage"
+        );
+        let kind = if params.is_emoji {
+            AtlasTextureKind::Polychrome
+        } else {
+            AtlasTextureKind::Monochrome
+        };
+        let upload = AtlasUpload::new(kind, size, &bytes)?;
+        for page in self.pages.iter_mut().rev() {
+            // Managed and shared textures both stay read-only while commands sample them.
+            if page.texture.id.kind == kind
+                && Arc::strong_count(&page.gpu) == 1
+                && let Some(tile) = page.texture.allocate(size)
+            {
+                return Self::upload(&mut self.tiles, page, tile, params, &upload);
+            }
+        }
+        if size.width.0 > 16384 || size.height.0 > 16384 {
+            return Ok(PreviewAtlasTile::Deferred(Vec::new()));
+        }
+        let descriptor = page_descriptor(size, kind, shared);
+        let required = device
+            .heapTextureSizeAndAlignWithDescriptor(&descriptor)
+            .size
+            .max(descriptor.width() * descriptor.height() * if params.is_emoji { 4 } else { 1 });
+        if let Some(blocked) = self.make_room(required) {
+            return Ok(PreviewAtlasTile::Deferred(blocked));
+        }
+        let texture = device
+            .newTextureWithDescriptor(&descriptor)
+            .context("allocating preview atlas texture")?;
+        let actual = texture.allocatedSize();
+        if actual > required
+            && let Some(blocked) = self.make_room(actual)
+        {
+            return Ok(PreviewAtlasTile::Deferred(blocked));
+        }
+        ensure!(
+            self.next_id < PREVIEW_BIT,
+            "preview atlas exhausted texture IDs"
+        );
+        let id = AtlasTextureId {
+            index: PREVIEW_BIT | self.next_id,
+            kind,
+        };
+        self.next_id += 1;
+        let extent = Size {
+            width: DevicePixels(descriptor.width() as i32),
+            height: DevicePixels(descriptor.height() as i32),
+        };
+        let mut page = Page {
+            texture: MetalAtlasTexture {
+                id,
+                allocator: etagere::BucketedAtlasAllocator::new(size_to_etagere(extent)),
+                metal_texture: AtlasTextureHandle(texture),
+                live_atlas_keys: 0,
+            },
+            scene: Arc::new(()),
+            gpu: Arc::new(()),
+            keys: Vec::new(),
+            bytes: actual,
+        };
+        let tile = page
+            .texture
+            .allocate(size)
+            .context("allocating first preview glyph on page")?;
+        let result = Self::upload(&mut self.tiles, &mut page, tile, params, &upload)?;
+        self.allocated += actual;
+        self.pages.push_back(page);
+        Ok(result)
+    }
+
+    fn upload(
+        tiles: &mut HashMap<RenderGlyphParams, AtlasTile>,
+        page: &mut Page,
+        tile: AtlasTile,
+        params: &RenderGlyphParams,
+        upload: &AtlasUpload<'_>,
+    ) -> Result<PreviewAtlasTile> {
+        page.texture.upload(tile.bounds.origin, upload)?;
+        page.keys.push(params.clone());
+        tiles.insert(params.clone(), tile);
+        Ok(PreviewAtlasTile::Resident(tile, Some(page.scene.clone())))
+    }
+
+    fn make_room(&mut self, required: usize) -> Option<Vec<AtlasTextureId>> {
+        if required > BUDGET {
+            return Some(Vec::new());
+        }
+        let limit = BUDGET - required;
+        if self.allocated <= limit {
+            return None;
+        }
+        let held: usize = self
+            .pages
+            .iter()
+            .filter(|p| !p.idle())
+            .map(|p| p.bytes)
+            .sum();
+        if held > limit {
+            return Some(
+                self.pages
+                    .iter()
+                    .filter(|p| !p.idle())
+                    .map(|p| p.texture.id)
+                    .collect(),
+            );
+        }
+        while self.allocated > limit {
+            let index = self.pages.iter().position(Page::idle).unwrap();
+            let page = self.pages.remove(index).unwrap();
+            for key in &page.keys {
+                if self
+                    .tiles
+                    .get(key)
+                    .is_some_and(|tile| tile.texture_id == page.texture.id)
+                {
+                    self.tiles.remove(key);
+                }
+            }
+            self.allocated -= page.bytes;
+        }
+        None
+    }
+}

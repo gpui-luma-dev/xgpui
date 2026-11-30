@@ -985,13 +985,17 @@ fn preview_frame_cache_matrix() -> Result<()> {
     preview_frames::each_case(|case| {
         let backend = Arc::new(ParleyTextSystem::new(fonts(), "IBM Plex Sans")?);
         let app = gpui::HeadlessAppContext::new(backend.clone());
-        case.measure(app, || {
-            let descriptors = backend.state.lock().unwrap().descriptors.len();
-            let faces = backend.faces.read().unwrap().faces_count_for_tests();
-            let (live, ids, sources) = backend.preview_faces.lock().unwrap().counts();
-            assert!((1..=64).contains(&live));
-            (descriptors, faces, live, ids, sources)
-        })
+        case.measure(
+            app,
+            || {
+                let descriptors = backend.state.lock().unwrap().descriptors.len();
+                let faces = backend.faces.read().unwrap().faces_count_for_tests();
+                let (live, ids, sources) = backend.preview_faces.lock().unwrap().counts();
+                assert!((1..=64).contains(&live));
+                (descriptors, faces, live, ids, sources)
+            },
+            |counts| *counts,
+        )
     })
 }
 

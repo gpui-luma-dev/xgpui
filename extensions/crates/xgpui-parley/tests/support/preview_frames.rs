@@ -82,10 +82,11 @@ impl Case {
         Ok(descriptors)
     }
 
-    pub fn measure<T: Debug + Eq>(
+    pub fn measure<T: Debug, S: Debug + Eq>(
         self,
         mut app: HeadlessAppContext,
         mut backend_counts: impl FnMut() -> T,
+        stable_counts: impl Fn(&T) -> S,
     ) -> Result<()> {
         let descriptors = self.descriptors()?;
         let handle = app.open_window(size(px(800.), px(200.)), |window, cx| {
@@ -135,7 +136,7 @@ impl Case {
                 micros(95),
                 micros(99)
             );
-            let counts = (core, backend);
+            let counts = (core, stable_counts(&backend));
             if let Some(prior) = &previous {
                 assert_eq!(&counts, prior, "repeating a sweep grew the caches");
             }

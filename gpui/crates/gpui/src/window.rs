@@ -3874,7 +3874,7 @@ impl Window {
         // This ensures that multiple test Apps have isolated arenas.
         let arena_scope = ElementArenaScope::enter(&cx.element_arena);
 
-        if self.platform_window.prepare_frame() {
+        if self.platform_window.prepare_frame() || self.rendered_frame.scene.deferred_preview {
             self.refresh();
         }
         self.invalidate_entities();
@@ -4003,7 +4003,14 @@ impl Window {
         // panel). `Window::focus` suppresses `refresh` while a draw is in progress, so
         // schedule another frame here to render the new focus state and dispatch the
         // resulting focus events.
-        if self.focus != focus_before_listeners {
+        if self.focus != focus_before_listeners
+            || self
+                .rendered_frame
+                .scene
+                .blocked_preview_pages
+                .iter()
+                .any(|id| !self.rendered_frame.scene.preview_pages.contains_key(id))
+        {
             self.refresh();
         }
         self.needs_present.set(true);
@@ -5372,13 +5379,9 @@ impl Window {
 
         let raster_bounds = self.text_system().raster_bounds(&params)?;
         if !raster_bounds.is_zero() {
-            let tile = self
-                .sprite_atlas
-                .get_or_insert_with(params.clone().into(), &mut || {
-                    let (size, bytes) = self.text_system().rasterize_glyph(&params)?;
-                    Ok(Some((size, Cow::Owned(bytes))))
-                })?
-                .expect("Callback above only errors or returns Some");
+            let Some(tile) = self.glyph_tile(&params)? else {
+                return Ok(());
+            };
             let bounds = Bounds {
                 origin: integer_origin + raster_bounds.origin.map(Into::into),
                 size: tile.bounds.size.map(Into::into),
@@ -5423,6 +5426,35 @@ impl Window {
             }
         }
         Ok(())
+    }
+
+    fn glyph_tile(&mut self, params: &RenderGlyphParams) -> Result<Option<AtlasTile>> {
+        let text = self.text_system();
+        if !text.is_preview_font(params.font_id) {
+            return self
+                .sprite_atlas
+                .get_or_insert_with(params.clone().into(), &mut || {
+                    let (size, bytes) = text.rasterize_glyph(params)?;
+                    Ok(Some((size, Cow::Owned(bytes))))
+                });
+        }
+        let result = self
+            .sprite_atlas
+            .preview_glyph(params, &mut || text.rasterize_glyph(params))?;
+        let scene = &mut self.next_frame.scene;
+        match result {
+            crate::PreviewAtlasTile::Resident(tile, lease) => {
+                if let Some(lease) = lease {
+                    scene.preview_pages.insert(tile.texture_id, lease);
+                }
+                Ok(Some(tile))
+            }
+            crate::PreviewAtlasTile::Deferred(pages) => {
+                scene.deferred_preview = true;
+                scene.blocked_preview_pages.extend(pages);
+                Ok(None)
+            }
+        }
     }
 
     fn should_use_subpixel_rendering(&self, font_id: FontId, font_size: Pixels) -> bool {
@@ -5506,13 +5538,9 @@ impl Window {
 
         let raster_bounds = self.text_system().raster_bounds(&params)?;
         if !raster_bounds.is_zero() {
-            let tile = self
-                .sprite_atlas
-                .get_or_insert_with(params.clone().into(), &mut || {
-                    let (size, bytes) = self.text_system().rasterize_glyph(&params)?;
-                    Ok(Some((size, Cow::Owned(bytes))))
-                })?
-                .expect("Callback above only errors or returns Some");
+            let Some(tile) = self.glyph_tile(&params)? else {
+                return Ok(());
+            };
 
             let bounds = Bounds {
                 origin: integer_origin + raster_bounds.origin.map(Into::into),
