@@ -335,6 +335,7 @@ views = [
   { name = "run-styles", title = "Language and font size within a paragraph", args = ["--workload", "run-styles"] },
   { name = "inline-icons", title = "Passive inline icons, wrapping and copy", args = ["--workload", "inline-icons"] },
   { name = "inline-badges", title = "Passive text badges, wrapping and copy", args = ["--workload", "inline-badges"] },
+  { name = "color-glyphs", title = "Color glyph palettes and text foreground", args = ["--workload", "color-glyphs"] },
   { name = "inline-chips", title = "Interactive inline chips, keyboard activation and drag selection", args = ["--workload", "inline-chips"] },
   { name = "bidi", title = "Right-to-left and GPUI paragraphs, native and Parley", args = ["--workload", "bidi"] },
   { name = "provider-selection", title = "Select and copy provider-backed plain text", args = ["--workload", "bidi", "--backend", "parley"] },

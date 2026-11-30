@@ -3,6 +3,7 @@ use xgpui_ext_lab::{LabApp, LabWindowTitle};
 mod alignment;
 mod axes;
 mod bidi;
+mod color_glyphs;
 #[cfg(test)]
 mod editing_tests;
 mod inline_badges;
@@ -53,6 +54,8 @@ enum Workload {
     InlineBadges,
     /// Interactive text badges with pointer and keyboard activation.
     InlineChips,
+    /// Compare CPAL palettes and styled COLR foregrounds.
+    ColorGlyphs,
     /// Right-to-left labels, styled runs and GPUI paragraphs; same code on both backends.
     Bidi,
     /// Localization QA: one screen in several locales, checked after layout (#355).
@@ -98,6 +101,9 @@ struct Lab {
 }
 impl Render for Lab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.workload == Workload::ColorGlyphs {
+            return color_glyphs::demo(window, cx);
+        }
         if self.workload == Workload::InlineChips {
             return inline_chips::demo(window, cx);
         }
@@ -200,6 +206,7 @@ fn main() -> Result<()> {
             | Workload::InlineIcons
             | Workload::InlineBadges
             | Workload::InlineChips
+            | Workload::ColorGlyphs
     ) {
         ensure!(
             options.backend != Backend::Native,
@@ -271,6 +278,12 @@ fn main() -> Result<()> {
                         .collection
                         .register_fonts(parley::fontique::Blob::new(Arc::new(data.to_vec())), None);
                 }
+            }
+            if options.workload == Workload::ColorGlyphs {
+                fonts.collection.register_fonts(
+                    parley::fontique::Blob::new(Arc::new(color_glyphs::FONT.to_vec())),
+                    None,
+                );
             }
             let parley = Arc::new(ParleyTextSystem::new(fonts, "IBM Plex Sans")?);
             parley_backend = Some(parley.clone());
@@ -416,6 +429,7 @@ fn main() -> Result<()> {
                 | Workload::InlineIcons
                 | Workload::InlineBadges
                 | Workload::InlineChips
+                | Workload::ColorGlyphs
         );
         if standalone_demo {
             xgpui_parley::typeset::install(
@@ -462,6 +476,8 @@ fn main() -> Result<()> {
                     window.set_lab_title("Text Lab - Inline badges");
                 } else if options.workload == Workload::InlineChips {
                     window.set_lab_title("Text Lab - Inline chips");
+                } else if options.workload == Workload::ColorGlyphs {
+                    window.set_lab_title("Text Lab - Color glyphs");
                 } else {
                     window.set_lab_title(&format!("Text Lab - {name}"));
                 }
@@ -549,6 +565,7 @@ fn launch_pair(options: &Options) -> Result<()> {
                 Workload::InlineIcons => "inline-icons",
                 Workload::InlineBadges => "inline-badges",
                 Workload::InlineChips => "inline-chips",
+                Workload::ColorGlyphs => "color-glyphs",
                 Workload::Bidi => "bidi",
                 Workload::L10n => "l10n",
             },

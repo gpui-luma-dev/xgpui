@@ -5,6 +5,7 @@ pub(crate) const PLEX: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../../gpui/crates/gpui/assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf"
 ));
+pub(crate) const COLR: &[u8] = include_bytes!("../tests/fonts/test_glyphs-glyf_colr_1.ttf");
 pub(crate) const INTER: &[u8] = include_bytes!("../tests/fonts/InterVariable.ttf");
 
 /// The test fonts only, never the machine's installed fonts. `FontContext::new()` discovers

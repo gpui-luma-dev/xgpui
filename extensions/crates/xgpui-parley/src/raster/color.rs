@@ -48,6 +48,7 @@ impl<'a> ColorProbe<'a> {
 }
 
 /// A rendered color glyph: device-pixel origin and BGRA straight-alpha pixels.
+#[derive(Default)]
 pub(crate) struct ColorRaster {
     pub left: i32,
     pub top: i32,
@@ -63,9 +64,10 @@ pub(crate) fn render(
     coords: &[NormalizedCoord],
     glyph: u32,
     ppem: f32,
+    style: gpui::ColorGlyphStyle,
 ) -> Result<Option<ColorRaster>> {
     let glyph = GlyphId::new(glyph);
-    if let Some(raster) = render_colr(font, coords, glyph, ppem)? {
+    if let Some(raster) = render_colr(font, coords, glyph, ppem, style)? {
         return Ok(Some(raster));
     }
     render_bitmap(font, glyph, ppem)
@@ -125,6 +127,7 @@ fn render_colr(
     coords: &[NormalizedCoord],
     glyph: GlyphId,
     ppem: f32,
+    style: gpui::ColorGlyphStyle,
 ) -> Result<Option<ColorRaster>> {
     let Some(color_glyph) = font.color_glyphs().get(glyph) else {
         return Ok(None);
@@ -155,9 +158,10 @@ fn render_colr(
     let Some(target) = canvas(x1.ceil() - x0, y1.ceil() - y0)? else {
         return Ok(None);
     };
-    let palette: Vec<Color> = font
-        .color_palettes()
-        .get(0)
+    let palettes = font.color_palettes();
+    let palette: Vec<Color> = palettes
+        .get(style.palette)
+        .or_else(|| palettes.get(0))
         .map(|palette| {
             palette
                 .colors()
@@ -166,7 +170,9 @@ fn render_colr(
                 .collect()
         })
         .unwrap_or_default();
+    let [r, g, b, a] = style.foreground;
     let mut painter = Painter {
+        foreground: Color::from_rgba8(r, g, b, a),
         font,
         location,
         palette,
@@ -182,7 +188,10 @@ fn render_colr(
         .layers
         .pop()
         .context("color glyph layers unbalanced")?;
-    Ok(trim(&target, x0 as i32, y0 as i32))
+    // A fully transparent foreground is a valid, empty COLR glyph.
+    Ok(Some(
+        trim(&target, x0 as i32, y0 as i32).unwrap_or_default(),
+    ))
 }
 
 fn canvas(width: f32, height: f32) -> Result<Option<Pixmap>> {
@@ -244,6 +253,7 @@ struct Painter<'a, 'f> {
     font: &'f FontRef<'a>,
     location: LocationRef<'f>,
     palette: Vec<Color>,
+    foreground: Color,
     transforms: Vec<Transform>,
     clips: Vec<Option<Mask>>,
     layers: Vec<Pixmap>,
@@ -260,12 +270,14 @@ impl Painter<'_, '_> {
     }
 
     fn color(&self, palette_index: u16, alpha: f32) -> Color {
-        // 0xFFFF is the text foreground color; emoji sprites have none, so use black.
-        let mut color = self
-            .palette
-            .get(palette_index as usize)
-            .copied()
-            .unwrap_or(Color::BLACK);
+        let mut color = if palette_index == 0xffff {
+            self.foreground
+        } else {
+            self.palette
+                .get(palette_index as usize)
+                .copied()
+                .unwrap_or(Color::BLACK)
+        };
         color.apply_opacity(alpha.clamp(0.0, 1.0));
         color
     }

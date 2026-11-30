@@ -325,6 +325,7 @@ fn spatial_text_uses_the_same_color_field_and_existing_atlas() {
                     subpixel_variant: point(0, 0),
                     scale_factor: 1.,
                     is_emoji: false,
+                    color_glyph: Default::default(),
                     subpixel_rendering: false,
                     dilation: 0,
                 }),
