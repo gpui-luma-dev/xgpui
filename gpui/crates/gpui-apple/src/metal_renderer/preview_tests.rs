@@ -23,13 +23,14 @@ fn preview_pages_survive_pending_commands_and_rebuild_after_eviction() -> Result
         };
         atlas.preview_glyph(&params, &mut || {
             builds.set(builds.get() + 1);
-            let count = 1024 * 1024;
+            let width = if matches!(id, 0 | 256) { 512 } else { 1024 };
+            let count = width * 1024;
             let mask = if color {
                 [0, 0, 255, 255].repeat(count)
             } else {
                 vec![255; count]
             };
-            Ok((size(DevicePixels(1024), DevicePixels(1024)), mask))
+            Ok((size(DevicePixels(width as i32), DevicePixels(1024)), mask))
         })
     };
     let resident = |result| match result {
@@ -78,12 +79,24 @@ fn preview_pages_survive_pending_commands_and_rebuild_after_eviction() -> Result
         drop((mono_pin, color_pin));
         // Protect every other page as a still-replayable scene would. The first
         // five MiB can become reclaimable only through command completion.
-        for id in 2..17 {
-            held.push(resident(insert(id, id < 14)?)?.1);
+        for (color, base) in [(true, 32), (false, 128)] {
+            for id in base..base + 64 {
+                match insert(id, color)? {
+                    PreviewAtlasTile::Resident(_, Some(pin)) => held.push(pin),
+                    PreviewAtlasTile::Deferred(_) => break,
+                    _ => anyhow::bail!("unexpected admission for a full page"),
+                }
+            }
         }
         let counts = atlas.allocation_counts();
-        assert_eq!(counts[0].1 + counts[1].1, 56 * 1024 * 1024);
+        let allocated = counts[0].1 + counts[1].1;
+        assert!(allocated <= 56 * 1024 * 1024);
+        assert!(allocated + counts[0].1 / counts[0].0 > 56 * 1024 * 1024);
         assert!(matches!(insert(17, true)?, PreviewAtlasTile::Deferred(_)));
+        assert!(matches!(
+            insert(256, false)?,
+            PreviewAtlasTile::RetryAfterGpuRead
+        ));
         assert!(mono_texture.load().is_some() && color_texture.load().is_some());
         frame.command.commit();
         frame.command.waitUntilCompleted();
@@ -92,6 +105,9 @@ fn preview_pages_survive_pending_commands_and_rebuild_after_eviction() -> Result
         assert_eq!(image.get_pixel(12, 4).0, [255, 0, 0, 255]);
         Ok(image)
     })?;
+    let (extra, pin) = resident(insert(256, false)?)?;
+    assert_eq!(extra.texture_id, mono.texture_id);
+    drop(pin);
     let (_, replacement) = resident(insert(17, true)?)?;
     assert!(atlas.metal_texture(mono.texture_id).is_none());
     assert!(atlas.metal_texture(color.texture_id).is_none());
@@ -167,7 +183,7 @@ fn retained_shaped_line_repaints_after_its_page_is_reclaimed() -> Result<()> {
                 &[TextRun {
                     len: 5,
                     font,
-                    color: gpui::black(),
+                    color: gpui::rgb(0xf44080).into(),
                     ..Default::default()
                 }],
                 None,
@@ -191,7 +207,7 @@ fn retained_shaped_line_repaints_after_its_page_is_reclaimed() -> Result<()> {
     assert_eq!(draw(Some(committed.clone()))?, before);
     assert_eq!(atlas.allocation_counts()[0].0, 2);
 
-    for id in 0..14 {
+    for id in 0..56 {
         let key = RenderGlyphParams {
             font_id: gpui::FontId(0),
             glyph_id: gpui::GlyphId(id),
@@ -210,13 +226,17 @@ fn retained_shaped_line_repaints_after_its_page_is_reclaimed() -> Result<()> {
             ))
         })?;
         assert!(matches!(tile, gpui::PreviewAtlasTile::Resident(..)));
+        if atlas.allocation_counts()[0].0 == 1 {
+            break;
+        }
     }
     let counts = atlas.allocation_counts();
     assert_eq!(
         counts[0].0, 1,
         "only the committed font's ordinary page remains"
     );
-    assert_eq!(counts[1].1, 56 * 1024 * 1024);
+    assert!(counts[1].1 <= 56 * 1024 * 1024);
+    assert!(counts[1].1 + counts[1].1 / counts[1].0 > 56 * 1024 * 1024);
     assert_eq!(draw(Some(preview))?, before);
     assert_eq!(atlas.allocation_counts()[0].0, 2);
     assert_eq!(draw(Some(committed))?, before);

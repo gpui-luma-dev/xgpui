@@ -122,7 +122,7 @@ impl PreviewPages {
             .size
             .max(descriptor.width() * descriptor.height() * if params.is_emoji { 4 } else { 1 });
         if let Some(blocked) = self.make_room(required) {
-            return Ok(PreviewAtlasTile::Deferred(blocked));
+            return Ok(self.deferred_upload(blocked, kind, size));
         }
         let texture = device
             .newTextureWithDescriptor(&descriptor)
@@ -131,7 +131,7 @@ impl PreviewPages {
         if actual > required
             && let Some(blocked) = self.make_room(actual)
         {
-            return Ok(PreviewAtlasTile::Deferred(blocked));
+            return Ok(self.deferred_upload(blocked, kind, size));
         }
         ensure!(
             self.next_id < PREVIEW_BIT,
@@ -168,6 +168,26 @@ impl PreviewPages {
         Ok(result)
     }
 
+    fn deferred_upload(
+        &self,
+        blocked: Vec<AtlasTextureId>,
+        kind: AtlasTextureKind,
+        size: Size<DevicePixels>,
+    ) -> PreviewAtlasTile {
+        // A retained scene can keep this page alive indefinitely. Its unused
+        // space becomes writable as soon as the command sampling it completes.
+        let size = size_to_etagere(size);
+        if self.pages.iter().any(|page| {
+            page.texture.id.kind == kind
+                && page.texture.allocator.free_space() >= size.area()
+                && page.texture.allocator.clone().allocate(size).is_some()
+        }) {
+            PreviewAtlasTile::RetryAfterGpuRead
+        } else {
+            PreviewAtlasTile::Deferred(blocked)
+        }
+    }
+
     fn upload(
         tiles: &mut HashMap<RenderGlyphParams, AtlasTile>,
         page: &mut Page,
@@ -189,23 +209,12 @@ impl PreviewPages {
         if self.allocated <= limit {
             return None;
         }
-        let held: usize = self
-            .pages
-            .iter()
-            .filter(|p| !p.idle())
-            .map(|p| p.bytes)
-            .sum();
-        if held > limit {
-            return Some(
-                self.pages
-                    .iter()
-                    .filter(|p| !p.idle())
-                    .map(|p| p.texture.id)
-                    .collect(),
-            );
-        }
         while self.allocated > limit {
-            let index = self.pages.iter().position(Page::idle).unwrap();
+            let Some(index) = self.pages.iter().position(Page::idle) else {
+                // The remaining pages were all protected during this scan. A
+                // completion racing with it still leaves a page to retry.
+                return Some(self.pages.iter().map(|p| p.texture.id).collect());
+            };
             let page = self.pages.remove(index).unwrap();
             for key in &page.keys {
                 if self

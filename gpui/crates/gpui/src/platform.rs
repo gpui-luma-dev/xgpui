@@ -2003,6 +2003,8 @@ pub enum PreviewAtlasTile {
     /// Admission would exceed the budget. These pages can make room after
     /// retirement. An empty list means another frame cannot help this request.
     Deferred(Vec<AtlasTextureId>),
+    /// A page already has space, but a pending GPU read temporarily prevents uploading.
+    RetryAfterGpuRead,
 }
 
 #[expect(missing_docs)]

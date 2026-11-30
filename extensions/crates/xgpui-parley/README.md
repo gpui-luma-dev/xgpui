@@ -168,7 +168,9 @@ The largest quantized case used 45 MiB. The extra 11 MiB allows about 24%
 headroom for packing and variation in glyph coverage. Measure the change in
 whole-page allocation above an equivalent scene with previews disabled. Keep
 pages awaiting GPU completion charged until retirement. When the limit would
-be exceeded, defer admission until retirement makes room. Metal stores preview glyphs in dedicated monochrome and color pages. Each scene
+be exceeded, defer admission until retirement makes room.
+
+Metal stores preview glyphs in dedicated monochrome and color pages. Each scene
 holds its pages through paint replay. Metal also holds them through command
 completion and skips uploads to pages with pending reads. Under pressure the
 atlas releases the oldest idle pages. A subsequent paint of an evicted glyph
@@ -182,7 +184,8 @@ have their existing lifetime.
   window painting to the platform atlas. Its default uses the existing glyph
   cache. Existing backends require no migration.
 - `PreviewAtlasTile` reports a resident tile with an optional scene lifetime
-  token, or the pages whose retirement can unblock a deferred glyph. It adds
+  token, the pages whose retirement can unblock a deferred glyph, or a pending
+  GPU read that currently prevents an upload into available space. It adds
   no fields to the GPU sprite or tile layouts.
 
 Both additions are source-compatible and have no serialized representation.

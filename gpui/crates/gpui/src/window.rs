@@ -4004,6 +4004,7 @@ impl Window {
         // schedule another frame here to render the new focus state and dispatch the
         // resulting focus events.
         if self.focus != focus_before_listeners
+            || self.rendered_frame.scene.retry_preview_upload
             || self
                 .rendered_frame
                 .scene
@@ -5448,6 +5449,11 @@ impl Window {
                     scene.preview_pages.insert(tile.texture_id, lease);
                 }
                 Ok(Some(tile))
+            }
+            crate::PreviewAtlasTile::RetryAfterGpuRead => {
+                scene.deferred_preview = true;
+                scene.retry_preview_upload = true;
+                Ok(None)
             }
             crate::PreviewAtlasTile::Deferred(pages) => {
                 scene.deferred_preview = true;

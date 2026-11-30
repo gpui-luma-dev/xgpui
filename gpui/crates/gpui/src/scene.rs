@@ -85,6 +85,7 @@ impl From<bool> for PaddedBool32 {
 pub struct Scene {
     pub(crate) preview_pages: collections::FxHashMap<AtlasTextureId, Arc<()>>,
     pub(crate) deferred_preview: bool,
+    pub(crate) retry_preview_upload: bool,
     pub(crate) blocked_preview_pages: collections::FxHashSet<AtlasTextureId>,
     pub(crate) paint_operations: Vec<PaintOperation>,
     primitive_bounds: BoundsTree<ScaledPixels>,
@@ -113,6 +114,7 @@ impl Scene {
     pub fn clear(&mut self) {
         self.preview_pages.clear();
         self.deferred_preview = false;
+        self.retry_preview_upload = false;
         self.blocked_preview_pages.clear();
         self.paint_operations.clear();
         self.sprite_animations.clear();
