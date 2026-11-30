@@ -187,7 +187,7 @@ both texture kinds through pending commands and identical pixels when a
 retained `ShapedLine` repainted after eviction.
 [Native Metal regressions and 144 measurements](https://github.com/gpui-luma-dev/xgpui/actions/runs/46435931783).
 
-**Core API review for #139c (pending).**
+**Core API review for #139c (approved 2026-11-30).**
 
 - `PlatformAtlas::preview_glyph` passes the preview policy and raster builder from
   window painting to the platform atlas. Its default uses the existing glyph
@@ -201,9 +201,9 @@ Both additions are source-compatible and have no serialized representation.
 An extension cannot transfer page ownership across core scene replay and
 native command submission.
 
-**Core API review for #139b (pending).**
+**Core API review for #139b (approved 2026-11-30).**
 
-| Proposed API | Purpose and ownership |
+| Approved API | Purpose and ownership |
 | --- | --- |
 | `FontVariations::into_preview()` | A controller marks coordinates so GPUI and the native backend can apply the shared preview budget. Existing constructors produce ordinary settings. |
 | `FontVariations::is_preview()` | Core and backend code read the same marker during descriptor resolution and shaping. |
