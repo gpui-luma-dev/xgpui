@@ -16,3 +16,11 @@ paragraph tests, without host font discovery.
 revision `8b0a1d0f5983c89bc2b93f1b5fb55f9e252744b5`; accompanying license: `RobotoFlex-OFL.txt` (SIL OFL 1.1).
 SHA-256: `9b523f7d82593df0107173849ebb8c817471a1df4b4fb2c3cbf40cfd810c8281`.
 It supplies real negative `slnt`, `wdth`, `wght`, and `opsz` fixtures.
+
+`test_glyphs-glyf_colr_1.ttf` is the unmodified COLRv1 Static Test Glyphs font
+from [googlefonts/color-fonts](https://github.com/googlefonts/color-fonts/blob/e830e042b0e93fd5b0197a7fe9f0398f6d87f467/fonts/test_glyphs-glyf_colr_1.ttf).
+The accompanying Apache 2.0 license is in `color-fonts-LICENSE`.
+SHA-256: `8aa611b1ca97044ac6f13dc982fde29256612f0a5acc6ef47ca541a7a5b99b28`.
+The raster tests use U+F0503 (`radial_contained_gradient_extend_mode_pad`)
+and U+F0201 (`sweep_60_300_pad_narrow`). Their expected colors and positions
+come from the [upstream glyph definitions](https://github.com/googlefonts/color-fonts/blob/e830e042b0e93fd5b0197a7fe9f0398f6d87f467/config/test_glyphs-glyf_colr_1.py).

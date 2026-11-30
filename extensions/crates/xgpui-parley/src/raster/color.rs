@@ -425,13 +425,16 @@ impl ColorPainter for Painter<'_, '_> {
                 color_stops,
                 extend,
             } => gradient_or_solid(self, color_stops, |stops| {
+                // Skrifa supplies clockwise angles but a y-up center. Give
+                // the shader a y-down coordinate system before mapping it
+                // through the current font-to-device transform.
                 SweepGradient::new(
-                    point(c0),
+                    Point::from_xy(c0.x, -c0.y),
                     start_angle,
                     end_angle,
                     stops,
                     spread(extend),
-                    transform,
+                    transform.pre_scale(1.0, -1.0),
                 )
             }),
         };
