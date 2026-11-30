@@ -57,6 +57,109 @@ quantizes before resolution and limits admitted descriptors without evicting
 resources. See the [font-controls guide](https://xgpui.dev/font-controls.html)
 for styling, fallback, backend support and migration.
 
+### Measuring variation previews
+
+Run the headless CPU sweep from the repository root:
+
+```sh
+cargo test --locked --config .cargo/validation.toml --release -p xgpui-parley --lib multi_axis_sweep_baseline -- --ignored --nocapture
+```
+
+Each case starts with a fresh Parley backend and the bundled Roboto Flex font.
+It visits 256 weight, width and slant combinations three times, using either
+precise coordinates or the preview controller. The matrix covers a short Latin
+specimen and a multilingual paragraph shaped as one line, sizes 14/28/48 px,
+scale factors 1/2, and either integer origins or all four horizontal subpixel
+placements. The four-placement case deliberately exercises every mask variant
+for each glyph in a single update.
+
+Each output row covers one cycle. CPU p50/p95/p99 measure one descriptor
+selection, line shape, raster-key lookup and generation of any new masks.
+The harness remembers keys and discards the generated pixels. Mask bytes
+therefore measure cumulative raster output. Window layout, presentation,
+GPUI cache allocations and GPU memory require separate measurements.
+
+For the 48 px paragraph at 2× with all four placements, one Windows release
+run (Ryzen 7 255, rustc 1.100.0) measured:
+
+| Coordinates | Backend descriptors | Registered faces | Raster keys | Generated mask bytes | First-cycle CPU p95 | Third-cycle CPU p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Precise | 257 | 515 | 93,184 | 291,909,171 | 8.29 ms | 0.16 ms |
+| Quantized | 28 | 57 | 9,828 | 32,283,676 | 7.30 ms | 0.17 ms |
+
+Counts include setup entries. All 48 cases repeated their first-cycle counts
+on cycles two and three. These figures characterize repeated coordinates;
+long-lived sessions visiting new coordinates and frame-safe reclamation
+remain part of [issue #139](https://github.com/gpui-luma-dev/xgpui/issues/139).
+
+#### GPUI draw and cache measurements
+
+The companion `preview_frame_cache_matrix` diagnostic runs the same 48 cases
+through a GPUI headless window. Each update draws a fresh scene, shapes a line,
+exercises the line-wrapper pool and paints glyphs through the window's atlas.
+The fixture precomputes descriptors before timing. Draw percentiles include
+CPU layout, painting and atlas insertion through arena cleanup. Presentation,
+GPU execution and display latency are outside that interval.
+
+```sh
+cargo test --release --locked --config .cargo/validation.toml -p xgpui-parley --lib preview_frame_cache_matrix -- --ignored --nocapture
+cargo test --release --locked --config .cargo/validation.toml -p xgpui-apple --features test-support,font-kit,runtime_shaders --lib metal_renderer::preview_frame_cache_matrix -- --exact --ignored --nocapture
+```
+
+The first command uses Parley with the headless CPU atlas. Its backend counts
+are descriptor selections and registered faces. The second uses CoreText and
+a real Metal atlas on Apple hardware. It reports native selections and fonts,
+then pages, allocated bytes and live tiles for the monochrome and polychrome
+textures separately. This grayscale workload exercises the monochrome pages.
+The **Text layout** workflow also accepts a manual `metal_preview` run.
+
+On Windows (Ryzen 7 255, release), the largest workload produced the following
+counts after each of three cycles. Each font/size key held one pooled wrapper.
+
+| Coordinates | Core descriptors | Metrics | Raster bounds | Wrapper keys | First-cycle draw p95 | Third-cycle draw p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Precise | 256 | 256 | 93,184 | 256 | 8.99 ms | 0.35 ms |
+| Quantized | 27 | 27 | 9,828 | 27 | 8.02 ms | 0.22 ms |
+
+On the macOS 15 Metal runner, the same paragraph produced the following
+native allocations and CPU draw times. Every measured page in this workload
+was monochrome. All 48 cases held their first-cycle counts through cycles
+two and three. [Native run and full measurement artifact](https://github.com/gpui-luma-dev/xgpui/actions/runs/46417890977)
+
+| Coordinates | Native fonts | Live tiles | Active pages | Allocated texture bytes | First-cycle draw p95 | Third-cycle draw p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Precise | 513 | 93,184 | 409 | 428,867,584 | 55.80 ms | 2.23 ms |
+| Quantized | 55 | 9,828 | 45 | 47,185,920 | 46.10 ms | 2.80 ms |
+
+For the CPU reclamation work, use a per-text-system budget shared by preview
+controllers. Start with 32 preview descriptors, 32 metric entries, 32 wrapper
+keys, 32 idle wrappers and 12,288 raster-bounds entries. The quantized cases
+used at most 27 of each descriptor/metric/wrapper resource and 9,828 raster
+bounds. Allow 64 live preview faces per backend text system. Both measured
+backends registered at most 55 faces in quantized cases, including setup.
+These limits count live preview-owned entries. Ordinary
+document fonts, committed author coordinates and the lightweight records
+needed to resolve a retained font ID have separate lifetimes. The proposed
+limits are targets for the eviction implementation. Current caches can exceed
+them as the user visits new coordinates, glyphs or sizes.
+
+For Metal reclamation, use **56 MiB of incremental allocated texture storage
+per window atlas**, shared by all preview controllers and both texture kinds.
+The largest quantized case used 45 MiB. The extra 11 MiB allows about 24%
+headroom for packing and variation in glyph coverage. Measure the change in
+whole-page allocation above an equivalent scene with previews disabled. Keep
+pages awaiting GPU completion charged until retirement. When the limit would
+be exceeded, defer admission until retirement makes room. The color-texture
+workload and in-flight safety checks belong to the reclamation stage.
+
+**Core API review for #139 (approved 2026-11-30).** The `test-support` feature gains
+`TextSystem::cache_counts()` and its return type `TextCacheCounts`. The
+five public fields count descriptors, metrics, raster bounds, wrapper keys
+and pooled wrappers. They let backend tests inspect the private core maps
+between draws. The additions are source-compatible and require no migration.
+The snapshot has no serialization contract. An extension can drive the
+workload but cannot read the underlying maps.
+
 ## Lines and paragraphs
 
 | Path | Supported behavior |

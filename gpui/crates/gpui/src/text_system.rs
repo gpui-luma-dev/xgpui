@@ -238,6 +238,22 @@ impl Drop for MissingGlyphReceiver {
     }
 }
 
+/// Entry counts for one text system, sampled between frames in diagnostics.
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextCacheCounts {
+    /// Cached font descriptors, including fallbacks and failed resolutions.
+    pub descriptors: usize,
+    /// Font IDs with cached metrics.
+    pub metrics: usize,
+    /// Distinct glyph raster parameters with cached bounds.
+    pub raster_bounds: usize,
+    /// Distinct font ID and size pairs in the wrapper pool.
+    pub wrapper_keys: usize,
+    /// Character-width caches currently returned to the pool.
+    pub pooled_wrappers: usize,
+}
+
 /// The GPUI text rendering sub system.
 pub struct TextSystem {
     platform_text_system: Arc<dyn PlatformTextSystem>,
@@ -259,6 +275,22 @@ enum CachedFont {
 }
 
 impl TextSystem {
+    /// Samples cache cardinalities for a quiescent test or benchmark.
+    #[cfg(feature = "test-support")]
+    pub fn cache_counts(&self) -> TextCacheCounts {
+        let descriptors = self.font_ids_by_font.read().len();
+        let metrics = self.font_metrics.read().len();
+        let raster_bounds = self.raster_bounds.read().len();
+        let wrappers = self.wrapper_pool.lock();
+        TextCacheCounts {
+            descriptors,
+            metrics,
+            raster_bounds,
+            wrapper_keys: wrappers.len(),
+            pooled_wrappers: wrappers.values().map(Vec::len).sum(),
+        }
+    }
+
     /// Create a new TextSystem with the given platform text system.
     pub fn new(platform_text_system: Arc<dyn PlatformTextSystem>) -> Self {
         let (sender, receiver) = async_channel::bounded(MAX_REPORTED_MISSING_GLYPHS);
