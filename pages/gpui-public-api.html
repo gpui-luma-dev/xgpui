@@ -148,11 +148,27 @@ This adds no further core API. The default Cosmic/Canvas web wrapper remains
 separate.</p>
 <p>The parser is private core implementation. No parser function, helper package or
 source synchronization enters the application contract. <code>VariationPreview</code>
-belongs to <code>xgpui-parley</code>, returns ordinary GPUI fonts, and adds no further core
-API. Its descriptor admission limit does not implement global budgets or eviction.
+belongs to <code>xgpui-parley</code> and returns GPUI font descriptors. Its original
+admission limit counts distinct snapped settings per controller.
 The Windows dependency's explicit default-feature opt-out is corrected; ordinary
 default builds retain existing defaults. Keep core/backend/extension versions
 matched when upgrading.</p>
+<h2 id="variation-preview-reclamation">Font preview cache APIs (#139)</h2>
+<p>Existing applications and platform backends can use their current code. The
+following additions let an editor mark temporary coordinates and let a backend
+reclaim the resources used to display them.</p>
+<table><thead><tr><th>API</th><th>Contract</th></tr></thead><tbody>
+<tr><td><code>FontVariations::into_preview()</code></td><td>Marks coordinates for preview caching. The marker participates in runtime equality and hashing. Serialized data still contains only the axis map, and deserialization produces ordinary author settings.</td></tr>
+<tr><td><code>FontVariations::is_preview()</code></td><td>Reads the runtime marker. <code>VariationPreview::font</code> sets it automatically.</td></tr>
+<tr><td><code>PlatformTextSystem::is_preview_font(id)</code></td><td>Classifies a requested or shaped font ID for the shared CPU caches. The default returns <code>false</code>.</td></tr>
+<tr><td><code>PlatformTextSystem::preview_descriptor(id)</code></td><td>Recovers the requested descriptor after eviction from the core cache. The default returns <code>None</code>.</td></tr>
+<tr><td><code>PlatformAtlas::preview_glyph</code></td><td>Looks up a marked glyph or calls its raster builder on a miss. The default delegates to the regular glyph cache. The builder may run under the atlas lock and must avoid re-entering that atlas.</td></tr>
+<tr><td><code>PreviewAtlasTile</code></td><td><code>Resident</code> carries a tile and optional page lease shared by all glyphs on that page. <code>Deferred</code> identifies pages whose retirement could make space. <code>RetryAfterGpuRead</code> requests a redraw when space exists but a GPU read prevents the upload.</td></tr>
+</tbody></table>
+<p>Under <code>test-support</code>, <code>TextSystem::cache_counts()</code> returns
+<code>TextCacheCounts</code> for a snapshot between frames. It counts descriptor,
+metrics and raster-bounds entries, wrapper keys and pooled wrappers across the
+text system. See the <a href="font-controls-reference.html#preview-cache-budgets">enforced limits and measurements</a>.</p>
 <h2 id="gpui-1262-migration">GPUI 1.26.2 migration</h2>
 <p>The update merged after the October 31 release moves the core to <code>xgpui 2.0.0</code>
 while preserving XGPUI’s objc2/objc2-metal integration. The registry versions

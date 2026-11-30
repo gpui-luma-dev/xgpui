@@ -113,10 +113,9 @@ must describe the coordinates actually used throughout the pipeline.</li>
 no new automatic optical sizing. Preserve existing backend defaults when
 <code>opsz</code> is omitted. Automatic sizing requires a later size-dependent identity
 design, including units, precedence, clamping, and fonts without <code>opsz</code>.</li>
-<li>Keep precise author coordinates distinct from any future preview policy.
-Preview quantization must occur before resolution and affect shaping and
-rendering together. The optional extension preview policy is described below; global budgets and
-frame-safe eviction remain separate.</li>
+<li>Keep precise author coordinates for the commit. The optional controller
+quantizes preview coordinates before resolution so shaping and rendering agree.
+Marked previews use the <a href="#preview-cache-budgets">shared cache limits</a>.</li>
 </ol>
 <p>Apple keeps requested descriptors separate from resolved native identity, then
 applies author coordinates to resolved fallback runs before reshaping. Its cascade
@@ -151,7 +150,44 @@ explicit weight precedence, range clamping, instance isolation, fallback
 coordinates, retained raster output, size agreement with explicit optical size,
 and paragraph wrapping/caret/selection geometry. The Roboto Flex source revision,
 license, and SHA-256 are recorded beside the fixture in the Parley fonts README.</p>
-<h2 id="preview-policy-and-measured-baseline">Preview policy and measured baseline</h2>
+<h2 id="preview-cache-budgets">Preview cache limits and retained text</h2>
+<table><thead><tr><th>Owner</th><th>What is limited</th><th>At the limit</th></tr></thead><tbody>
+<tr><td>One <code>VariationPreview</code> controller</td><td>Distinct snapped descriptors, up to the capacity passed to <code>new</code></td><td>Previously admitted settings still work. A new combination returns an error, so the inspector can hold its last preview.</td></tr>
+<tr><td>One GPUI text system with Parley or Apple font-kit / CoreText</td><td>32 preview descriptors, 32 metrics entries, 32 wrapper keys, 32 idle wrappers and 12,288 raster-bounds entries. The backend retains up to 64 resident preview faces.</td><td>The caches reclaim entries across controllers. A retained layout’s <code>FontId</code> can restore its original face on demand.</td></tr>
+<tr><td>One Metal window atlas</td><td>56 MiB of resident preview textures, shared by monochrome and color glyphs</td><td>Cached scenes hold the pages they can replay. GPU commands hold sampled pages until completion. Metal reclaims whole idle pages and rasterizes missing glyphs on a later paint.</td></tr>
+</tbody></table>
+<p>Every distinct preview font ID retains reconstruction data for the text system’s
+lifetime. Ordinary document fonts have their own cache lifetime. The Metal budget
+includes pages awaiting GPU completion. A new page shape can briefly allocate
+above the limit while Metal reports its actual size. If visible glyphs alone fill
+the budget, additional preview glyphs can be omitted until room becomes available.</p>
+<p>DirectWrite, Cosmic and web renderers have their own font and atlas behavior.
+The CPU limits here apply when using Parley or Apple font-kit. The texture budget
+applies to Metal. The Wasm inspector uses Parley with WebGPU or WebGL2.</p>
+<h3 id="preview-sweep-results">Memory and draw time across three sweeps</h3>
+<p>The native diagnostic exercised 256 weight, width and slant combinations per
+sweep. Its 48 workloads covered two specimens, three sizes, two scale factors,
+integer or four horizontal subpixel placements, and precise or quantized
+coordinates. Resident Metal texture bytes held steady across all three sweeps of
+each workload. The largest case used a 48 px multilingual paragraph at 2× scale
+with all four placements.</p>
+<table><thead><tr><th>Largest case</th><th>Resident atlas before → after Metal reclamation</th><th>Third-cycle CPU draw p95 before → after</th></tr></thead><tbody>
+<tr><td>Precise preview</td><td>409 → 56 MiB</td><td>36.06 → 46.58 ms</td></tr>
+<tr><td>Quantized preview</td><td>45 → 45 MiB</td><td>1.43 → 1.32 ms</td></tr>
+</tbody></table>
+<p>Both runs used CPU cache reclamation. Rebuilding evicted glyphs increased
+draw time for the precise sweep. The timed interval covers CPU layout, paint
+and atlas insertion through arena cleanup. GPU execution, presentation and
+display latency fall outside it. Separate Metal tests checked pending reads
+from both texture kinds and byte-identical repaint of a retained line after
+eviction. <a href="https://github.com/gpui-luma-dev/xgpui/actions/runs/46428381728">Before Metal reclamation</a>
+· <a href="https://github.com/gpui-luma-dev/xgpui/actions/runs/46435931783">Native regressions and 144 cycle measurements</a>.</p>
+<p>Run the headless Parley draw matrix from the repository root. The second
+command runs the CoreText matrix on a Mac with Metal.</p>
+<pre><code class="language-sh">cargo test --release --locked --config .cargo/validation.toml -p xgpui-parley --lib preview_frame_cache_matrix -- --ignored --nocapture
+cargo test --release --locked --config .cargo/validation.toml -p xgpui-apple --features test-support,font-kit,runtime_shaders --lib metal_renderer::preview_frame_cache_matrix -- --exact --ignored --nocapture
+</code></pre>
+<h2 id="preview-policy-and-measured-baseline">Original single-specimen baseline</h2>
 <p>The extension-owned <code>xgpui_parley::VariationPreview</code> accepts a fixed base font,
 per-axis ranges and intervals, and an explicit maximum number of admitted
 preview descriptors. It snaps coordinates before font resolution. Once the
@@ -239,35 +275,21 @@ the new fields or use <code>..</code>. Empty coordinates preserve existing axis 
 The in-memory Apple fallback correction described above is a separate behavior
 fix: requested embedded fallbacks can now resolve to their actual font.</p>
 <h2 id="released-scope-and-follow-ups">Released scope and follow-ups</h2>
-<p>The release includes Apple, DirectWrite and Parley static axes, inspection, and
-measured previews. macOS and Windows labs and unit tests are confirmed working.
-The public API is reviewed and raw parsers remain private in core. Follow-ups:</p>
+<p>The original font-controls release added static axes, inspection and preview
+admission. Subsequent work added <a href="#preview-cache-budgets">resident cache
+limits and Metal page reclamation</a>. The <a href="gpui-public-api.html#variation-preview-reclamation">core API reference</a>
+covers the preview marker, backend hooks and diagnostics.</p>
 <ul>
-<li><a href="https://github.com/gpui-luma-dev/xgpui/issues/139">#139: measured CPU/GPU budgets and frame-safe eviction</a></li>
-<li><a href="https://github.com/gpui-luma-dev/xgpui/issues/140">#140: DirectWrite static-axis and inspection parity</a> (completed)</li>
-<li><a href="https://github.com/gpui-luma-dev/xgpui/issues/145">#145: Cosmic/Linux and web static-axis application</a> (replaces #141)</li>
-</ul>
-<p>Those follow-ups retain these gates:</p>
-<ul>
-<li>Extend the baselines to all CPU caches, real frame times, multiple sizes,
-scale/subpixel variants, and drag-completion behavior. The current Metal
-diagnostic measures isolated atlas allocations, not rendered frames.</li>
-<li>Design budgets and frame-safe invalidation/eviction. Cached scenes retain
-atlas tiles directly; removing glyph keys alone cannot guarantee cached views
-repaint or protect in-flight texture use. Font IDs must remain valid for old
-layouts. Existing removal hooks are not a complete policy.</li>
-<li>Windows lab and unit-test acceptance is confirmed, and #140 is closed. Older
+<li>Windows lab and unit-test acceptance is confirmed for <a href="https://github.com/gpui-luma-dev/xgpui/issues/140">DirectWrite static axes and inspection (#140)</a>. Older
 DirectWrite without IDWriteTextLayout4 keeps the existing text path; the five standalone backend fixture
 tests are implemented and cross-checked for MSVC.</li>
-<li>Cosmic inspection and Linux headless font validation are complete. #145 tracks
+<li>Cosmic inspection and Linux headless font validation are complete. <a href="https://github.com/gpui-luma-dev/xgpui/issues/145">#145</a> tracks
 arbitrary-axis integration, interactive Linux desktop acceptance and default
 web backend parity; the bundled Cosmic interface does not expose arbitrary
 axis inputs. The Parley Wasm inspector already supports inspection and axes.</li>
 <li>Automatic optical sizing remains explicitly deferred until size-dependent
 instance identity and coordinate mapping are specified and tested.</li>
 </ul>
-<p>Do not advertise globally bounded scrubbing based on these isolated diagnostics.
-Later stages are tracked in the linked issues.</p>
 <h2 id="verification-on-the-implementation-host">Verification on the implementation host</h2>
 <ul>
 <li>Core text-system tests: 52 passed, including six private parser/query tests;
@@ -302,7 +324,7 @@ patch transfer instructions, see <a href="#testing-font-controls">font-controls 
 <code>wdth</code>, <code>slnt</code>, and <code>opsz</code> on each supporting backend. Presets, keyboard and
 accessibility actions share the same <code>VariationPreview</code> path as pointer drags.
 A fixed 512-descriptor admission limit holds the previous preview on exhaustion;
-there is no eviction, font-ID reuse, or unbounded reset. The specimen font and
+admitted combinations stay available for the controller’s lifetime. The specimen font and
 its advance measurement use the same effective settings. No new core GPUI
 public API was added for these controls.</p>
 <h2 id="release-versions">Release versions</h2>
@@ -406,7 +428,7 @@ advance update together, without clipping. Default restores the original values.
 <p>The inspector uses steps of 10/1/0.25/1 design units and admits 512 combinations
 per window. When full, it holds the last preview and displays an explanation.
 Previously admitted settings and Default remain usable. Restart for a fresh
-session. This is not a global CPU/GPU memory budget or an eviction policy.</p>
+session. See <a href="#preview-cache-budgets">shared text-system and Metal budgets</a> for resident resources.</p>
 <p>Scroll down for the static samples:</p>
 <ul>
 <li><code>wdth=50</code>, upright, <code>opsz=14</code>: condensed.</li>
@@ -465,10 +487,8 @@ and malformed metadata. Backend fixtures cover resolved-face inspection, signed
 axes, clamping, fallback, stable identity and layout/raster agreement. Five
 standalone DirectWrite fixture tests and the lab test targets cross-compile for
 MSVC; separate native execution of the standalone fixture suite is not recorded.</p>
-<p>The CPU sweep and Metal allocation baselines are documented in
-<a href="#preview-policy-and-measured-baseline">preview policy</a>. They do
-not establish globally bounded scrubbing, frame-safe eviction, exhaustive runtime
-compatibility, physical-display equivalence or complete IME acceptance.</p>
+<p>For allocation and timing evidence, see the <a href="#preview-policy-and-measured-baseline">original single-specimen baseline</a>
+and the <a href="#preview-sweep-results">three-cycle draw measurements and native lifetime tests</a>.</p>
 </article>
 </main>
 <footer>Source evidence and review hypotheses are kept distinct. · Created by codex</footer>
