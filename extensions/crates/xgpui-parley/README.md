@@ -178,6 +178,15 @@ rasterizes it again from its stable font ID. When the visible preview alone
 cannot fit, additional glyphs are deferred. Ordinary glyph and image pages
 have their existing lifetime.
 
+All 48 native workloads held their allocated byte counts across three sweeps.
+For the 48 px paragraph at scale 2 with all subpixel placements, the precise
+preview fell from 409 MiB to 56 MiB. Its third-cycle CPU draw p95 increased
+from 36.06 ms to 46.58 ms. The quantized case used 45 MiB in both runs, with
+p95 of 1.43 ms before and 1.32 ms after. Separate Metal readbacks verified
+both texture kinds through pending commands and identical pixels when a
+retained `ShapedLine` repainted after eviction.
+[Native Metal regressions and 144 measurements](https://github.com/gpui-luma-dev/xgpui/actions/runs/46435931783).
+
 **Core API review for #139c (pending).**
 
 - `PlatformAtlas::preview_glyph` passes the preview policy and raster builder from
