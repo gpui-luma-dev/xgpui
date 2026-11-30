@@ -1052,8 +1052,18 @@ impl PreviewWorkload {
             }
             let descriptors = backend.state.lock().unwrap().descriptors.len();
             let faces = backend.faces.read().unwrap().faces_count_for_tests();
+            let (preview_faces, preview_ids, preview_sources) =
+                backend.preview_faces.lock().unwrap().counts();
             let keys = glyph_keys.len();
-            let snapshot = (descriptors, faces, keys, generated_mask_bytes);
+            let snapshot = (
+                descriptors,
+                faces,
+                preview_faces,
+                preview_ids,
+                preview_sources,
+                keys,
+                generated_mask_bytes,
+            );
             if let Some(previous) = previous {
                 assert_eq!(
                     snapshot, previous,
@@ -1067,7 +1077,7 @@ impl PreviewWorkload {
                 samples[(samples.len() * percent).div_ceil(100) - 1].as_secs_f64() * 1e6
             };
             println!(
-                "preview specimen={specimen} size={} scale={} subpixel={} quantized={quantized} cycle={cycle} updates={} descriptors={descriptors} faces={faces} raster_keys={keys} generated_mask_bytes={generated_mask_bytes} cpu_p50_us={:.2} cpu_p95_us={:.2} cpu_p99_us={:.2}",
+                "preview specimen={specimen} size={} scale={} subpixel={} quantized={quantized} cycle={cycle} updates={} ordinary_descriptors={descriptors} ordinary_faces={faces} preview_faces={preview_faces} preview_ids={preview_ids} preview_sources={preview_sources} raster_keys={keys} generated_mask_bytes={generated_mask_bytes} cpu_p50_us={:.2} cpu_p95_us={:.2} cpu_p99_us={:.2}",
                 f32::from(self.size),
                 self.scale,
                 self.subpixel,

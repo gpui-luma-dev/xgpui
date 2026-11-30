@@ -142,6 +142,15 @@ largest precise sweep held at 32 descriptors, 32 metrics, 32 wrapper keys,
 32 idle wrappers, 12,288 raster bounds and 64 resident Parley faces. The
 tables above report measurements before eviction.
 
+The same precise 48 px paragraph on macOS reached those five core limits
+and 64 resident CoreText faces. Both backends kept 512 stable preview IDs.
+Third-cycle CPU draw p95 rose from 0.35 to 2.16 ms on Windows and from
+2.23 to 36.06 ms on the macOS runner. With quantization the corresponding
+p95 values after reclamation were 0.28 and 1.43 ms. The Metal atlas still
+allocated 409 MiB for the precise case and 45 MiB for the quantized case.
+All 48 native workloads used single-character replay for shaped IDs.
+[Native regression and 144 cycle measurements](https://github.com/gpui-luma-dev/xgpui/actions/runs/46428381728).
+
 Parley and CoreText assign stable IDs to preview fonts. On a cache miss, the
 Parley backend restores the original font data and effective coordinates.
 CoreText replays the original font selection. For a shaped face, it first
