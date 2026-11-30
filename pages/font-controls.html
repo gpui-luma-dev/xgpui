@@ -156,22 +156,40 @@ static-axis editing is unavailable. Cosmic axis application and default web
 backend parity are tracked in
 <a href="https://github.com/gpui-luma-dev/xgpui/issues/145">#145</a>.</p>
 <h2 id="interactive-preview-policy">Interactive preview policy</h2>
-<p><code>xgpui_parley::VariationPreview</code> is an extension utility that returns ordinary
-GPUI <code>Font</code> descriptors; it works with native backends too. Retain one controller
-for an inspector's lifetime. Supply face-specific axis ranges, per-axis intervals
-and a positive combination capacity to <code>VariationPreview::new</code>, then call
-<code>font(&amp;author_settings)</code> for each update. Quantization happens before resolution,
-so layout and paint use the same coordinates. Commit precise author settings
-separately from the preview.</p>
+<p>Keep the exact slider value in your editor model for the whole drag. Create one
+<code>xgpui_parley::VariationPreview</code> per inspector, using the axis ranges from
+<code>font_axes</code>. Its <code>font</code> method returns a GPUI font marked for preview.
+Shaping and painting use the same snapped coordinates.</p>
+<pre><code class="language-rust">// At inspector setup, weight_axis is the wght entry returned by font_axes.
+let base = gpui::font("Roboto Flex");
+let mut preview = xgpui_parley::VariationPreview::new(base.clone(), [(weight_axis, 10.0)], 128)?;
+let mut displayed = base.clone();
+
+// On a drag update, keep the exact value even if admission fails.
+let author = gpui::FontVariations::new([(gpui::FontTag::WEIGHT, 653.25)])?;
+if let Ok(font) = preview.font(&amp;author) {
+    displayed = font;
+}
+
+// On release, apply the exact value to the document font.
+let mut committed = base;
+committed.variations = author;
+</code></pre>
+<p>Render the specimen with <code>displayed</code> during the drag, then use
+<code>committed</code> for the document. Saving its variations preserves
+<code>653.25</code>. If your editor needs precise intermediate values too,
+<code>author.clone().into_preview()</code> marks them for reclamation without snapping.
+Serializing a preview stores the coordinates it currently holds.</p>
 <p>The lab admits at most <strong>512 combinations per window</strong>, using steps of
 <code>wght=10</code>, <code>wdth=1</code>, <code>slnt=0.25</code>, and <code>opsz=1</code>. Once full, it retains the last
 preview and displays a message. Revisiting admitted settings and Default still
 works; restarting creates a fresh session. These are lab policy choices, not
 universal font defaults.</p>
-<p>Admission limits descriptors in that controller. They do not set a global
-CPU/GPU memory budget or evict fonts, glyphs or atlas pages. Retained layouts keep
-valid font IDs. Resource budgets and frame-safe eviction remain
-<a href="https://github.com/gpui-luma-dev/xgpui/issues/139">#139</a>.</p>
+<p>Parley and Apple’s CoreText backend share preview cache limits across controllers
+in each text system. A retained line can repaint after its font or glyphs are
+reclaimed. Each Metal window also budgets 56 MiB for resident preview atlas pages.
+If the visible preview alone exceeds that budget, some glyphs can be omitted.
+See <a href="font-controls-reference.html#preview-cache-budgets">cache limits, platform coverage and measured draw times</a>.</p>
 <h2 id="upgrade-to-core-30">Upgrade to core 3.0</h2>
 <p>The breaking changes are new fields on <code>Font</code>, <code>TextStyle</code>, and
 <code>TextStyleRefinement</code>. Add <code>variations: Default::default()</code> to exhaustive font

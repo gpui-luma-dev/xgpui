@@ -52,10 +52,14 @@ face.variations = FontVariations::new([
 `FontTag::ITALIC` selects the registered italic-design axis; custom tags can be
 parsed explicitly. Both paragraph and flat-line paths retain effective axes for
 metrics and rasterization. GPUI's `font_axes`, `opentype_features` and
-`font_capabilities` expose resolved-face inspection. Optional `VariationPreview`
-quantizes before resolution and limits admitted descriptors without evicting
-resources. See the [font-controls guide](https://xgpui.dev/font-controls.html)
-for styling, fallback, backend support and migration.
+`font_capabilities` expose resolved-face inspection. Keep one `VariationPreview`
+per inspector and pass precise author settings to `font(&author)` during a drag.
+It snaps before resolution and marks the returned font for preview caching.
+If the controller runs out of combinations, keep displaying the last admitted
+font. On release, commit the original author settings to the document font.
+For precise intermediate rendering, mark a clone with `into_preview()`.
+The marker is runtime-only. Serialization preserves the coordinates in the
+value being saved. See the [slider example](https://xgpui.dev/font-controls.html#interactive-preview-policy).
 
 ### Measuring variation previews
 
@@ -88,9 +92,8 @@ run (Ryzen 7 255, rustc 1.100.0) measured:
 | Quantized | 28 | 57 | 9,828 | 32,283,676 | 7.30 ms | 0.17 ms |
 
 Counts include setup entries. All 48 cases repeated their first-cycle counts
-on cycles two and three. These figures characterize repeated coordinates;
-long-lived sessions visiting new coordinates and frame-safe reclamation
-remain part of [issue #139](https://github.com/gpui-luma-dev/xgpui/issues/139).
+on cycles two and three. These historical CPU measurements predate reclamation.
+The draw matrix below measures resident caches and Metal pages.
 
 #### GPUI draw and cache measurements
 
@@ -131,11 +134,11 @@ two and three. [Native run and full measurement artifact](https://github.com/gpu
 | Precise | 513 | 93,184 | 409 | 428,867,584 | 55.80 ms | 2.23 ms |
 | Quantized | 55 | 9,828 | 45 | 47,185,920 | 46.10 ms | 2.80 ms |
 
-For the CPU reclamation work, use a per-text-system budget shared by preview
-controllers. Start with 32 preview descriptors, 32 metric entries, 32 wrapper
-keys, 32 idle wrappers and 12,288 raster-bounds entries. The quantized cases
+GPUI limits marked previews across controllers in a text system to 32 preview
+descriptors, 32 metric entries, 32 wrapper keys, 32 idle wrappers and 12,288
+raster-bounds entries on Parley and Apple font-kit / CoreText. The quantized cases
 used at most 27 of each descriptor/metric/wrapper resource and 9,828 raster
-bounds. Allow 64 live preview faces per backend text system. Both measured
+bounds. Each of these backends keeps up to 64 resident preview faces. Both measured
 backends registered at most 55 faces in quantized cases, including setup.
 The frame diagnostic checks those limits after each cycle. On Windows the
 largest precise sweep held at 32 descriptors, 32 metrics, 32 wrapper keys,
@@ -162,13 +165,14 @@ and committed author coordinates have their own lifetime. Each distinct
 preview ID keeps a lookup record for the lifetime of the text system. The
 diagnostic reports these records separately from resident faces.
 
-For Metal reclamation, use **56 MiB of incremental allocated texture storage
-per window atlas**, shared by all preview controllers and both texture kinds.
+Metal budgets **56 MiB of resident preview texture storage per window atlas**,
+shared by all preview controllers and both texture kinds.
 The largest quantized case used 45 MiB. The extra 11 MiB allows about 24%
 headroom for packing and variation in glyph coverage. Measure the change in
-whole-page allocation above an equivalent scene with previews disabled. Keep
-pages awaiting GPU completion charged until retirement. When the limit would
-be exceeded, defer admission until retirement makes room.
+whole-page allocation above an equivalent scene with previews disabled. Pages
+awaiting GPU completion count toward the budget. For a new page shape, Metal
+reports its actual allocation after creation, so a temporary allocation peak
+can exceed the resident limit.
 
 Metal stores preview glyphs in dedicated monochrome and color pages. Each scene
 holds its pages through paint replay. Metal also holds them through command

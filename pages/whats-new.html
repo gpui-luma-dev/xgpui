@@ -20,6 +20,14 @@
 </aside>
 <main id="content" tabindex="-1">
 <p><a href="index.html">← Overview</a></p><article class="extension-document"><h1 id="whats-new">What's new</h1>
+<h2 id="unreleased-font-previews">Unreleased · Variable-font previews</h2>
+<p>Parley and CoreText can reclaim preview faces and still repaint retained text.
+Metal shares a 56 MiB resident preview atlas budget across a window’s inspectors.
+In the largest precise sweep, atlas use fell from 409 to 56 MiB and CPU draw p95
+rose from 36.06 to 46.58 ms. The quantized sweep used 45 MiB and measured
+1.32 ms after reclamation. See the <a href="font-controls.html#interactive-preview-policy">slider example</a>,
+<a href="font-controls-reference.html#preview-sweep-results">measurement conditions</a>
+and <a href="gpui-public-api.html#variation-preview-reclamation">core API changes</a>.</p>
 <h2 id="xgpui-5-2-0">XGPUI 5.2.0 — GPUI 1.30.2, right-to-left text, native cursors, Shell 0.5 and Curve 0.4</h2>
 <p>Follow <a href="https://github.com/gpui-luma-dev/xgpui/issues/492">release issue #492</a> for publication status and the <a href="https://github.com/gpui-luma-dev/xgpui/releases">GitHub releases</a> for verified packages.</p>
 <h3 id="gpui-1302-preview">GPUI 1.30.2</h3>
@@ -356,9 +364,8 @@ default. A Windows interaction-test setup fix now uses real DirectWrite instead
 of the headless platform's no-op text system.</p>
 <p><code>VariationPreview</code> quantizes before font resolution so shaping and painting
 agree. The lab limits each window to 512 admitted combinations and holds its last
-preview when full. This does not promise globally bounded memory or atlas
-reclamation. Frame-safe eviction, automatic optical sizing and Cosmic/browser
-axis parity remain separate work. Native/Parley raster differences are expected;
+preview when full. Later work adds <a href="#unreleased-font-previews">CPU and Metal preview cache reclamation</a>.
+Automatic optical sizing and Cosmic/browser axis parity are separate work. Native/Parley raster differences are expected;
 a subtle cross-platform slant appearance difference was observed in both panels,
 with matching endpoints and no functional failure.</p>
 <p>The <a href="examples/extensions/?demo=font-controls">Wasm font inspector</a> brings these
