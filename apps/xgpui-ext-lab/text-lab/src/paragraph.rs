@@ -271,9 +271,9 @@ impl ParagraphLab {
         }
     }
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.marked.is_some() {
+        if !self.focus.is_focused(window) || self.marked.is_some() {
             return;
-        } // Native IME owns composition keys.
+        }
         if self.edit_key(event, window, cx) {
             cx.stop_propagation();
             return;
@@ -408,6 +408,13 @@ impl Render for ParagraphLab {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .child(div().text_size(px(24.0)).child(self.text(ui.title).with_id("paragraph-title")))
+            .child(self.text(ui.copy_help))
+            .child(
+                div()
+                    .debug_selector(|| "typeset-report".into())
+                    .w(px(320.))
+                    .child(self.typeset(STYLED).selectable("selectable-paragraph")),
+            )
             .child(self.text(ui.select_help))
             .child(self.text(ui.edit_help))
             .child(controls)
@@ -713,21 +720,21 @@ impl ParagraphLab {
                     .child(
                         cell(format!("typeset-cell-{row}-end"))
                             .truncate()
-                            .child(self.typeset(text)),
+                            .child(self.typeset(text).selectable(("select-end", row))),
                     )
                     .child(
                         cell(format!("typeset-cell-{row}-start"))
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis_start()
-                            .child(self.typeset(text)),
+                            .child(self.typeset(text).selectable(("select-start", row))),
                     )
                     .child(
                         cell(format!("typeset-cell-{row}-middle"))
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis_middle()
-                            .child(self.typeset(text)),
+                            .child(self.typeset(text).selectable(("select-middle", row))),
                     ),
             );
         }
@@ -738,7 +745,7 @@ impl ParagraphLab {
             .rounded_md()
             .bg(rgb(0x0b1220))
             .text_size(px(15.0))
-            .child(self.typeset(TOOLTIP));
+            .child(self.typeset(TOOLTIP).selectable("select-tooltip"));
         let clamp = div()
             .debug_selector(|| "typeset-clamp".into())
             .w(px(220.0))
@@ -747,14 +754,13 @@ impl ParagraphLab {
             .p_1()
             .bg(rgb(0x1f2937))
             .text_size(px(15.0))
-            .child(self.typeset(TOOLTIP));
+            .child(self.typeset(TOOLTIP).selectable("select-clamp"));
         div()
             .flex()
             .flex_col()
             .gap_3()
             .child(div().text_size(px(18.0)).child(self.text(ui.typeset_title)))
             .child(self.text(ui.typeset_note))
-            .child(self.text(ui.chrome_note))
             .child(table)
             .child(self.text(ui.mixed_styles))
             .child(
@@ -769,7 +775,7 @@ impl ParagraphLab {
                             .p_2()
                             .rounded_md()
                             .bg(rgb(0x0b1220))
-                            .child(self.styled()),
+                            .child(self.styled().selectable("select-styled")),
                     )
                     .child(
                         div()
@@ -778,7 +784,7 @@ impl ParagraphLab {
                             .px_1()
                             .bg(rgb(0x1f2937))
                             .truncate()
-                            .child(self.styled()),
+                            .child(self.styled().selectable("select-styled-cell")),
                     ),
             )
             .child(
@@ -799,15 +805,60 @@ mod tests {
     use super::*;
     use gpui::{Modifiers, TestAppContext, TestDispatcher, VisualTestContext, point, size};
 
-    #[test]
-    fn paragraph_lab_click_drag_visual_keys_and_width_controls() -> Result<()> {
+    fn paragraph_test_backend() -> Result<Arc<ParleyTextSystem>> {
         let mut fonts = parley::FontContext::new();
         for data in std::iter::once(crate::samples::PLEX).chain(FONTS) {
             fonts
                 .collection
                 .register_fonts(parley::fontique::Blob::new(Arc::new(data.to_vec())), None);
         }
-        let backend = Arc::new(xgpui_parley::ParleyTextSystem::new(fonts, "IBM Plex Sans")?);
+        Ok(Arc::new(ParleyTextSystem::new(fonts, "IBM Plex Sans")?))
+    }
+
+    #[test]
+    fn every_search_hits_sample_accepts_drag_and_copy() -> Result<()> {
+        let backend = paragraph_test_backend()?;
+        let mut cx =
+            TestAppContext::build_with_text_system(TestDispatcher::new(0), None, backend.clone());
+        let window = cx.open_window(size(px(640.), px(1800.)), |_, cx| {
+            let timing = Timing { first: 0., warm: 0., reflow: 0. };
+            ParagraphLab::new(vec![timing; TEXTS.len()], backend, cx)
+        });
+        let mut visual = VisualTestContext::from_window(window.into(), &cx);
+        visual.run_until_parked();
+        for (label, inset) in [
+            ("typeset-report", 0.),
+            ("typeset-styled", 8.),
+            ("typeset-styled-cell", 4.),
+        ] {
+            let bounds = visual.debug_bounds(label).unwrap();
+            let start = bounds.origin + point(px(inset + 0.1), px(inset + 3.));
+            let end = bounds.bottom_right() + point(px(0.), px(1.));
+            visual.update(|_, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string("before drag".into()));
+            });
+            visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+            visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+            visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+            visual.simulate_keystrokes("secondary-c");
+            let copy = visual
+                .update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+                .unwrap_or_default();
+            if label == "typeset-styled-cell" {
+                assert!(
+                    copy.starts_with("Search hits") && STYLED.starts_with(&copy) && copy.len() < STYLED.len(),
+                    "{label}: {copy:?}"
+                );
+            } else {
+                assert_eq!(copy, STYLED, "{label}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn paragraph_lab_click_drag_visual_keys_and_width_controls() -> Result<()> {
+        let backend = paragraph_test_backend()?;
         // Every label, weight and style must shape: record any rejection.
         let errors = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         backend.set_layout_error_handler({

@@ -47,7 +47,8 @@ fn system_emoji_font_renders_a_color_glyph_at_its_size() -> Result<()> {
     let probe = ColorProbe::new(&bytes, 0).context("color tables")?;
     assert!(probe.has(glyph), "{family} has color data for 😀");
     for ppem in [16.0, 32.0, 64.0] {
-        let raster = render(&font, &[], glyph, ppem)?.context("color raster")?;
+        let raster =
+            render(&font, &[], glyph, ppem, Default::default())?.context("color raster")?;
         let (w, h) = (raster.width as f32, raster.height as f32);
         assert!(
             w > ppem * 0.6 && w < ppem * 1.6,
@@ -121,6 +122,7 @@ fn line_and_paragraph_paths_flag_and_rasterize_emoji() -> Result<()> {
         scale_factor: 2.0,
         subpixel_variant: Default::default(),
         is_emoji: true,
+        color_glyph: Default::default(),
         subpixel_rendering: false,
         dilation: 0,
     };
@@ -196,6 +198,106 @@ fn registered_emoji_fonts_are_automatic_fallbacks() -> Result<()> {
     backend.add_fonts(vec![std::borrow::Cow::Owned(bytes)])?;
     assert!(emoji_flagged(&backend)?, "{family} after add_fonts");
     Ok(())
+}
+
+mod real_colr {
+    use super::*;
+
+    // At 500 ppem each device pixel spans two of the fixture's 1000 font units.
+    fn raster(character: char, style: gpui::ColorGlyphStyle) -> Result<ColorRaster> {
+        let font = FontRef::new(crate::test_support::COLR)?;
+        let glyph = font.charmap().map(character).context("fixture glyph")?;
+        render(&font, &[], glyph.to_u32(), 500.0, style)?.context("empty gradient glyph")
+    }
+
+    // Samples are device pixels relative to the glyph origin, y down.
+    fn assert_rgb(raster: &ColorRaster, x: i32, y: i32, expected: [u8; 3]) {
+        let col = (x - raster.left) as u32;
+        let row = (y - raster.top) as u32;
+        assert!(
+            col < raster.width && row < raster.height,
+            "outside raster at ({x}, {y})"
+        );
+        let [b, g, r, a] = raster.bgra.as_chunks::<4>().0[(row * raster.width + col) as usize];
+        assert_eq!(a, 255, "alpha at ({x}, {y})");
+        let rgb = [r, g, b];
+        // Allow for pixel-center offsets and rounding in the interpolated color.
+        assert!(
+            rgb.into_iter()
+                .zip(expected)
+                .all(|(v, e)| v.abs_diff(e) <= 5),
+            "at ({x}, {y}): got {rgb:?}, expected {expected:?}"
+        );
+    }
+
+    #[test]
+    fn palette_and_foreground_resolve_independently_in_a_gradient() -> Result<()> {
+        // U+F0B00 runs from CPAL orange through foreground at x=500 and back.
+        for (palette, edge) in [(0, [255, 165, 0]), (1, [36, 65, 99]), (999, [255, 165, 0])] {
+            for [r, g, b] in [[255, 0, 255], [0, 255, 128]] {
+                let glyph = raster(
+                    '\u{f0b00}',
+                    gpui::ColorGlyphStyle {
+                        palette,
+                        foreground: [r, g, b, 255],
+                    },
+                )?;
+                assert_rgb(&glyph, 50, -300, edge);
+                assert_rgb(&glyph, 250, -300, [r, g, b]);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn foreground_alpha_multiplies_the_paint_alpha() -> Result<()> {
+        let glyph = raster(
+            '\u{f0b07}',
+            gpui::ColorGlyphStyle {
+                foreground: [255, 0, 0, 128],
+                ..Default::default()
+            },
+        )?;
+        // The entire rectangle uses foreground with a 0.3 paint alpha.
+        assert!(glyph.bgra.as_chunks::<4>().0.contains(&[0, 0, 255, 38]));
+        let transparent = raster(
+            '\u{f0b07}',
+            gpui::ColorGlyphStyle {
+                foreground: [255, 0, 0, 0],
+                ..Default::default()
+            },
+        )?;
+        assert_eq!((transparent.width, transparent.height), (0, 0));
+        assert!(transparent.bgra.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn radial_gradient_follows_radius_and_pads_beyond_outer_circle() -> Result<()> {
+        let glyph = raster('\u{f0503}', Default::default())?;
+        // Concentric circles at (166, 768), radii 0 and 256. CPAL stops are
+        // green, white and red at radii 0, 128 and 256 font units.
+        assert_rgb(&glyph, 83, -384, [0, 128, 0]);
+        assert_rgb(&glyph, 115, -384, [128, 192, 128]);
+        assert_rgb(&glyph, 83, -416, [128, 192, 128]);
+        assert_rgb(&glyph, 147, -384, [255, 255, 255]);
+        assert_rgb(&glyph, 179, -384, [255, 128, 128]);
+        assert_rgb(&glyph, 235, -384, [255, 0, 0]);
+        Ok(())
+    }
+
+    #[test]
+    fn sweep_gradient_follows_counterclockwise_stops_and_pads_both_ends() -> Result<()> {
+        let glyph = raster('\u{f0201}', Default::default())?;
+        // Center (500, 600), sweep 60..300 degrees. The narrow color line puts
+        // linen, blue, red and dark slate gray at 120, 160, 200 and 240 degrees.
+        assert_rgb(&glyph, 250, -400, [250, 240, 230]); // 90 degrees, padded
+        assert_rgb(&glyph, 173, -364, [125, 120, 243]); // 140 degrees
+        assert_rgb(&glyph, 150, -300, [128, 0, 128]); // 180 degrees
+        assert_rgb(&glyph, 173, -236, [151, 40, 40]); // 220 degrees
+        assert_rgb(&glyph, 250, -200, [47, 79, 79]); // 270 degrees, padded
+        Ok(())
+    }
 }
 
 mod synthetic {
@@ -276,7 +378,8 @@ mod synthetic {
         );
 
         let font = FontRef::new(&bytes)?;
-        let raster = render(&font, &[], h.to_u32(), 48.0)?.context("color raster")?;
+        let raster =
+            render(&font, &[], h.to_u32(), 48.0, Default::default())?.context("color raster")?;
         let (red, blue) = red_and_blue(&raster);
         assert!(red > 50, "red O layer: {red}");
         assert!(blue > 20, "blue I layer on top: {blue}");
@@ -285,7 +388,7 @@ mod synthetic {
             "above the baseline: {}",
             raster.top
         );
-        assert!(render(&font, &[], glyph('A').to_u32(), 48.0)?.is_none());
+        assert!(render(&font, &[], glyph('A').to_u32(), 48.0, Default::default())?.is_none());
         Ok(())
     }
 
@@ -320,7 +423,8 @@ mod synthetic {
                 .context("COLR detected")?
                 .has(o.to_u32())
         );
-        let raster = render(&font, &[], o.to_u32(), 64.0)?.context("color raster")?;
+        let raster =
+            render(&font, &[], o.to_u32(), 64.0, Default::default())?.context("color raster")?;
         // Average red and blue over the opaque pixels of each half of the glyph.
         let width = raster.width as usize;
         let mut sums = [[0u64; 3]; 2];

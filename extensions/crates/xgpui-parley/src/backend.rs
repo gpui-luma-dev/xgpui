@@ -264,13 +264,39 @@ impl ParleyTextSystem {
         runs: &[FontRun],
         options: crate::ParagraphOptions,
     ) -> Result<crate::ParagraphShape> {
+        self.prepare_paragraph_with_spans(text, size, runs, options, &[])
+    }
+
+    /// Shape a paragraph with optional size and language overrides on ordered,
+    /// nonoverlapping source ranges. Font descriptors and paint styling are independent.
+    pub fn prepare_paragraph_with_spans(
+        &self,
+        text: &str,
+        size: Pixels,
+        runs: &[FontRun],
+        options: crate::ParagraphOptions,
+        spans: &[crate::ParagraphSpan],
+    ) -> Result<crate::ParagraphShape> {
+        self.prepare_with_boxes(text, size, runs, options, spans, &Default::default())
+    }
+
+    pub(crate) fn prepare_with_boxes(
+        &self,
+        text: &str,
+        size: Pixels,
+        runs: &[FontRun],
+        options: crate::ParagraphOptions,
+        spans: &[crate::ParagraphSpan],
+        inline: &crate::typeset::InlineGeometry,
+    ) -> Result<crate::ParagraphShape> {
+        crate::options::validate_spans(text, spans)?;
         ensure!(
             !text.contains(['\n', '\r', '\u{2029}']),
             "expected one logical paragraph"
         );
         let mut state = self.state.lock().unwrap();
         let styles = state.styles(text, runs)?;
-        let mut layout = state.build(text, size, &styles, options)?;
+        let mut layout = state.build(text, size, &styles, options, spans, inline)?;
         layout.break_all_lines(None);
         layout.align(Alignment::Start, AlignmentOptions::default());
         crate::validate_layout_geometry(&layout)?;
@@ -295,6 +321,7 @@ impl ParleyTextSystem {
             faces,
             face_runs,
             size,
+            inline.icons.clone(),
         ))
     }
 }
@@ -378,6 +405,8 @@ impl State {
         size: Pixels,
         styles: &[(Font, Range<usize>)],
         options: crate::ParagraphOptions,
+        spans: &[crate::ParagraphSpan],
+        inline: &crate::typeset::InlineGeometry,
     ) -> Result<Layout<()>> {
         ensure!(
             f32::from(size).is_finite() && size > px(0.0),
@@ -405,6 +434,28 @@ impl State {
             family_list(&self.default_family, &[], &self.emoji_families),
         ))));
         builder.push_default(StyleProperty::FontSize(f32::from(size)));
+        for span in spans {
+            if let Some(language) = span.language {
+                builder.push(
+                    StyleProperty::Locale(Some(language.parley())),
+                    span.range.clone(),
+                );
+            }
+            if let Some(font_size) = span.font_size {
+                builder.push(
+                    StyleProperty::FontSize(f32::from(font_size)),
+                    span.range.clone(),
+                );
+                if let Some(height) = options.line_height {
+                    builder.push(
+                        StyleProperty::LineHeight(parley::LineHeight::FontSizeRelative(
+                            f32::from(height) / f32::from(size),
+                        )),
+                        span.range.clone(),
+                    );
+                }
+            }
+        }
         for (font, range) in styles {
             let primary = if font.family.as_ref() == ".SystemUIFont" {
                 &self.default_family
@@ -464,6 +515,23 @@ impl State {
                 range.clone(),
             );
         }
+        for badge in inline.badges.iter() {
+            builder.push(
+                StyleProperty::TextWrapMode(parley::TextWrapMode::NoWrap),
+                crate::typeset::badge_content(badge),
+            );
+        }
+        for (id, icon) in inline.icons.iter().enumerate() {
+            builder.push_inline_box(parley::InlineBox {
+                id: id as u64,
+                kind: parley::InlineBoxKind::InFlow,
+                index: icon.index,
+                width: f32::from(icon.size.width),
+                height: f32::from(icon.size.height),
+                baseline: Some(f32::from(icon.baseline)),
+                vertical_align: Default::default(),
+            });
+        }
         Ok(builder.build(text))
     }
 
@@ -477,7 +545,14 @@ impl State {
             !text.contains(['\n', '\r', '\u{2028}', '\u{2029}']),
             "expected a single logical line"
         );
-        let mut layout = self.build(text, size, styles, crate::ParagraphOptions::default())?;
+        let mut layout = self.build(
+            text,
+            size,
+            styles,
+            crate::ParagraphOptions::default(),
+            &[],
+            &Default::default(),
+        )?;
         layout.break_all_lines(None);
         layout.align(Alignment::Start, AlignmentOptions::default());
         Ok(layout)

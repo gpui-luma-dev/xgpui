@@ -250,6 +250,7 @@ fn cached_subpixel_tiles_use_scalar_alpha_and_restore_legacy_pipeline() -> Resul
         subpixel_variant: point(0, 0),
         scale_factor: 1.,
         is_emoji: false,
+        color_glyph: Default::default(),
         subpixel_rendering: true,
         dilation: 0,
     });
@@ -334,6 +335,7 @@ fn native_grayscale_tiles_keep_coverage_and_scene_mask() -> Result<()> {
         subpixel_variant: point(0, 0),
         scale_factor: 1.,
         is_emoji: false,
+        color_glyph: Default::default(),
         subpixel_rendering: false,
         dilation: 0,
     });

@@ -61,25 +61,18 @@ for styling, fallback, backend support and migration.
 
 | Path | Supported behavior |
 | --- | --- |
-| Flat line | One size, unwrapped, start-aligned, automatic base direction; UTF-8 indices and baseline-relative positions. Plain GPUI text uses this path. Right-to-left and mixed-direction lines paint in visual order with logical cluster indices, as native backends report them. See [Plain GPUI text and right-to-left](#plain-gpui-text-and-right-to-left). |
+| Flat line | One size, unwrapped, start-aligned, automatic base direction, UTF-8 indices and baseline-relative positions. Right-to-left and mixed-direction lines paint in visual order with logical cluster indices. |
 | `typeset()` | Element over the paragraph path: inherited GPUI text style, direction/language, wrapping, truncation and line clamps. |
 | Paragraph | Explicit base direction and paragraph language through GPUI (`layout_paragraph_with_options`) or `prepare_paragraph_with_options`; line height through the extension only; multiple descriptor runs, reflow, content widths, hit testing, carets and selection geometry. |
 
 ### Plain GPUI text and right-to-left
 
-Plain GPUI text (`div().child("…")`, `StyledText`) stays on the flat-line
-path; it does not switch to paragraphs when Parley is installed.
-
-| Works in plain GPUI text | Use `typeset()` or the paragraph API instead |
-| --- | --- |
-| Single-line right-to-left and mixed labels | Wrapped right-to-left or mixed text (lines wrap in visual order) |
-| Per-run colors, backgrounds, underlines and strikethrough | Carets, hit testing and selection inside right-to-left runs |
-| End truncation (keeps the logical start; the ellipsis follows the direction) | Start/end alignment and an explicit base direction |
-
-The same holds on native backends, whose flat lines use the same visual-order
-glyph records. Moving GPUI's text elements onto paragraphs is deferred; known
-limits and reopen conditions are tracked in
-[#332](https://github.com/gpui-luma-dev/xgpui/issues/332).
+Plain GPUI text (`div().child("…")`, `StyledText`) defaults to the flat-line
+path. Call `xgpui_parley::install_text_layout` to lay these elements out as
+Parley paragraphs, including mixed-direction wrapping, truncation and logical
+hit testing. This also installs the engine for `typeset()`. Use
+`set_text_layout_direction` for the app-wide base direction or `typeset().rtl()`
+for one element.
 
 Use `window.text_system().layout_paragraph(...)` and `gpui::paint_paragraph`
 for paragraph integration. Colors, backgrounds, decorations and editing behavior
@@ -92,6 +85,13 @@ uses finite `.notdef` fallback geometry and exposes an error-handler hook;
 a fallback result should not be mistaken for complete shaping support.
 
 ## The `typeset()` element
+
+With `install_text_layout`, wrap an ordinary styled label in
+`xgpui_parley::selectable_text("price", gpui::StyledText::new("מחיר 32 €"))`
+to enable drag selection and the platform copy shortcut. Give each selectable
+label a stable ID. Copy preserves original line endings and logical text order
+across bidi runs and soft wraps. A truncated label copies its visible source
+slices. Try both cases in `just text provider-selection`.
 
 `typeset("…")` is a text element shaped by this backend. Install the backend
 once, then use it wherever GPUI text would go:
@@ -112,6 +112,15 @@ It inherits the parent's text style: font, size, line height, color,
 `.direction(..)`/`.rtl()`/`.ltr()` and `.language(..)`. `.with_id(..)` exposes it
 to screen readers as a label, as with `gpui::Text`.
 
+With Parley installed, `.alignment(ParagraphAlignment::Justify)` overrides
+inherited alignment. The four choices are logical start, center, logical end
+and justify. Justification distributes spare width across soft-wrapped lines.
+The final line and lines ending at a hard break use logical start. At unbounded
+width, justify also uses logical start. A caller that already holds a shape can
+use `shape.layout_with_alignment(Some(width), alignment)`, or `None` for
+unbounded width. Alignment changes reuse shaping. Existing `ParagraphOptions`
+struct literals and `shape.layout(width)` calls remain source-compatible.
+
 - **Sizing:** wrapping text reports Parley's min-content and max-content widths
   to layout, so it can shrink to its longest word in flex layouts (native GPUI
   text reports its single-line width for both).
@@ -130,11 +139,102 @@ to screen readers as a label, as with `gpui::Text`.
   variations (shaped per run), color, background, underline and strikethrough.
   Truncated text maps back to its source runs, so styles follow the kept text and
   the affix takes its neighbor's style. Decorations use GPUI's own placement.
-  Runs share the inherited font size, and weights and styles need real faces.
+  Weights and styles need real faces. Use `.with_spans(...)?` to override
+  font size or content language on sorted, disjoint UTF-8 byte ranges of the
+  original text. A span can cross a run boundary. Omitted fields inherit the
+  paragraph defaults. Invalid ranges and nonpositive or nonfinite sizes return
+  an error. For example, this label enlarges the platform number:
 
-Not yet supported: selection, editing and interactive ranges (links).
-Plain GPUI text under this backend uses the flat-line path, which rejects
-right-to-left text; use `typeset()` for it.
+  ```rust
+  typeset("Platform 12").with_spans([ParagraphSpan {
+      range: 9..11,
+      language: None,
+      font_size: Some(px(32.)),
+  }])?
+  ```
+
+  The engine keys shaping by effective span ranges, sizes and languages after
+  hard-break normalization. A sized span scales line height by the inherited
+  line-height/font-size ratio when the paragraph specifies a line height.
+  Reflow, selection and paint use the shaped sizes. Truncation carries the
+  adjacent source style onto the ellipsis. For retained shapes use
+  `ParleyTextSystem::prepare_paragraph_with_spans`. Try `just text run-styles`
+  to compare Persian and Urdu digit forms and select across different sizes.
+
+Call `typeset(text).selectable("report")` with a stable element ID to enable
+read-only drag selection and Ctrl+C (Command+C on macOS). The highlight follows
+the visible glyphs across wrapped bidirectional lines. Copy follows logical
+source order, preserves source line endings, and skips hidden text and inserted
+ellipsis characters. The plain-text fallback without an installed engine
+remains display-only. Editing belongs to controls using the paragraph API.
+
+### Passive inline icons
+
+`Typeset::with_inline_icons` inserts monochrome SVGs at ordered UTF-8 byte
+boundaries in the original text. For example, place a refresh icon before
+the word “Sync”:
+
+```rust
+let label = typeset("Ready. Sync now")
+    .with_inline_icons([InlineIcon::new(7, size(px(20.), px(20.)), svg_bytes)])?
+    .selectable("sync-status");
+```
+
+The icon occupies its declared width and height as one in-flow box. Its bottom
+edge rests on the text baseline by default. Use `.with_baseline(px(15.))` to
+place the baseline 15 logical pixels below its top edge. Icons use the adjacent
+text color and share the label's hit target. Dragging from any point inside an
+icon starts at its insertion boundary. Copy and the accessible label contain
+the original text, including original line endings. Put meaningful status
+information in that text.
+
+Truncation keeps an icon with its following source character, or with the
+preceding character at end of text. Line clamps clip boxes along with text.
+Without the Parley engine the label displays its source text. Try both
+baseline placements and drag-copy in `just text inline-icons`.
+
+### Passive inline badges
+
+Mark a nonempty UTF-8 byte range in the original string. The range supplies
+the label, so edits to text, selection, clipboard output and accessible names
+all refer to the same string.
+
+```rust
+let label = typeset("Try Public Beta today")
+    .with_inline_badges([InlineBadge::new(4..15, rgb(0x365984))])?
+    .selectable("release-status");
+```
+
+Badges keep their text on one line, share its baseline, and inherit its font,
+size, language and foreground. The background has rounded corners and one
+nonbreaking space of horizontal padding on either side. Selecting inside a
+badge can copy part of its text. A selection across the badge copies the
+source range once. Padding and direction-isolation characters are display
+details and add no clipboard bytes. Truncation keeps or removes a whole badge.
+Ranges must be ordered, disjoint and confined to one logical line. Plain GPUI
+fallback displays the original text. Run `just text inline-badges` for the
+wide and narrow mixed-direction examples.
+
+### Interactive inline chips
+
+Give an inline badge a stable ID and a GPUI action. The enclosing view can
+handle that action with its usual `.on_action(...)` listener.
+
+```rust
+gpui::actions!(release, [ShowRelease]);
+let chip = InlineBadge::new(4..15, rgb(0x365984)).with_action("release-chip", ShowRelease);
+let label = typeset("Try Public Beta today")
+    .with_inline_badges([chip])?
+    .selectable("release-status");
+```
+
+A visible chip is a tab stop with a button role and a name taken from its
+source text. Clicking it or pressing Enter or Space while it has focus
+dispatches the action. In a selectable paragraph, dragging from the chip
+selects text and cancels activation, even when the pointer returns to its
+starting point. Truncated or clamped-away chips have no pointer target or
+tab stop. Without the Parley engine, the plain-text fallback displays the
+label. Run `just text inline-chips` to try it with an activation counter.
 
 ## Color emoji
 
@@ -146,16 +246,32 @@ CBDT, as in Noto Color Emoji). Register the platform emoji font like any other
 font; families named "…Emoji…" with color tables become automatic last-resort
 fallbacks, so text styles need not list them.
 
+Use `.font_palette(1)` on a styled container to select its second CPAL palette.
+The palette index cascades to children and defaults to zero. A font with no
+matching palette uses its first one. COLR foreground layers and gradient stops
+use the glyph's text-run color, including alpha. Embedded bitmap emoji keep
+their own colors. Run `just text color-glyphs` to switch palettes on the same
+glyphs in plain text and `typeset()`.
+
+The raster tests sample a concentric radial gradient and a partial sweep from
+Google's COLRv1 Static Test Glyphs font. They check interpolated palette colors,
+sweep direction and the colors beyond the gradient stops.
+
+## Monochrome bitmap strikes
+
+Embedded EBDT and CBDT coverage masks use the run's text color and opacity.
+An exact device-size strike takes precedence over an outline. Between strikes,
+glyphs with outlines use them; bitmap-only glyphs scale the selected strike
+with nearest-neighbor sampling. Bearings snap to the device pixel grid.
+`just text bitmap-strikes` shows Cozette at its native 13 pixels per em and at
+two enlarged sizes.
+
 ## Current limits
 
-Synthetic styles, LCD rasterization, dilation, inline boxes, vertical layout and
-split-style cluster fragments are unsupported. Color glyphs use the font's first
-palette and black for the foreground color; monochrome bitmap strikes are not
-drawn. COLR sweep and radial gradients are implemented but not yet verified
-against a real font.
+Synthetic styles, LCD rasterization, dilation, arbitrary embedded widgets, vertical layout and
+split-style cluster fragments are unsupported.
 Raster requests above 4096 pixels per device dimension are rejected.
-Languages apply per paragraph, not per run. Explicit alignment and advanced
-styling remain follow-ups. An empty right-to-left paragraph places its caret
+An empty right-to-left paragraph places its caret
 slightly inside the right edge, following Parley's nominal empty-line advance.
 
 Retained face IDs are not recycled, and old layouts remain rasterizable after

@@ -100,6 +100,7 @@ fn check_text_backend(backend: &dyn PlatformTextSystem) -> anyhow::Result<()> {
                 scale_factor: 1.0,
                 subpixel_variant: gpui::point(0, 0),
                 is_emoji: false,
+                color_glyph: Default::default(),
                 subpixel_rendering: false,
                 dilation: 0,
             };

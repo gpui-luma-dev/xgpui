@@ -188,11 +188,18 @@ impl RegisteredFace {
     pub fn typographic_bounds(&self, glyph: GlyphId) -> Result<Bounds<f32>> {
         let font = self.font()?;
         let metrics = font.glyph_metrics(FontSize::unscaled(), LocationRef::new(&self.coords));
-        Ok(bounds(
-            metrics
-                .bounds(skrifa::GlyphId::new(glyph.0))
-                .context("missing glyph bounds")?,
-        ))
+        let glyph = skrifa::GlyphId::new(glyph.0);
+        let outline = metrics.bounds(glyph);
+        if let Some(b) = outline
+            && b.x_max > b.x_min
+            && b.y_max > b.y_min
+        {
+            return Ok(bounds(b));
+        }
+        if let Some(b) = crate::raster::bitmap_ink_bounds(&font, glyph)? {
+            return Ok(b);
+        }
+        Ok(bounds(outline.context("missing glyph bounds")?))
     }
 }
 

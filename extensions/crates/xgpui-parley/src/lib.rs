@@ -20,10 +20,13 @@ pub use raster::GlyphRasterizer;
 mod backend;
 pub use backend::{LayoutErrorHandler, ParleyTextSystem};
 mod options;
-pub use options::{ParagraphOptions, TextDirection, TextLanguage};
+pub use options::{
+    ParagraphAlignment, ParagraphOptions, ParagraphSpan, TextDirection, TextLanguage,
+};
 pub mod typeset;
 pub use typeset::{
-    BaseDir, TextLayoutDirection, Typeset, install_text_layout, set_text_layout_direction, typeset,
+    BaseDir, InlineBadge, InlineIcon, TextLayoutDirection, Typeset, install_text_layout,
+    selectable_text, set_text_layout_direction, typeset,
 };
 
 #[cfg(test)]

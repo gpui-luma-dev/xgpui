@@ -710,6 +710,13 @@ pub trait Styled: Sized {
         self
     }
 
+    /// Selects the CPAL palette for color glyphs in this element and its children.
+    /// Parley uses palette zero when the selected font lacks this palette.
+    fn font_palette(mut self, index: u16) -> Self {
+        self.text_style().font_palette = Some(index);
+        self
+    }
+
     /// Sets the font features of this element and its children.
     fn font_features(mut self, features: FontFeatures) -> Self {
         self.text_style().font_features = Some(features);

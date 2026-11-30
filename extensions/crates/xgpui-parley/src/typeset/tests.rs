@@ -47,6 +47,9 @@ impl Fixture {
 
     fn spec(&self, text: &str) -> TypesetSpec {
         TypesetSpec {
+            icons: Arc::default(),
+            badges: Arc::default(),
+            spans: Arc::default(),
             text: text.to_owned().into(),
             fonts: Arc::new([FontRun {
                 len: text.len(),
@@ -61,7 +64,7 @@ impl Fixture {
             wrap: true,
             overflow: None,
             line_clamp: None,
-            align: AlignKey::Start,
+            align: ParagraphAlignment::Start,
         }
     }
 
@@ -148,7 +151,16 @@ fn wrapped_text_reports_min_and_max_content_like_taffys_parley_example() {
     let spec = fixture.spec("alpha beta gamma delta");
     let (min, max) = fixture
         .engine
-        .shape(&spec, &spec.text, spec.fonts.clone())
+        .shape(
+            &spec,
+            &spec.text,
+            spec.fonts.clone(),
+            spec.spans.clone(),
+            InlineGeometry {
+                icons: spec.icons.clone(),
+                badges: spec.badges.clone(),
+            },
+        )
         .unwrap()
         .shape
         .content_widths();
@@ -269,10 +281,10 @@ fn rtl_truncation_shows_the_ellipsis_on_the_left_and_aligns_to_the_right() {
         .fold(px(f32::MAX), Pixels::min);
     assert!(ellipsis_x < others_x, "logical end is the visual left");
     // Start alignment places an unbroken RTL line at the right edge.
-    assert_eq!(AlignKey::Start.offset(px(30.0), true), px(30.0));
-    assert_eq!(AlignKey::Start.offset(px(30.0), false), px(0.0));
-    assert_eq!(AlignKey::End.offset(px(30.0), true), px(0.0));
-    assert_eq!(AlignKey::Center.offset(px(30.0), true), px(15.0));
+    assert_eq!(ParagraphAlignment::Start.offset(px(30.0), true), px(30.0));
+    assert_eq!(ParagraphAlignment::Start.offset(px(30.0), false), px(0.0));
+    assert_eq!(ParagraphAlignment::End.offset(px(30.0), true), px(0.0));
+    assert_eq!(ParagraphAlignment::Center.offset(px(30.0), true), px(15.0));
 }
 
 #[test]
@@ -304,6 +316,709 @@ fn line_clamp_limits_height_and_truncates_the_last_line() {
         .unwrap()
         .line_count();
     assert!(lines <= 2, "{shown}");
+}
+
+#[test]
+fn badges_wrap_as_a_unit_share_the_baseline_and_truncate_whole() {
+    let fixture = Fixture::new();
+    for (text, label) in [
+        ("Read Public Beta today", "Public Beta"),
+        ("קראו גרסת בטא היום", "גרסת בטא"),
+        ("Read גרסת Beta today", "גרסת Beta"),
+    ] {
+        let start = text.find(label).unwrap();
+        let badge = InlineBadge::new(start..start + label.len(), gpui::rgb(0x264466));
+        let (display, map) = badge::BadgeMap::expand(&text.into(), &[badge], &mut []);
+        let mut spec = fixture.spec(&display);
+        spec.badges = map.normalized_ranges(&Breaks::default());
+        let range = spec.badges[0].clone();
+        let wide = fixture.fit(&spec, AvailableSpace::MaxContent);
+        let wide = prepare(&fixture.engine, &wide, wide.size.width).unwrap();
+        let metrics = wide
+            .layout
+            .parley_layout()
+            .lines()
+            .next()
+            .unwrap()
+            .metrics()
+            .baseline;
+        let glyphs = wide.layout.runs().iter().flat_map(|run| &run.glyphs);
+        assert!(
+            glyphs
+                .filter(|g| range.contains(&g.index))
+                .any(|g| (f32::from(g.position.y) - metrics).abs() < 0.01)
+        );
+        let label_width = fixture
+            .fit(&fixture.spec(label), AvailableSpace::MaxContent)
+            .size
+            .width;
+        let badge_bounds = range_rects(&wide.layout, badge_content(&range))
+            .into_iter()
+            .reduce(|a, b| a.union(&b))
+            .unwrap();
+        assert!(
+            badge_bounds.size.width > label_width,
+            "{text}: {badge_bounds:?}"
+        );
+        for width in [label_width + px(22.), label_width / 2.] {
+            let fit = fixture.fit(&spec, AvailableSpace::Definite(width));
+            let prepared = prepare(&fixture.engine, &fit, width).unwrap();
+            let lines: Vec<_> = prepared
+                .layout
+                .parley_layout()
+                .lines()
+                .map(|l| l.text_range())
+                .collect();
+            assert!(lines.len() > 1);
+            assert!(
+                lines.iter().any(|l| l.start <= badge_content(&range).start
+                    && l.end >= badge_content(&range).end),
+                "{text}: {range:?} in {lines:?}"
+            );
+        }
+        for overflow in [
+            OverflowKey::End(ellipsis()),
+            OverflowKey::Start(ellipsis()),
+            OverflowKey::Middle(ellipsis()),
+        ] {
+            let cut = nowrap(spec.clone(), Some(overflow));
+            let fit = fixture.fit(&cut, AvailableSpace::Definite(label_width));
+            let shown = fit.shaped.shape.source();
+            assert!(
+                !shown.contains(['\u{2068}', '\u{2069}', '\u{00a0}']),
+                "partial badge: {shown:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn badge_endpoints_validate_and_padding_maps_to_original_boundaries() {
+    let text = "éא\r\nBeta";
+    let badge = |range| InlineBadge::new(range, gpui::rgb(0x264466));
+    for invalid in [
+        vec![badge(0..0)],
+        vec![badge(1..4)],
+        vec![badge(0..5)],
+        vec![badge(4..6)],
+        vec![badge(0..4), badge(2..4)],
+        vec![badge(6..20)],
+    ] {
+        assert!(typeset(text).with_inline_badges(invalid).is_err());
+    }
+    let badges = [badge(0..2), badge(2..4), badge(6..10)];
+    let mut runs = vec![
+        TextStyle::default().to_run(2),
+        TextStyle::default().to_run(8),
+    ];
+    let (shown, map) = badge::BadgeMap::expand(&text.into(), &badges, &mut runs);
+    assert_eq!(runs[0].len, map.normalized_ranges(&Breaks::default())[0].len());
+    assert_eq!(runs.iter().map(|r| r.len).sum::<usize>(), shown.len());
+    let (_, _, mut breaks) = hard_breaks(&shown, runs);
+    breaks.badges = map;
+    for index in [0, 2, 4, 6, 7, 8, 9, 10] {
+        assert_eq!(breaks.to_source(breaks.to_normalized(index)), index);
+    }
+}
+
+#[test]
+fn adjacent_badges_have_independent_wrap_and_hit_boundaries() {
+    let text = "Betaחדש";
+    let first = "Beta".len();
+    let badges = [
+        InlineBadge::new(0..first, gpui::rgb(0x264466)),
+        InlineBadge::new(first..text.len(), gpui::rgb(0x882266)),
+    ];
+    let (shown, map) = badge::BadgeMap::expand(&text.into(), &badges, &mut []);
+    let fixture = Fixture::new();
+    let mut spec = fixture.spec(&shown);
+    spec.badges = map.normalized_ranges(&Breaks::default());
+    let width = px(55.);
+    let fit = fixture.fit(&spec, AvailableSpace::Definite(width));
+    let layout = prepare(&fixture.engine, &fit, width).unwrap().layout;
+    assert_eq!(layout.line_count(), 2, "{:?}", fit.size);
+    for (i, (badge, range)) in badges.iter().zip(spec.badges.iter()).enumerate() {
+        let rect = range_rects(&layout, badge_content(range))
+            .into_iter()
+            .reduce(|a, b| a.union(&b))
+            .unwrap();
+        assert_eq!(rect.size.height, LINE_HEIGHT, "{range:?} {rect:?}");
+        let hit = |x| {
+            map.to_source(
+                layout
+                    .hit_test(point(x, rect.center().y))
+                    .unwrap()
+                    .byte_index,
+            )
+        };
+        let left = hit(rect.left() + px(1.));
+        let right = hit(rect.right() - px(1.));
+        let ends = if i == 0 { (left, right) } else { (right, left) };
+        assert_eq!(ends, (badge.range.start, badge.range.end));
+    }
+}
+
+#[test]
+fn chip_click_and_keys_activate_but_selection_drags_never_do() {
+    use gpui::{Context, KeyDownEvent, KeyUpEvent, Keystroke, MouseButton, Render};
+    use std::cell::Cell;
+    gpui::actions!(chip_tests, [OpenRelease]);
+    const TEXT: &str = "Release דוח Public Beta is available.\r\nNext row";
+    struct Label(Rc<Cell<usize>>);
+    impl Render for Label {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let start = TEXT.find("Public Beta").unwrap();
+            let chip = InlineBadge::new(start..start + "Public Beta".len(), gpui::rgb(0x365984))
+                .with_action("release-chip", OpenRelease);
+            let count = self.0.clone();
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .p_4()
+                .on_action(move |_: &OpenRelease, _, _| count.set(count.get() + 1))
+                .child(
+                    div()
+                        .w(px(130.))
+                        .font(font())
+                        .text_size(px(16.))
+                        .line_height(LINE_HEIGHT)
+                        .debug_selector(|| "chip-text".into())
+                        .child(
+                            typeset(TEXT)
+                                .with_inline_badges([chip])
+                                .unwrap()
+                                .selectable("release"),
+                        ),
+                )
+        }
+    }
+    let (mut cx, _) = provider_app();
+    let count = Rc::new(Cell::new(0));
+    let (_, visual) = cx.add_window_view(|_, _| Label(count.clone()));
+    let chip = visual.debug_bounds("release-chip").unwrap();
+    let label = visual.debug_bounds("chip-text").unwrap();
+    let start = point(chip.left() + px(1.), chip.center().y);
+    let end = label.bottom_right() - point(px(1.), px(2.));
+    let left = MouseButton::Left;
+    visual.simulate_mouse_down(start, left, Default::default());
+    visual.simulate_mouse_move(end, left, Default::default());
+    visual.simulate_mouse_up(end, left, Default::default());
+    visual.simulate_keystrokes("secondary-c");
+    let copy = visual.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(
+        copy.as_deref(),
+        Some("Public Beta is available.\r\nNext row")
+    );
+    // End over the chip, then exercise leaving and returning to the press point.
+    for release in [chip.center(), start] {
+        visual.simulate_mouse_down(start, left, Default::default());
+        visual.simulate_mouse_move(end, left, Default::default());
+        visual.simulate_mouse_move(release, left, Default::default());
+        visual.simulate_mouse_up(release, left, Default::default());
+    }
+    assert_eq!(count.get(), 0, "a drag must never dispatch the chip action");
+    visual.simulate_click(chip.center(), Default::default());
+    assert_eq!(count.get(), 1);
+    visual.update(|window, cx| {
+        window.blur(cx);
+        window.focus_next(cx);
+    });
+    for (key, expected) in [("enter", 2), ("space", 3)] {
+        let keystroke =
+            visual.update(|_, cx| Keystroke::parse_with_os(key, cx.platform_info().os).unwrap());
+        visual.simulate_event(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        visual.simulate_event(KeyUpEvent { keystroke });
+        assert_eq!(count.get(), expected, "{key}");
+    }
+}
+
+#[test]
+fn chip_targets_follow_visible_badges_and_do_not_require_selection() {
+    use gpui::{Context, Render};
+    use std::cell::Cell;
+    gpui::actions!(visible_chip_tests, [ChooseChip]);
+    let chip = |range, id| InlineBadge::new(range, gpui::rgb(0x365984)).with_action(id, ChooseChip);
+    assert!(
+        typeset("one two")
+            .with_inline_badges([chip(0..3, "same"), chip(4..7, "same")])
+            .is_err()
+    );
+    struct Label(Rc<Cell<usize>>);
+    impl Render for Label {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let chip = |range, id: &'static str| {
+                InlineBadge::new(range, gpui::rgb(0x365984)).with_action(id, ChooseChip)
+            };
+            let count = self.0.clone();
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .font(font())
+                .text_size(px(16.))
+                .line_height(LINE_HEIGHT)
+                .on_action(move |_: &ChooseChip, _, _| count.set(count.get() + 1))
+                .child(
+                    div().w(px(100.)).line_clamp(1).child(
+                        typeset("One\r\nTwo")
+                            .with_id("clamped")
+                            .with_inline_badges([
+                                chip(0..3, "visible-chip"),
+                                chip(5..8, "clamped-chip"),
+                            ])
+                            .unwrap(),
+                    ),
+                )
+                .child(
+                    div().w(px(60.)).truncate().child(
+                        typeset("Prefix then Large Badge")
+                            .with_inline_badges([chip(12..23, "truncated-chip")])
+                            .unwrap(),
+                    ),
+                )
+        }
+    }
+    let (mut cx, _) = provider_app();
+    let count = Rc::new(Cell::new(0));
+    let (_, visual) = cx.add_window_view(|_, _| Label(count.clone()));
+    assert!(visual.debug_bounds("clamped-chip").is_none());
+    assert!(visual.debug_bounds("truncated-chip").is_none());
+    let visible = visual.debug_bounds("visible-chip").unwrap();
+    visual.simulate_click(visible.center(), Default::default());
+    assert_eq!(count.get(), 1);
+}
+
+#[test]
+fn reverse_drag_across_a_wrapped_mixed_direction_badge_copies_the_source_once() {
+    use gpui::{Context, MouseButton, Render};
+    const TEXT: &str = "Report דוח Public Beta is available.\r\nNext row";
+    struct Label;
+    impl Render for Label {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let start = TEXT.find("Public Beta").unwrap();
+            let badge = InlineBadge::new(start..start + "Public Beta".len(), gpui::rgb(0x264466));
+            div().flex().flex_col().items_start().p_4().child(
+                div()
+                    .w(px(120.))
+                    .font(font())
+                    .text_size(px(16.))
+                    .line_height(LINE_HEIGHT)
+                    .debug_selector(|| "badge-label".into())
+                    .child(
+                        typeset(TEXT)
+                            .with_inline_badges([badge])
+                            .unwrap()
+                            .selectable("report"),
+                    ),
+            )
+        }
+    }
+    let (mut cx, _) = provider_app();
+    let (_, visual) = cx.add_window_view(|_, _| Label);
+    let bounds = visual.debug_bounds("badge-label").unwrap();
+    assert!(bounds.size.height >= LINE_HEIGHT * 3.);
+    let first = bounds.origin + point(px(0.1), px(3.));
+    let end = bounds.bottom_right() - point(px(1.), px(2.));
+    let start = TEXT.find("Public Beta").unwrap();
+    let badge = InlineBadge::new(start..start + "Public Beta".len(), gpui::rgb(0x264466));
+    let (display, map) = badge::BadgeMap::expand(&TEXT.into(), &[badge], &mut []);
+    let (display, _, breaks) =
+        hard_breaks(&display, vec![TextStyle::default().to_run(display.len())]);
+    let fixture = Fixture::new();
+    let mut spec = fixture.spec(&display);
+    spec.badges = map.normalized_ranges(&breaks);
+    let fit = fixture.fit(&spec, AvailableSpace::Definite(bounds.size.width));
+    let layout = prepare(&fixture.engine, &fit, bounds.size.width)
+        .unwrap()
+        .layout;
+    let caret = |byte| {
+        let index = breaks.to_normalized(map.to_display(byte));
+        let rect = layout
+            .caret_bounds(ParagraphPosition {
+                byte_index: index,
+                affinity: TextAffinity::Downstream,
+            })
+            .unwrap();
+        bounds.origin + point(rect.left() + px(0.1), rect.center().y)
+    };
+    for (from, to, expected) in [
+        (end, first, TEXT),
+        (caret(start + 6), caret(start + 1), "ublic"),
+    ] {
+        visual.simulate_mouse_down(from, MouseButton::Left, Default::default());
+        visual.simulate_mouse_move(to, MouseButton::Left, Default::default());
+        visual.simulate_mouse_up(to, MouseButton::Left, Default::default());
+        visual.simulate_keystrokes("secondary-c");
+        let copy = visual.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+        assert_eq!(copy.as_deref(), Some(expected));
+    }
+}
+
+#[test]
+fn inline_boxes_align_wrap_and_hit_the_source_boundary() {
+    let fixture = Fixture::new();
+    for text in ["One two three", "אחת שתיים שלוש"] {
+        let anchor = text.find(' ').unwrap() + 1;
+        let mut spec = fixture.spec(text);
+        spec.icons = Arc::new([IconBox {
+            index: anchor,
+            slot: 0,
+            size: size(px(32.), px(36.)),
+            baseline: px(27.),
+        }]);
+        let layout_at = |width| {
+            let fitted = fixture.fit(&spec, AvailableSpace::Definite(width));
+            let layout = prepare(&fixture.engine, &fitted, width).unwrap().layout;
+            assert_eq!(fitted.size.height, px(layout.parley_layout().height()));
+            layout
+        };
+        let wide = layout_at(px(280.));
+        let narrow = layout_at(px(53.));
+        assert_eq!(wide.line_count(), 1);
+        assert!(narrow.line_count() > 1);
+        for layout in [&wide, &narrow] {
+            assert_eq!(layout.icons.len(), 1);
+            let icon = &layout.icons[0];
+            let line = layout
+                .parley_layout()
+                .lines()
+                .find(|l| {
+                    l.items()
+                        .any(|item| matches!(item, parley::PositionedLayoutItem::InlineBox(_)))
+                })
+                .unwrap();
+            assert_eq!(icon.bounds.size, size(px(32.), px(36.)));
+            assert!((f32::from(icon.bounds.top()) + 27. - line.metrics().baseline).abs() < 0.01);
+            for x in [icon.bounds.left() + px(1.), icon.bounds.right() - px(1.)] {
+                assert_eq!(
+                    layout
+                        .hit_test(point(x, icon.bounds.center().y))
+                        .unwrap()
+                        .byte_index,
+                    anchor
+                );
+            }
+        }
+        assert!(narrow.icons[0].bounds.top() > wide.icons[0].bounds.top());
+    }
+}
+
+#[test]
+fn icons_can_fill_an_empty_label_or_trigger_truncation_on_their_own() {
+    let fixture = Fixture::new();
+    let mut spec = fixture.spec("");
+    let icon = IconBox {
+        index: 0,
+        slot: 0,
+        size: size(px(48.), px(30.)),
+        baseline: px(30.),
+    };
+    spec.icons = Arc::new([icon.clone()]);
+    let fit = fixture.fit(&spec, AvailableSpace::MaxContent);
+    assert!(
+        fit.size.width >= px(48.) && fit.size.height >= px(30.),
+        "{:?}",
+        fit.size
+    );
+    let layout = prepare(&fixture.engine, &fit, fit.size.width)
+        .unwrap()
+        .layout;
+    assert_eq!(
+        layout
+            .hit_test(layout.icons[0].bounds.center())
+            .unwrap()
+            .byte_index,
+        0
+    );
+
+    let mut spec = nowrap(fixture.spec("abc"), Some(OverflowKey::End(ellipsis())));
+    spec.icons = Arc::new([IconBox { index: 2, ..icon }]);
+    let fit = fixture.fit(&spec, AvailableSpace::Definite(px(40.)));
+    assert!(fit.shaped.shape.source().ends_with('…'));
+    let layout = prepare(&fixture.engine, &fit, px(40.)).unwrap().layout;
+    assert!(layout.icons.is_empty());
+}
+
+#[test]
+fn icon_only_labels_paint_the_current_svg_with_cached_geometry() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (mut cx, parley) = provider_app();
+    let errors = Arc::new(AtomicUsize::new(0));
+    parley.set_layout_error_handler(Arc::new({
+        let errors = errors.clone();
+        move |_| {
+            errors.fetch_add(1, Ordering::Relaxed);
+        }
+    }));
+    let visual = cx.add_empty_window();
+    let draw = |visual: &mut VisualTestContext, svg: &[u8]| {
+        let icon = InlineIcon::new(0, size(px(20.), px(20.)), svg);
+        visual.draw(
+            point(px(0.), px(0.)),
+            size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
+            |_, _| {
+                typeset("")
+                    .with_runs(vec![])
+                    .with_inline_icons([icon])
+                    .unwrap()
+            },
+        );
+    };
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><circle cx="4" cy="4" r="3"/></svg>"#;
+    draw(visual, svg);
+    assert_eq!(errors.load(Ordering::Relaxed), 0);
+    let shaped = parley.shape_calls();
+    draw(visual, b"invalid SVG");
+    assert_eq!(
+        errors.load(Ordering::Relaxed),
+        1,
+        "paint read the new artwork"
+    );
+    assert_eq!(parley.shape_calls(), shaped, "same geometry");
+}
+
+#[test]
+fn clamping_at_an_icon_only_line_keeps_the_preceding_text_selectable() {
+    let fixture = Fixture::new();
+    let mut spec = fixture.spec("ab cd ef");
+    spec.icons = Arc::new([IconBox {
+        index: 3,
+        slot: 0,
+        size: size(px(39.), px(25.)),
+        baseline: px(20.),
+    }]);
+    spec.line_clamp = Some(2);
+    let width = px(40.);
+    let fit = fixture.fit(&spec, AvailableSpace::Definite(width));
+    let prepared = prepare(&fixture.engine, &fit, width).unwrap();
+    assert!(prepared.clamp_height.is_some());
+    assert_eq!(prepared.visible_end(), 3);
+    let icon = &prepared.layout.icons[0];
+    let beside = point(icon.bounds.right() + px(0.5), icon.bounds.center().y);
+    assert_eq!(prepared.layout.hit_test(beside).unwrap().byte_index, 3);
+}
+
+#[test]
+fn dragging_from_and_across_an_inline_icon_copies_logical_text_only() {
+    use gpui::{Context, MouseButton, Render};
+    const TEXT: &str = "Report אבגד and totals\r\nNext row 75";
+    let anchor = TEXT.find('ב').unwrap();
+    let width = px(135.);
+    let icon_size = size(px(22.), px(24.));
+    struct Label(InlineIcon, Pixels);
+    impl Render for Label {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().flex().flex_col().items_start().p_4().child(
+                div()
+                    .w(self.1)
+                    .font(font())
+                    .text_size(px(16.))
+                    .line_height(LINE_HEIGHT)
+                    .debug_selector(|| "icon-label".into())
+                    .child(
+                        typeset(TEXT)
+                            .with_inline_icons([self.0.clone()])
+                            .unwrap()
+                            .selectable("report"),
+                    ),
+            )
+        }
+    }
+    let svg = &br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>"#[..];
+    let icon = InlineIcon::new(anchor, icon_size, svg);
+    let fixture = Fixture::new();
+    let (normalized, _, breaks) =
+        hard_breaks(&TEXT.into(), vec![TextStyle::default().to_run(TEXT.len())]);
+    let mut spec = fixture.spec(&normalized);
+    spec.icons = inline_icon::normalize(std::slice::from_ref(&icon), &breaks);
+    let fit = fixture.fit(&spec, AvailableSpace::Definite(width));
+    let positioned = prepare(&fixture.engine, &fit, width).unwrap().layout;
+    let parley = backend();
+    let mut cx =
+        TestAppContext::build_with_text_system(TestDispatcher::new(0), None, parley.clone());
+    cx.update(|cx| install(parley, cx));
+    let (_, visual) = cx.add_window_view(|_, _| Label(icon, width));
+    let bounds = visual.debug_bounds("icon-label").unwrap();
+    let inside = bounds.origin + positioned.icons[0].bounds.center();
+    let end = bounds.bottom_right() - point(px(1.), px(2.));
+    let first = bounds.origin + point(px(0.1), px(4.));
+    for (from, to, expected) in [(inside, end, &TEXT[anchor..]), (end, first, TEXT)] {
+        visual.simulate_mouse_down(from, MouseButton::Left, Default::default());
+        visual.simulate_mouse_move(to, MouseButton::Left, Default::default());
+        visual.simulate_mouse_up(to, MouseButton::Left, Default::default());
+        visual.simulate_keystrokes("secondary-c");
+        let copied = visual.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+        assert_eq!(copied.as_deref(), Some(expected));
+    }
+}
+
+#[test]
+fn inline_icons_follow_retained_text_and_validate_source_geometry() {
+    let fixture = Fixture::new();
+    let mut spec = nowrap(fixture.spec(FOX), Some(OverflowKey::Middle(ellipsis())));
+    let icon = |slot, index| IconBox {
+        slot,
+        index,
+        size: size(px(10.), px(12.)),
+        baseline: px(12.),
+    };
+    spec.icons = Arc::new([
+        icon(0, 0),
+        icon(1, FOX.find("jumps").unwrap()),
+        icon(2, FOX.len()),
+    ]);
+    let fit = fixture.fit(&spec, AvailableSpace::Definite(px(125.)));
+    let layout = prepare(&fixture.engine, &fit, px(125.)).unwrap().layout;
+    let slots: Vec<_> = layout.icons.iter().map(|i| i.slot).collect();
+    assert_eq!(slots, [0, 2]);
+    assert!(layout.source().contains('…'));
+    let new = |index| InlineIcon::new(index, size(px(10.), px(12.)), &b"svg"[..]);
+    for icons in [
+        vec![new(1)],
+        vec![new(3)],
+        vec![new(7)],
+        vec![new(2), new(0)],
+        vec![new(0).with_baseline(px(13.))],
+    ] {
+        assert!(typeset("é\r\nx").with_inline_icons(icons).is_err());
+    }
+    let text: SharedString = "é\r\nx".into();
+    let (_, _, breaks) = hard_breaks(&text, vec![TextStyle::default().to_run(text.len())]);
+    let icons = inline_icon::normalize(&[new(4)], &breaks);
+    assert_eq!(icons[0].index, "é\u{2028}".len());
+}
+
+#[test]
+fn language_and_size_overrides_shape_and_cache_independently() {
+    let fixture = Fixture::new();
+    let digits = "۴۵۶۷";
+    let text = format!("{digits} / {digits}");
+    let split = text.rfind(digits).unwrap();
+    let fa = TextLanguage::parse("fa").unwrap();
+    let ur = TextLanguage::parse("ur").unwrap();
+    let mut spec = fixture.spec(&text);
+    spec.options.language = Some(fa);
+    let fit = |spec: &TypesetSpec| fixture.fit(spec, AvailableSpace::MaxContent).shaped;
+    let original = fit(&spec);
+    let span = ParagraphSpan {
+        range: split..text.len(),
+        language: Some(ur),
+        font_size: None,
+    };
+    spec.spans = Arc::new([span.clone()]);
+    let localized = fit(&spec);
+    let ids = |shape: &Shaped, range: Range<usize>| {
+        let layout = shape.shape.layout(px(500.)).unwrap();
+        let mut glyphs: Vec<_> = layout
+            .runs()
+            .iter()
+            .flat_map(|r| &r.glyphs)
+            .filter(|g| range.contains(&g.index))
+            .map(|g| (g.index, g.id))
+            .collect();
+        glyphs.sort_by_key(|g| g.0);
+        glyphs.into_iter().map(|g| g.1).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        ids(&localized, 0..digits.len()),
+        ids(&original, 0..digits.len())
+    );
+    assert_ne!(
+        ids(&localized, split..text.len()),
+        ids(&original, split..text.len())
+    );
+    spec.spans = Arc::new([ParagraphSpan {
+        font_size: Some(px(32.)),
+        ..span.clone()
+    }]);
+    let enlarged = fit(&spec);
+    assert!(!Arc::ptr_eq(&localized.shape, &enlarged.shape));
+    assert!(enlarged.shape.content_widths().1 > localized.shape.content_widths().1);
+    let layout = enlarged.shape.layout(px(500.)).unwrap();
+    for (index, run) in layout.runs().iter().enumerate() {
+        for glyph in &run.glyphs {
+            assert_eq!(
+                layout.font_size_for_run(index),
+                if glyph.index >= split {
+                    px(32.)
+                } else {
+                    px(16.)
+                }
+            );
+        }
+    }
+    let calls = fixture.shape_calls();
+    assert!(Arc::ptr_eq(&enlarged.shape, &fit(&spec).shape));
+    spec.spans = Arc::new([span]);
+    assert!(Arc::ptr_eq(&localized.shape, &fit(&spec).shape));
+    assert_eq!(fixture.shape_calls(), calls);
+}
+
+#[test]
+fn spans_follow_crlf_truncation_and_visible_line_heights() {
+    let fixture = Fixture::new();
+    let text: SharedString = "first\r\nMMMMMMMMMMMMMM".into();
+    let (normalized, _, breaks) = hard_breaks(&text, vec![TextStyle::default().to_run(text.len())]);
+    let mut spec = nowrap(
+        fixture.spec(&normalized),
+        Some(OverflowKey::End(ellipsis())),
+    );
+    let source_span = ParagraphSpan {
+        range: text.find('M').unwrap()..text.len(),
+        language: None,
+        font_size: Some(px(32.)),
+    };
+    spec.spans = normalized_spans(&[source_span], &breaks, None, spec.font_size);
+    let fit = fixture.fit(&spec, AvailableSpace::Definite(px(120.)));
+    let shown = fit.shaped.shape.source();
+    assert!(
+        shown.starts_with("first\u{2028}M") && shown.ends_with('…'),
+        "{shown}"
+    );
+    let layout = prepare(&fixture.engine, &fit, px(120.)).unwrap().layout;
+    let ellipsis_index = shown.find('…').unwrap();
+    let index = layout
+        .runs()
+        .iter()
+        .position(|r| r.glyphs.iter().any(|g| g.index == ellipsis_index))
+        .unwrap();
+    assert_eq!(layout.font_size_for_run(index), px(32.));
+    assert_eq!(fit.size.height, px(layout.parley_layout().height()));
+    assert!(fit.size.height >= LINE_HEIGHT * 3.);
+    spec.line_clamp = Some(1);
+    assert_eq!(
+        fixture
+            .fit(&spec, AvailableSpace::Definite(px(120.)))
+            .size
+            .height,
+        LINE_HEIGHT
+    );
+}
+
+#[test]
+fn span_ranges_and_sizes_are_validated_before_layout() {
+    let span = |range, font_size| ParagraphSpan {
+        range,
+        font_size,
+        language: None,
+    };
+    for spans in [
+        vec![span(1..2, None)],
+        vec![span(0..4, None)],
+        vec![span(0..0, None)],
+        vec![span(0..2, None), span(0..3, None)],
+        vec![span(0..2, Some(px(0.)))],
+        vec![span(0..2, Some(px(f32::INFINITY)))],
+    ] {
+        assert!(typeset("é!").with_spans(spans).is_err());
+    }
+    let explicit = span(0..2, Some(px(16.)));
+    assert!(normalized_spans(&[explicit], &Breaks::default(), None, px(16.)).is_empty());
 }
 
 #[test]
@@ -459,7 +1174,7 @@ fn unbroken_rtl_text_is_placed_at_the_right_edge() {
     let first_x = layout.runs()[0].glyphs[0].position.x;
     assert!(first_x < px(1.0));
     let free = width - layout.content_width();
-    assert_eq!(AlignKey::Start.offset(free, true), free);
+    assert_eq!(ParagraphAlignment::Start.offset(free, true), free);
     assert!(free > px(150.0));
 }
 
@@ -905,6 +1620,136 @@ fn line_extents(layout: &ParagraphLayout) -> Vec<(f32, f32)> {
 }
 
 #[test]
+fn justify_expands_soft_lines_and_preserves_hard_and_final_lines() {
+    let fixture = Fixture::new();
+    let width = px(137.);
+    for text in [
+        "one two three four five six seven eight nine\u{2028}ten",
+        "אחת שתיים שלוש ארבע חמש שש שבע שמונה תשע\u{2028}עשר",
+    ] {
+        let spec = fixture.spec(text);
+        let shaped = fixture.fit(&spec, AvailableSpace::Definite(width)).shaped;
+        let shape_calls = fixture.shape_calls();
+        let start = shaped.shape.layout(width).unwrap();
+        let justified = fixture
+            .engine
+            .layout(&shaped, Some(width), ParagraphAlignment::Justify)
+            .unwrap();
+        let glyphs = |layout: &ParagraphLayout, range: Range<usize>| {
+            layout
+                .runs()
+                .iter()
+                .flat_map(|run| &run.glyphs)
+                .filter(|glyph| range.contains(&glyph.index))
+                .map(|glyph| (glyph.index, glyph.position.x))
+                .collect::<Vec<_>>()
+        };
+        let lines: Vec<_> = start
+            .parley_layout()
+            .lines()
+            .map(|line| line.text_range())
+            .collect();
+        assert!(lines.len() >= 3);
+        assert_eq!(
+            lines,
+            justified
+                .parley_layout()
+                .lines()
+                .map(|line| line.text_range())
+                .collect::<Vec<_>>()
+        );
+        let first = lines[0].clone();
+        let visible = first.start..first.start + text[first].trim_end().len();
+        let natural = glyphs(&start, visible.clone());
+        let spread = glyphs(&justified, visible);
+        let span = |g: &[(usize, Pixels)]| g.last().unwrap().1 - g.first().unwrap().1;
+        assert!(
+            span(&spread) > span(&natural) + px(1.),
+            "{text}: {natural:?} -> {spread:?}"
+        );
+        let space = text.find(' ').unwrap();
+        let space_bounds = |layout: &ParagraphLayout| {
+            let at = |byte_index, affinity| ParagraphPosition {
+                byte_index,
+                affinity,
+            };
+            layout
+                .selection_bounds(
+                    at(space, TextAffinity::Downstream),
+                    at(space + 1, TextAffinity::Upstream),
+                )
+                .unwrap()[0]
+        };
+        let expanded = space_bounds(&justified);
+        assert!(expanded.size.width > space_bounds(&start).size.width);
+        let hit = justified.hit_test(expanded.center()).unwrap().byte_index;
+        assert!(hit == space || hit == space + 1);
+        for range in &lines[lines.len() - 2..] {
+            assert_eq!(
+                glyphs(&justified, range.clone()),
+                glyphs(&start, range.clone())
+            );
+        }
+        let unbounded = |alignment| shaped.shape.layout_with_alignment(None, alignment).unwrap();
+        assert_eq!(
+            glyphs(&unbounded(ParagraphAlignment::Justify), 0..text.len()),
+            glyphs(&unbounded(ParagraphAlignment::Start), 0..text.len())
+        );
+        let again = fixture
+            .engine
+            .layout(&shaped, Some(width), ParagraphAlignment::Justify)
+            .unwrap();
+        assert!(Arc::ptr_eq(&again, &justified));
+        assert_eq!(fixture.shape_calls(), shape_calls);
+    }
+}
+
+#[test]
+fn typeset_alignment_overrides_inherited_alignment_without_reshaping() {
+    let parley = backend();
+    let mut cx =
+        TestAppContext::build_with_text_system(TestDispatcher::new(0), None, parley.clone());
+    cx.update(|cx| install(parley, cx));
+    let visual = cx.add_empty_window();
+    let draw = |visual: &mut VisualTestContext, alignment: Option<ParagraphAlignment>| {
+        visual.draw(gpui::Point::default(), size(px(150.), px(100.)), |_, _| {
+            let mut label = typeset(FOX);
+            if let Some(alignment) = alignment {
+                label = label.alignment(alignment);
+            }
+            div().font(font()).text_center().child(label)
+        });
+    };
+    draw(visual, None);
+    let shape_count = visual.update(|_, cx| {
+        let engine = cx.global::<TypesetEngine>();
+        assert!(!engine.caches().layouts.entries.is_empty());
+        assert!(
+            engine
+                .caches()
+                .layouts
+                .entries
+                .keys()
+                .all(|(_, _, a)| *a == ParagraphAlignment::Center)
+        );
+        engine.parley.shape_calls()
+    });
+    draw(visual, Some(ParagraphAlignment::Justify));
+    visual.update(|_, cx| {
+        let engine = cx.global::<TypesetEngine>();
+        assert!(
+            engine
+                .caches()
+                .layouts
+                .entries
+                .keys()
+                .any(|(_, _, a)| *a == ParagraphAlignment::Justify)
+        );
+        assert_eq!(engine.parley.shape_calls(), shape_count);
+    });
+}
+
+#[test]
 fn unwrapped_lines_align_individually() {
     let fixture = Fixture::new();
     let layout_for = |text: &str, align, direction| {
@@ -921,7 +1766,7 @@ fn unwrapped_lines_align_individually() {
 
     let centered = layout_for(
         "long heading\u{2028}x",
-        AlignKey::Center,
+        ParagraphAlignment::Center,
         TextDirection::Auto,
     );
     let width = f32::from(centered.content_width());
@@ -933,7 +1778,7 @@ fn unwrapped_lines_align_individually() {
 
     let rtl = layout_for(
         "שלום עולם ארוך\u{2028}אב",
-        AlignKey::Start,
+        ParagraphAlignment::Start,
         TextDirection::RightToLeft,
     );
     let width = f32::from(rtl.content_width());
@@ -942,7 +1787,7 @@ fn unwrapped_lines_align_individually() {
         assert!(close(offset + advance, width), "right edge: {lines:?}");
     }
 
-    let ltr_end = layout_for("long heading\u{2028}x", AlignKey::End, TextDirection::Auto);
+    let ltr_end = layout_for("long heading\u{2028}x", ParagraphAlignment::End, TextDirection::Auto);
     let width = f32::from(ltr_end.content_width());
     for (offset, advance) in line_extents(&ltr_end) {
         assert!(close(offset + advance, width));
@@ -950,7 +1795,7 @@ fn unwrapped_lines_align_individually() {
     // Start-aligned left-to-right lines share the left edge.
     let ltr = layout_for(
         "long heading\u{2028}x",
-        AlignKey::Start,
+        ParagraphAlignment::Start,
         TextDirection::Auto,
     );
     assert!(
@@ -1106,6 +1951,232 @@ fn element_shapes_and_paints_highlighted_runs() {
 
 const WRAPPED_HEBREW: &str = "אחת שתיים שלוש ארבע חמש שש שבע שמונה";
 
+#[test]
+fn drag_and_copy_read_only_text_in_logical_order() {
+    use gpui::{Context, Modifiers, MouseButton, Render};
+    const MIXED: &str = "Report אבג مرحبا 42\r\nNext row דוח 75";
+    struct Labels;
+    impl Render for Labels {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .flex()
+                .flex_col()
+                .font(font())
+                .text_size(px(16.))
+                .line_height(LINE_HEIGHT)
+                .child(
+                    div()
+                        .w(px(100.))
+                        .debug_selector(|| "wrapped".into())
+                        .child(typeset(MIXED).selectable("report")),
+                )
+                .child(
+                    div()
+                        .w(px(88.))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis_middle()
+                        .debug_selector(|| "cut".into())
+                        .child(typeset(FOX).selectable("summary")),
+                )
+                .child(
+                    div()
+                        .w(px(180.))
+                        .line_clamp(2)
+                        .debug_selector(|| "clamp".into())
+                        .child(typeset("one\r\nשתיים\r\nHIDDEN").selectable("two-lines")),
+                )
+        }
+    }
+    let parley = backend();
+    let mut cx =
+        TestAppContext::build_with_text_system(TestDispatcher::new(0), None, parley.clone());
+    cx.update(|cx| install(parley, cx));
+    let (_, visual) = cx.add_window_view(|_, _| Labels);
+    let wrapped = visual.debug_bounds("wrapped").unwrap();
+    assert!(wrapped.size.height > LINE_HEIGHT * 2.);
+    let start = wrapped.origin + point(px(0.1), px(3.));
+    let after = point(start.x, wrapped.bottom() + px(1.));
+    let left = MouseButton::Left;
+    let mods = Modifiers::default();
+    visual.simulate_mouse_down(start, left, mods);
+    visual.simulate_mouse_move(after, left, mods);
+    visual.simulate_mouse_up(after, left, mods);
+    visual.simulate_keystrokes("secondary-c");
+    let clipboard = |visual: &mut VisualTestContext| {
+        visual.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+    };
+    assert_eq!(clipboard(visual).as_deref(), Some(MIXED));
+
+    // Start inside a RTL run on the first line and drag onto the final line.
+    let fixture = Fixture::new();
+    let (normalized, _, breaks) = hard_breaks(
+        &MIXED.into(),
+        vec![TextStyle::default().to_run(MIXED.len())],
+    );
+    let fit = fixture.fit(
+        &fixture.spec(&normalized),
+        AvailableSpace::Definite(wrapped.size.width),
+    );
+    let layout = prepare(&fixture.engine, &fit, wrapped.size.width)
+        .unwrap()
+        .layout;
+    let start_byte = MIXED.find('ב').unwrap();
+    let end_byte = MIXED.find("75").unwrap() + 1;
+    let caret = |index| {
+        let caret = layout
+            .caret_bounds(ParagraphPosition {
+                byte_index: breaks.to_normalized(index),
+                affinity: TextAffinity::Downstream,
+            })
+            .unwrap();
+        wrapped.origin + point(caret.origin.x, caret.center().y)
+    };
+    visual.simulate_mouse_down(caret(start_byte), left, mods);
+    visual.simulate_mouse_move(caret(end_byte), left, mods);
+    visual.simulate_mouse_up(caret(end_byte), left, mods);
+    visual.simulate_keystrokes("secondary-c");
+    assert_eq!(
+        clipboard(visual).as_deref(),
+        Some(&MIXED[start_byte..end_byte])
+    );
+
+    // Drag backwards across a middle cut. Only the kept prefix and suffix copy.
+    let cut = visual.debug_bounds("cut").unwrap();
+    let end = point(cut.right() - px(0.1), cut.center().y);
+    visual.simulate_mouse_down(end, left, mods);
+    visual.simulate_mouse_up(cut.origin, left, mods);
+    visual.simulate_keystrokes("secondary-c");
+    let kept = clipboard(visual).unwrap();
+    assert!(kept.starts_with('T') && kept.ends_with('g'), "{kept:?}");
+    assert!(kept.len() < FOX.len() && !kept.contains('…'), "{kept:?}");
+    assert!(
+        (1..kept.len())
+            .any(|split| FOX.starts_with(&kept[..split]) && FOX.ends_with(&kept[split..]))
+    );
+
+    let clamp = visual.debug_bounds("clamp").unwrap();
+    visual.simulate_mouse_down(clamp.origin + point(px(0.1), px(3.)), left, mods);
+    visual.simulate_mouse_up(
+        clamp.bottom_right() + point(px(0.), LINE_HEIGHT),
+        left,
+        mods,
+    );
+    visual.simulate_keystrokes("secondary-c");
+    let copied = clipboard(visual).unwrap();
+    assert_eq!(copied, "one\r\nשתיים");
+}
+
+#[test]
+fn reverse_drag_copies_provider_text_and_paints_visible_fragments() {
+    use gpui::{Context, MouseButton, Render, StyledText, TextLayout};
+
+    const WRAPPED: &str = "Report אבגד مرحبا and totals\r\nNext row דוח 75 EUR";
+    const CUT: &str =
+        "Report אבגד hidden middle price 40 EUR\r\nTotal مرحبا hidden middle price 32 EUR";
+    struct Labels(Rc<RefCell<Vec<TextLayout>>>);
+    impl Render for Labels {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let wrapped = StyledText::new(WRAPPED);
+            let cut = StyledText::new(CUT);
+            self.0
+                .replace(vec![wrapped.layout().clone(), cut.layout().clone()]);
+            div()
+                .p_4()
+                .flex()
+                .flex_col()
+                .items_start()
+                .font(font())
+                .text_size(px(16.))
+                .line_height(LINE_HEIGHT)
+                .child(div().w(px(145.)).child(selectable_text("report", wrapped)))
+                .child(
+                    div()
+                        .w(px(110.))
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .text_ellipsis_middle()
+                        .child(selectable_text("total", cut)),
+                )
+        }
+    }
+    let (mut cx, _) = provider_app();
+    let layouts = Rc::new(RefCell::new(Vec::new()));
+    let (_, visual) = cx.add_window_view(|_, _| Labels(layouts.clone()));
+    let wrapped = layouts.borrow()[0].clone();
+    let cut = layouts.borrow()[1].clone();
+    let drag_copy = |visual: &mut VisualTestContext, from, to| {
+        let left = MouseButton::Left;
+        visual.simulate_mouse_down(from, left, Default::default());
+        visual.simulate_mouse_move(to, left, Default::default());
+        visual.simulate_mouse_up(to, left, Default::default());
+        visual.simulate_keystrokes("secondary-c");
+        visual
+            .update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+            .unwrap()
+    };
+    let start = WRAPPED.find('ב').unwrap();
+    let end = WRAPPED.find("75").unwrap() + 1;
+    let at = |index| wrapped.position_for_index(index).unwrap() + point(px(0.), LINE_HEIGHT / 2.);
+    assert!(at(end).y - at(start).y >= LINE_HEIGHT * 2.);
+    assert_eq!(drag_copy(visual, at(end), at(start)), WRAPPED[start..end]);
+    let selection = wrapped.selection_for_range(start..end).unwrap();
+    assert!(selection.bounds.len() >= 3);
+    for rect in &selection.bounds {
+        assert!(wrapped.bounds().contains(&rect.center()));
+    }
+    visual.update(|window, _| {
+        let quads = window.painted_quads();
+        for rect in &selection.bounds {
+            let bounds = rect.scale(window.scale_factor());
+            assert!(
+                quads.iter().any(|quad| {
+                    [
+                        (quad.bounds.left(), bounds.left()),
+                        (quad.bounds.right(), bounds.right()),
+                        (quad.bounds.top(), bounds.top()),
+                        (quad.bounds.bottom(), bounds.bottom()),
+                    ]
+                    .iter()
+                    .all(|(a, b)| (a.0 - b.0).abs() <= 0.51)
+                }),
+                "missing highlight {rect:?}"
+            );
+        }
+    });
+    let split = wrapped.selection_for_range(1..start).unwrap();
+    assert!(
+        split
+            .bounds
+            .windows(2)
+            .any(|pair| pair[0].top() == pair[1].top()
+                && (pair[0].right() < pair[1].left() || pair[1].right() < pair[0].left()))
+    );
+    assert!(wrapped.selection_for_range(start + 1..end).is_none());
+    assert_eq!(
+        wrapped.selection_for_range(start..start),
+        Some(Default::default())
+    );
+
+    let mut expected = Vec::new();
+    for (line, shown) in CUT.split("\r\n").zip(cut.wrapped_text().lines()) {
+        let (prefix, suffix) = shown.split_once('…').expect("each row has a middle cut");
+        assert!(line.starts_with(prefix) && line.ends_with(suffix));
+        assert!(!prefix.is_empty() && !suffix.is_empty());
+        expected.push(format!("{prefix}{suffix}"));
+    }
+    assert_eq!(expected.len(), 2);
+    let bounds = cut.bounds();
+    let from = point(bounds.right() - px(0.1), bounds.bottom() - LINE_HEIGHT / 2.);
+    let to = bounds.origin + point(px(0.1), LINE_HEIGHT / 2.);
+    assert_eq!(drag_copy(visual, from, to), expected.join("\r\n"));
+    let hidden = CUT.find("hidden").unwrap();
+    assert_eq!(
+        cut.selection_for_range(hidden..hidden + 6),
+        Some(Default::default())
+    );
+}
+
 /// A test app with this backend and `install_text_layout`, plus a drawing
 /// helper returning each plain text element's `TextLayout`.
 fn provider_app() -> (TestAppContext, Arc<ParleyTextSystem>) {
@@ -1145,6 +2216,26 @@ fn draw_plain(
         },
     );
     layout
+}
+
+#[test]
+fn provider_selection_excludes_clamped_lines_and_their_separator() {
+    let (mut cx, _) = provider_app();
+    let visual = cx.add_empty_window();
+    let text = "one\r\nשתיים\r\nHIDDEN";
+    let layout = draw_plain(visual, text, px(180.), |div| div.line_clamp(2));
+    let selection = layout.selection_for_range(0..text.len()).unwrap();
+    let copied: String = selection
+        .source_ranges
+        .iter()
+        .map(|r| &text[r.clone()])
+        .collect();
+    assert_eq!(copied, "one\r\nשתיים");
+    let hidden = text.find("HIDDEN").unwrap();
+    assert_eq!(
+        layout.selection_for_range(hidden..text.len()),
+        Some(Default::default())
+    );
 }
 
 #[test]

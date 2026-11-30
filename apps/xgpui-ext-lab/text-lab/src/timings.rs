@@ -55,6 +55,7 @@ pub fn measure(
                     scale_factor: scale,
                     subpixel_variant: point(0, 0),
                     is_emoji: glyph.is_emoji,
+                    color_glyph: Default::default(),
                     subpixel_rendering: false,
                     dilation: 0,
                 };

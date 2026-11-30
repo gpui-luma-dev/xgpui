@@ -1,9 +1,15 @@
 //! Native and Parley comparison through the same GPUI application/rendering path.
 use xgpui_ext_lab::{LabApp, LabWindowTitle};
+mod alignment;
 mod axes;
 mod bidi;
+mod bitmap_strikes;
+mod color_glyphs;
 #[cfg(test)]
 mod editing_tests;
+mod inline_badges;
+mod inline_chips;
+mod inline_icons;
 #[cfg(test)]
 mod layout_cost;
 mod l10n;
@@ -12,7 +18,10 @@ mod l10n_tests;
 mod paragraph;
 #[cfg(test)]
 mod rtl_checks;
+mod run_styles;
 mod samples;
+#[cfg(test)]
+mod scrolling_table;
 mod timings;
 mod workload;
 // Reuse GPUI's example editor; do not maintain a second editing implementation.
@@ -36,6 +45,20 @@ enum Workload {
     Compare,
     Scroll,
     Paragraph,
+    /// Compare logical paragraph alignments in both writing directions.
+    Alignment,
+    /// Language and font size overrides within a paragraph.
+    RunStyles,
+    /// Passive inline SVGs in flowing text.
+    InlineIcons,
+    /// Source text displayed as a passive inline badge.
+    InlineBadges,
+    /// Interactive text badges with pointer and keyboard activation.
+    InlineChips,
+    /// Compare CPAL palettes and styled COLR foregrounds.
+    ColorGlyphs,
+    /// Native and enlarged monochrome embedded bitmaps.
+    BitmapStrikes,
     /// Right-to-left labels, styled runs and GPUI paragraphs; same code on both backends.
     Bidi,
     /// Localization QA: one screen in several locales, checked after layout (#355).
@@ -75,11 +98,33 @@ struct Lab {
     input: Entity<input::TextInput>,
     scroll: Option<Entity<workload::ScrollLab>>,
     paragraph: Option<Entity<paragraph::ParagraphLab>>,
+    workload: Workload,
     bidi: Option<Entity<bidi::BidiLab>>,
     l10n: Option<Entity<l10n::L10nLab>>,
 }
 impl Render for Lab {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.workload == Workload::BitmapStrikes {
+            return bitmap_strikes::demo(window.scale_factor());
+        }
+        if self.workload == Workload::ColorGlyphs {
+            return color_glyphs::demo(window, cx);
+        }
+        if self.workload == Workload::InlineChips {
+            return inline_chips::demo(window, cx);
+        }
+        if self.workload == Workload::InlineBadges {
+            return inline_badges::demo();
+        }
+        if self.workload == Workload::InlineIcons {
+            return inline_icons::demo();
+        }
+        if self.workload == Workload::RunStyles {
+            return run_styles::demo();
+        }
+        if self.workload == Workload::Alignment {
+            return alignment::demo();
+        }
         if let Some(bidi) = &self.bidi {
             return div().id("bidi-lab-root").size_full().child(bidi.clone());
         }
@@ -159,7 +204,17 @@ impl Render for Lab {
 
 fn main() -> Result<()> {
     let mut options = Options::parse();
-    if options.workload == Workload::Paragraph {
+    if matches!(
+        options.workload,
+        Workload::Paragraph
+            | Workload::Alignment
+            | Workload::RunStyles
+            | Workload::InlineIcons
+            | Workload::InlineBadges
+            | Workload::InlineChips
+            | Workload::ColorGlyphs
+            | Workload::BitmapStrikes
+    ) {
         ensure!(
             options.backend != Backend::Native,
             "this view drives Parley's extension APIs (typeset, explicit options); use --backend parley, or --workload bidi for GPUI paragraphs on native"
@@ -216,13 +271,31 @@ fn main() -> Result<()> {
             }
             if matches!(
                 options.workload,
-                Workload::Paragraph | Workload::Bidi | Workload::L10n
+                Workload::Paragraph
+                    | Workload::Alignment
+                    | Workload::RunStyles
+                    | Workload::InlineIcons
+                    | Workload::InlineBadges
+                    | Workload::InlineChips
+                    | Workload::Bidi
+                    | Workload::L10n
             ) {
                 for data in paragraph::FONTS {
                     fonts
                         .collection
                         .register_fonts(parley::fontique::Blob::new(Arc::new(data.to_vec())), None);
                 }
+            }
+            let demo_font = match options.workload {
+                Workload::ColorGlyphs => Some(color_glyphs::FONT),
+                Workload::BitmapStrikes => Some(bitmap_strikes::FONT),
+                _ => None,
+            };
+            if let Some(font) = demo_font {
+                fonts.collection.register_fonts(
+                    parley::fontique::Blob::new(Arc::new(font.to_vec())),
+                    None,
+                );
             }
             let parley = Arc::new(ParleyTextSystem::new(fonts, "IBM Plex Sans")?);
             parley_backend = Some(parley.clone());
@@ -361,6 +434,22 @@ fn main() -> Result<()> {
         return Ok(());
     }
     app.run(move |cx| {
+        let standalone_demo = matches!(
+            options.workload,
+            Workload::Alignment
+                | Workload::RunStyles
+                | Workload::InlineIcons
+                | Workload::InlineBadges
+                | Workload::InlineChips
+                | Workload::ColorGlyphs
+                | Workload::BitmapStrikes
+        );
+        if standalone_demo {
+            xgpui_parley::typeset::install(
+                parley_backend.clone().expect("paragraph demos use Parley"),
+                cx,
+            );
+        }
         input::bind_keys(cx);
         // Wayland does not expose a primary display; use an available output.
         let display = cx
@@ -394,7 +483,19 @@ fn main() -> Result<()> {
                 ..Default::default()
             },
             |window, cx| {
-                window.set_lab_title(&format!("Text Lab - {name}"));
+                if options.workload == Workload::InlineIcons {
+                    window.set_lab_title("Text Lab - Inline icons");
+                } else if options.workload == Workload::InlineBadges {
+                    window.set_lab_title("Text Lab - Inline badges");
+                } else if options.workload == Workload::InlineChips {
+                    window.set_lab_title("Text Lab - Inline chips");
+                } else if options.workload == Workload::ColorGlyphs {
+                    window.set_lab_title("Text Lab - Color glyphs");
+                } else if options.workload == Workload::BitmapStrikes {
+                    window.set_lab_title("Text Lab - Bitmap strikes");
+                } else {
+                    window.set_lab_title(&format!("Text Lab - {name}"));
+                }
                 let input = cx.new(|cx| input::TextInput::new("office café e\u{301} Ångström", cx));
                 let paragraph = paragraph_timings
                     .map(|(timings, parley)| {
@@ -423,7 +524,7 @@ fn main() -> Result<()> {
                         )
                     }))
                 } else {
-                    if paragraph.is_none() && bidi.is_none() && l10n.is_none() {
+                    if !standalone_demo && paragraph.is_none() && bidi.is_none() && l10n.is_none() {
                         window.focus(&input.focus_handle(cx), cx);
                     }
                     None
@@ -434,6 +535,7 @@ fn main() -> Result<()> {
                     input,
                     scroll,
                     paragraph,
+                    workload: options.workload,
                     bidi,
                     l10n,
                     name,
@@ -473,6 +575,13 @@ fn launch_pair(options: &Options) -> Result<()> {
                 Workload::Compare => "compare",
                 Workload::Scroll => "scroll",
                 Workload::Paragraph => "paragraph",
+                Workload::Alignment => "alignment",
+                Workload::RunStyles => "run-styles",
+                Workload::InlineIcons => "inline-icons",
+                Workload::InlineBadges => "inline-badges",
+                Workload::InlineChips => "inline-chips",
+                Workload::ColorGlyphs => "color-glyphs",
+                Workload::BitmapStrikes => "bitmap-strikes",
                 Workload::Bidi => "bidi",
                 Workload::L10n => "l10n",
             },

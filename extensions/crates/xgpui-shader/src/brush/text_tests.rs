@@ -123,6 +123,7 @@ fn glyph_atlas_mask_multiplies_alpha_and_uses_full_text_bounds() {
                 subpixel_variant: point(0, 0),
                 scale_factor: scale,
                 is_emoji: false,
+                color_glyph: Default::default(),
                 subpixel_rendering: false,
                 dilation: 0,
             });

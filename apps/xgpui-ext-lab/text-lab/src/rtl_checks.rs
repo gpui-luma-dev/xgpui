@@ -36,6 +36,226 @@ fn native() -> Arc<dyn PlatformTextSystem> {
     backend
 }
 
+#[test]
+fn reverse_drag_copies_resized_mixed_size_label() {
+    struct Demo;
+    impl gpui::Render for Demo {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            super::run_styles::demo()
+        }
+    }
+    let engine = parley();
+    let mut cx =
+        TestAppContext::build_with_text_system(TestDispatcher::new(0), None, engine.clone());
+    cx.update(|cx| xgpui_parley::typeset::install(engine, cx));
+    let (_, visual) = cx.add_window_view(|_, _| Demo);
+    visual.simulate_resize(size(px(580.), px(900.)));
+    let wide = visual.debug_bounds("departure-text").unwrap();
+    visual.simulate_resize(size(px(240.), px(900.)));
+    let narrow = visual.debug_bounds("departure-text").unwrap();
+    assert!(narrow.size.height > wide.size.height);
+    let from = narrow.bottom_right() - point(px(1.), px(2.));
+    let to = narrow.origin + point(px(0.1), px(2.));
+    let left = gpui::MouseButton::Left;
+    visual.simulate_mouse_down(from, left, Default::default());
+    visual.simulate_mouse_move(to, left, Default::default());
+    visual.simulate_mouse_up(to, left, Default::default());
+    visual.simulate_keystrokes("secondary-c");
+    let copied = visual.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(
+        copied.as_deref(),
+        Some("Platform 12 departs in 8 minutes.\nCheck the departure board for updates.")
+    );
+}
+
+#[test]
+fn bitmap_demo_selects_the_enlarged_text() {
+    struct Demo;
+    impl gpui::Render for Demo {
+        fn render(
+            &mut self,
+            window: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            super::bitmap_strikes::demo(window.scale_factor())
+        }
+    }
+    let engine = parley();
+    engine
+        .add_fonts(vec![std::borrow::Cow::Borrowed(
+            super::bitmap_strikes::FONT,
+        )])
+        .unwrap();
+    let mut cx =
+        TestAppContext::build_with_text_system(TestDispatcher::new(0), None, engine.clone());
+    cx.update(|cx| xgpui_parley::typeset::install(engine, cx));
+    let (_, visual) = cx.add_window_view(|_, _| Demo);
+    visual.simulate_resize(size(px(640.), px(700.)));
+    let bounds = visual.debug_bounds("enlarged-bitmap").unwrap();
+    let start = bounds.origin + point(px(0.1), px(2.));
+    let end = bounds.bottom_right() - point(px(1.), px(2.));
+    let left = gpui::MouseButton::Left;
+    visual.simulate_mouse_down(start, left, Default::default());
+    visual.simulate_mouse_move(end, left, Default::default());
+    visual.simulate_mouse_up(end, left, Default::default());
+    visual.simulate_keystrokes("secondary-c");
+    let copied = visual.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some("Agjpq 0123"));
+}
+
+#[test]
+fn color_glyph_demo_switches_palettes_and_returns_to_default() {
+    struct Demo;
+    impl gpui::Render for Demo {
+        fn render(
+            &mut self,
+            window: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            super::color_glyphs::demo(window, cx)
+        }
+    }
+    let engine = parley();
+    engine
+        .add_fonts(vec![std::borrow::Cow::Borrowed(super::color_glyphs::FONT)])
+        .unwrap();
+    let mut cx =
+        TestAppContext::build_with_text_system(TestDispatcher::new(0), None, engine.clone());
+    cx.update(|cx| xgpui_parley::typeset::install(engine, cx));
+    let (_, visual) = cx.add_window_view(|_, _| Demo);
+    visual.simulate_resize(size(px(640.), px(700.)));
+    assert!(visual.debug_bounds("selected-palette-0").is_some());
+    for (label, selected) in [
+        ("Cool", "selected-palette-1"),
+        ("Warm", "selected-palette-2"),
+        ("Default", "selected-palette-0"),
+    ] {
+        let button = visual.debug_bounds(label).unwrap();
+        visual.simulate_click(button.center(), Default::default());
+        assert!(visual.debug_bounds(selected).is_some(), "{label}");
+    }
+}
+
+#[test]
+fn inline_chip_demo_tabs_activates_and_preserves_the_count_on_drag() {
+    struct Demo;
+    impl gpui::Render for Demo {
+        fn render(
+            &mut self,
+            window: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            super::inline_chips::demo(window, cx)
+        }
+    }
+    let engine = parley();
+    let mut cx =
+        TestAppContext::build_with_text_system(TestDispatcher::new(0), None, engine.clone());
+    cx.update(|cx| xgpui_parley::typeset::install(engine, cx));
+    let (_, visual) = cx.add_window_view(|_, _| Demo);
+    visual.simulate_resize(size(px(640.), px(700.)));
+    let chip = visual.debug_bounds("public-beta").unwrap();
+    assert!(visual.debug_bounds("chip-activations-0").is_some());
+    visual.simulate_keystrokes("tab");
+    let keystroke = visual
+        .update(|_, cx| gpui::Keystroke::parse_with_os("space", cx.platform_info().os).unwrap());
+    visual.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    visual.simulate_event(gpui::KeyUpEvent { keystroke });
+    assert!(visual.debug_bounds("chip-activations-1").is_some());
+    let left = gpui::MouseButton::Left;
+    let from = point(chip.left() + px(1.), chip.center().y);
+    let to = point(chip.right() - px(1.), chip.center().y);
+    visual.simulate_mouse_down(to, left, Default::default());
+    visual.simulate_mouse_move(from, left, Default::default());
+    visual.simulate_mouse_up(from, left, Default::default());
+    visual.simulate_keystrokes("secondary-c");
+    let copied = visual.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some("Public Beta"));
+    assert!(visual.debug_bounds("chip-activations-1").is_some());
+}
+
+#[test]
+fn inline_badge_demo_copies_the_same_text_in_both_columns() {
+    struct Demo;
+    impl gpui::Render for Demo {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            super::inline_badges::demo()
+        }
+    }
+    let engine = parley();
+    let mut cx =
+        TestAppContext::build_with_text_system(TestDispatcher::new(0), None, engine.clone());
+    cx.update(|cx| xgpui_parley::typeset::install(engine, cx));
+    let (_, visual) = cx.add_window_view(|_, _| Demo);
+    visual.simulate_resize(size(px(640.), px(700.)));
+    let wide = visual.debug_bounds("wide-badge").unwrap();
+    let narrow = visual.debug_bounds("wrapped-badge").unwrap();
+    assert!(narrow.size.height > wide.size.height);
+    for bounds in [wide, narrow] {
+        visual
+            .update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new())));
+        let end = bounds.bottom_right() - point(px(1.), px(2.));
+        let start = bounds.origin + point(px(0.1), px(2.));
+        let left = gpui::MouseButton::Left;
+        visual.simulate_mouse_down(end, left, Default::default());
+        visual.simulate_mouse_move(start, left, Default::default());
+        visual.simulate_mouse_up(start, left, Default::default());
+        visual.simulate_keystrokes("secondary-c");
+        let copied = visual.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+        assert_eq!(
+            copied.as_deref(),
+            Some("Release דוח Public Beta is available.")
+        );
+    }
+}
+
+#[test]
+fn alignment_demo_reflows_both_columns_on_resize() {
+    struct Demo;
+    impl gpui::Render for Demo {
+        fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            super::alignment::demo()
+        }
+    }
+    let engine = parley();
+    let mut cx =
+        TestAppContext::build_with_text_system(TestDispatcher::new(0), None, engine.clone());
+    cx.update(|cx| xgpui_parley::typeset::install(engine, cx));
+    let (_, visual) = cx.add_window_view(|_, _| Demo);
+    let mut heights = Vec::new();
+    for width in [580., 330.] {
+        visual.simulate_resize(size(px(width), px(1600.)));
+        for (left, right) in [
+            ("Start-English", "Start-Hebrew"),
+            ("Center-English", "Center-Hebrew"),
+            ("End-English", "End-Hebrew"),
+            ("Justify-English", "Justify-Hebrew"),
+        ] {
+            let english = visual.debug_bounds(left).unwrap();
+            let hebrew = visual.debug_bounds(right).unwrap();
+            assert_eq!(english.size, hebrew.size);
+            assert!(english.right() < hebrew.left() && hebrew.right() <= px(width));
+        }
+        heights.push(visual.debug_bounds("Justify-English").unwrap().size.height);
+    }
+    assert!(
+        heights[1] > heights[0],
+        "narrower samples should wrap: {heights:?}"
+    );
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn native_flat_hebrew_label_hit_testing() {
@@ -235,6 +455,10 @@ const STYLED_TEXT: &[(&str, Coverage)] = &[
 
 const TEXT_STYLE: &[(&str, Coverage)] = &[
     ("color", Typeset("inherited")),
+    (
+        "font_palette",
+        Typeset("inherited when painting color glyphs"),
+    ),
     ("font_family", Typeset("inherited, resolved per run")),
     (
         "font_features",

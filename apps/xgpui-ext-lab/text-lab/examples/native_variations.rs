@@ -69,6 +69,7 @@ fn main() -> anyhow::Result<()> {
             scale_factor: 1.0,
             subpixel_variant: point(0, 0),
             is_emoji: false,
+            color_glyph: Default::default(),
             subpixel_rendering: false,
             dilation: 0,
         };

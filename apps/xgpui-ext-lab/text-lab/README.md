@@ -13,7 +13,16 @@ just text
 just text timings
 just text scroll
 just text scroll --scroll-frames 640 --exit-after-scroll
+just text scrolling-table
+just text provider-selection
 just text paragraph
+just text alignment
+just text run-styles
+just text inline-icons
+just text inline-badges
+just text inline-chips
+just text color-glyphs
+just text bitmap-strikes
 just text paragraph --timings-only
 just text test
 just clippy ours
@@ -23,6 +32,11 @@ just clippy ours
 `--backend native|parley|both`, `--iterations 31`, `--raster-scale 1`, `--lines 5000`.
 `--timings-only` and `--exit-after-scroll` run comparison backends sequentially.
 Paragraph mode selects Parley; explicit native requests return Unsupported.
+
+In the paragraph view, drag across the read-only mixed-script report below
+the selection instructions and press Ctrl+C (Command+C on macOS). The
+truncation table and two-line clamp below the editor also support selection.
+Paste into the editor to inspect which source characters were copied.
 
 ## Plain text base direction
 
@@ -76,6 +90,24 @@ Handled keys stop propagation to prevent duplicate insertion. Active composition
 keys remain with the IME. Caret reveal uses GPUI prepaint autoscroll.
 
 ## Measurements
+
+`just text scrolling-table` compares flat GPUI text, provider-backed plain
+text and `typeset()` in release mode. Each case starts with its own Parley
+backend, pinned fonts and GPUI test window. The same 5,000-row corpus feeds
+a virtualized table with a label, a wrapping description and a truncated
+cell (100, 220 and 160 px). Every draw checks that the expected 24 rows
+were built. The table advances eight rows per frame, warms up for five
+frames, then reports median and p95 times for 120 CPU draws including
+layout, paint and arena cleanup. GPU execution and display pacing are
+outside this measurement.
+
+Windows x86-64 release baseline, median of three runs for each percentile:
+
+| Text path (Parley backend) | CPU draw p50 | CPU draw p95 |
+| --- | ---: | ---: |
+| Flat GPUI text | 1.082 ms | 1.153 ms |
+| Provider-backed GPUI text | 1.409 ms | 1.950 ms |
+| `typeset()` | 1.302 ms | 1.733 ms |
 
 | Metric | Scope |
 | --- | --- |

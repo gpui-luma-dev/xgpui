@@ -40,14 +40,16 @@ impl<'a> ColorProbe<'a> {
     pub fn has(&self, glyph: u32) -> bool {
         let glyph = GlyphId::new(glyph);
         self.colr.get(glyph).is_some()
-            || self
-                .bitmaps
-                .glyph_for_size(Size::new(64.0), glyph)
-                .is_some_and(|bitmap| !matches!(bitmap.data, BitmapData::Mask(_)))
+            || self.bitmaps.iter().any(|strike| {
+                strike
+                    .get(glyph)
+                    .is_some_and(|bitmap| !matches!(bitmap.data, BitmapData::Mask(_)))
+            })
     }
 }
 
 /// A rendered color glyph: device-pixel origin and BGRA straight-alpha pixels.
+#[derive(Default)]
 pub(crate) struct ColorRaster {
     pub left: i32,
     pub top: i32,
@@ -63,15 +65,21 @@ pub(crate) fn render(
     coords: &[NormalizedCoord],
     glyph: u32,
     ppem: f32,
+    style: gpui::ColorGlyphStyle,
 ) -> Result<Option<ColorRaster>> {
     let glyph = GlyphId::new(glyph);
-    if let Some(raster) = render_colr(font, coords, glyph, ppem)? {
+    if let Some(raster) = render_colr(font, coords, glyph, ppem, style)? {
         return Ok(Some(raster));
     }
-    render_bitmap(font, glyph, ppem)
+    render_bitmap(font, glyph, ppem, style.foreground)
 }
 
-fn render_bitmap(font: &FontRef, glyph: GlyphId, ppem: f32) -> Result<Option<ColorRaster>> {
+fn render_bitmap(
+    font: &FontRef,
+    glyph: GlyphId,
+    ppem: f32,
+    foreground: [u8; 4],
+) -> Result<Option<ColorRaster>> {
     let Some(bitmap) = font.bitmap_strikes().glyph_for_size(Size::new(ppem), glyph) else {
         return Ok(None);
     };
@@ -87,8 +95,24 @@ fn render_bitmap(font: &FontRef, glyph: GlyphId, ppem: f32) -> Result<Option<Col
                 .context("empty color bitmap")?;
             Pixmap::from_vec(rgba, size).context("invalid color bitmap")?
         }
-        // Monochrome strikes are not color glyphs; outlines handle them.
-        BitmapData::Mask(_) => return Ok(None),
+        // A glyph with a color strike at a different size uses a color atlas
+        // entry even when its best strike at the device size is a mask.
+        BitmapData::Mask(ref mask) => {
+            let mask = super::bitmap_mask::raster(&bitmap, mask.clone(), ppem, Default::default())?;
+            let [r, g, b, a] = foreground;
+            let bgra = mask
+                .coverage
+                .into_iter()
+                .flat_map(|v| [b, g, r, ((u16::from(a) * u16::from(v) + 127) / 255) as u8])
+                .collect();
+            return Ok(Some(ColorRaster {
+                left: mask.bounds.left().0,
+                top: mask.bounds.top().0,
+                width: mask.bounds.size.width.0 as u32,
+                height: mask.bounds.size.height.0 as u32,
+                bgra,
+            }));
+        }
     };
     let upem = font.head().map(|head| head.units_per_em()).unwrap_or(1000) as f32;
     let strike_scale = ppem / bitmap.ppem_y.max(1.0);
@@ -125,6 +149,7 @@ fn render_colr(
     coords: &[NormalizedCoord],
     glyph: GlyphId,
     ppem: f32,
+    style: gpui::ColorGlyphStyle,
 ) -> Result<Option<ColorRaster>> {
     let Some(color_glyph) = font.color_glyphs().get(glyph) else {
         return Ok(None);
@@ -155,9 +180,10 @@ fn render_colr(
     let Some(target) = canvas(x1.ceil() - x0, y1.ceil() - y0)? else {
         return Ok(None);
     };
-    let palette: Vec<Color> = font
-        .color_palettes()
-        .get(0)
+    let palettes = font.color_palettes();
+    let palette: Vec<Color> = palettes
+        .get(style.palette)
+        .or_else(|| palettes.get(0))
         .map(|palette| {
             palette
                 .colors()
@@ -166,7 +192,9 @@ fn render_colr(
                 .collect()
         })
         .unwrap_or_default();
+    let [r, g, b, a] = style.foreground;
     let mut painter = Painter {
+        foreground: Color::from_rgba8(r, g, b, a),
         font,
         location,
         palette,
@@ -182,7 +210,10 @@ fn render_colr(
         .layers
         .pop()
         .context("color glyph layers unbalanced")?;
-    Ok(trim(&target, x0 as i32, y0 as i32))
+    // A fully transparent foreground is a valid, empty COLR glyph.
+    Ok(Some(
+        trim(&target, x0 as i32, y0 as i32).unwrap_or_default(),
+    ))
 }
 
 fn canvas(width: f32, height: f32) -> Result<Option<Pixmap>> {
@@ -244,6 +275,7 @@ struct Painter<'a, 'f> {
     font: &'f FontRef<'a>,
     location: LocationRef<'f>,
     palette: Vec<Color>,
+    foreground: Color,
     transforms: Vec<Transform>,
     clips: Vec<Option<Mask>>,
     layers: Vec<Pixmap>,
@@ -260,12 +292,14 @@ impl Painter<'_, '_> {
     }
 
     fn color(&self, palette_index: u16, alpha: f32) -> Color {
-        // 0xFFFF is the text foreground color; emoji sprites have none, so use black.
-        let mut color = self
-            .palette
-            .get(palette_index as usize)
-            .copied()
-            .unwrap_or(Color::BLACK);
+        let mut color = if palette_index == 0xffff {
+            self.foreground
+        } else {
+            self.palette
+                .get(palette_index as usize)
+                .copied()
+                .unwrap_or(Color::BLACK)
+        };
         color.apply_opacity(alpha.clamp(0.0, 1.0));
         color
     }
@@ -425,13 +459,16 @@ impl ColorPainter for Painter<'_, '_> {
                 color_stops,
                 extend,
             } => gradient_or_solid(self, color_stops, |stops| {
+                // Skrifa supplies clockwise angles but a y-up center. Give
+                // the shader a y-down coordinate system before mapping it
+                // through the current font-to-device transform.
                 SweepGradient::new(
-                    point(c0),
+                    Point::from_xy(c0.x, -c0.y),
                     start_angle,
                     end_angle,
                     stops,
                     spread(extend),
-                    transform,
+                    transform.pre_scale(1.0, -1.0),
                 )
             }),
         };

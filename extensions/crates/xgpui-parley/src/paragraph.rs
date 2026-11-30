@@ -1,9 +1,10 @@
 //! Parley paragraph shaping, visual glyph conversion and interaction geometry.
+use crate::ParagraphAlignment;
 use anyhow::{Result, ensure};
 use gpui::{Bounds, FontId, GlyphId, Pixels, Point, ShapedGlyph, ShapedRun, point, px, size};
 pub use gpui::{ParagraphPosition as TextPosition, VisualDirection};
 use parley::{
-    Alignment, AlignmentOptions, BoundingBox, Layout,
+    AlignmentOptions, BoundingBox, Layout,
     editing::{Cursor, Selection},
     layout::Affinity,
 };
@@ -14,6 +15,7 @@ pub struct ParagraphShape {
     source: Arc<str>,
     layout: Layout<()>,
     faces: Arc<[FontId]>,
+    icons: Arc<[crate::typeset::IconBox]>,
     face_runs: Arc<[(Range<usize>, FontId)]>,
     font_size: Pixels,
 }
@@ -25,7 +27,10 @@ pub struct ParagraphLayout {
     faces: Arc<[FontId]>,
     font_size: Pixels,
     width: Pixels,
+    pub(crate) icons: Vec<crate::typeset::PlacedIcon>,
     runs: Vec<ShapedRun>,
+    /// Sizes through the last run with an override. Uniform layouts allocate nothing.
+    run_sizes: Vec<Pixels>,
 }
 
 impl ParagraphShape {
@@ -35,12 +40,14 @@ impl ParagraphShape {
         faces: Vec<FontId>,
         face_runs: Vec<(Range<usize>, FontId)>,
         font_size: Pixels,
+        icons: Arc<[crate::typeset::IconBox]>,
     ) -> Self {
         Self {
             source,
             layout,
             faces: faces.into(),
             face_runs: face_runs.into(),
+            icons,
             font_size,
         }
     }
@@ -50,7 +57,7 @@ impl ParagraphShape {
     /// Width must be finite and nonnegative. Zero preserves content with a zero
     /// available width; unbreakable glyphs may overflow, as at other narrow widths.
     pub fn layout(&self, width: Pixels) -> Result<ParagraphLayout> {
-        self.layout_with(Some(width), Alignment::Start)
+        self.layout_with_alignment(Some(width), ParagraphAlignment::Start)
     }
 
     /// Narrowest width (every soft break taken) and widest single-line width.
@@ -89,13 +96,14 @@ impl ParagraphShape {
         clusters
     }
 
-    /// Reflow with an optional break width. Without one, lines break only at hard
-    /// breaks and Parley aligns each line within the widest line; callers then
-    /// place that block inside their own bounds.
-    pub(crate) fn layout_with(
+    /// Reflow this shape at a finite, nonnegative width with explicit alignment.
+    /// With `None`, only hard breaks apply and each line aligns within the
+    /// widest line. Justification uses logical start on hard breaks and on the
+    /// final line. The returned layout owns the resulting glyph and hit geometry.
+    pub fn layout_with_alignment(
         &self,
         break_width: Option<Pixels>,
-        alignment: Alignment,
+        alignment: ParagraphAlignment,
     ) -> Result<ParagraphLayout> {
         if let Some(width) = break_width {
             ensure!(
@@ -105,14 +113,42 @@ impl ParagraphShape {
         }
         let mut layout = self.layout.clone();
         layout.break_all_lines(break_width.map(f32::from));
-        layout.align(alignment, AlignmentOptions::default());
+        layout.align(alignment.parley(), AlignmentOptions::default());
         let width = break_width.unwrap_or(px(layout.width()));
         crate::validate_layout_geometry(&layout)?;
+        let mut icons = Vec::new();
         let mut runs = Vec::new();
-        for line in layout.lines().filter(|_| !self.source.is_empty()) {
+        let mut run_sizes = Vec::new();
+        for line in layout
+            .lines()
+            .filter(|_| !self.source.is_empty() || !self.icons.is_empty())
+        {
+            // A style boundary can split one font run into several positioned
+            // glyph runs. Consume their source indices once in visual order.
+            let mut indices = line.runs().flat_map(|run| {
+                run.visual_clusters().flat_map(|cluster| {
+                    let index = cluster.text_range().start;
+                    cluster.glyphs().map(move |_| index)
+                })
+            });
             for item in line.items() {
-                let parley::PositionedLayoutItem::GlyphRun(item) = item else {
-                    anyhow::bail!("inline boxes are unsupported");
+                let item = match item {
+                    parley::PositionedLayoutItem::GlyphRun(item) => item,
+                    parley::PositionedLayoutItem::InlineBox(placed) => {
+                        let icon = &self.icons[placed.id as usize];
+                        let text = line.text_range();
+                        let box_only_line = (text.start > text.end).then(|| {
+                            let metrics = line.metrics();
+                            px(metrics.block_min_coord)..px(metrics.block_max_coord)
+                        });
+                        icons.push(crate::typeset::PlacedIcon {
+                            slot: icon.slot,
+                            index: icon.index,
+                            bounds: Bounds::new(point(px(placed.x), px(placed.y)), icon.size),
+                            box_only_line,
+                        });
+                        continue;
+                    }
                 };
                 let range = item.run().text_range();
                 let binding = self
@@ -129,10 +165,6 @@ impl ParagraphShape {
                 // backends; Unicode emoji presentation alone does not imply color.
                 let color =
                     crate::raster::color::ColorProbe::new(run.font().data.data(), run.font().index);
-                let mut indices = run.visual_clusters().flat_map(|cluster| {
-                    let index = cluster.text_range().start;
-                    cluster.glyphs().map(move |_| index)
-                });
                 let glyph_count = item.glyphs().count();
                 let mut glyphs = Vec::with_capacity(glyph_count);
                 for (glyph, index) in item.positioned_glyphs().zip(indices.by_ref()) {
@@ -148,14 +180,20 @@ impl ParagraphShape {
                         is_emoji,
                     });
                 }
-                // zip stops at the shorter iterator. Check both sides so split
-                // style clusters still fail instead of silently dropping glyphs.
                 ensure!(
-                    glyphs.len() == glyph_count && indices.next().is_none(),
-                    "split style clusters are unsupported"
+                    glyphs.len() == glyph_count,
+                    "missing paragraph glyph indices"
                 );
+                if px(run.font_size()) != self.font_size {
+                    run_sizes.resize(runs.len(), self.font_size);
+                    run_sizes.push(px(run.font_size()));
+                }
                 runs.push(ShapedRun { font_id, glyphs });
             }
+            ensure!(
+                indices.next().is_none(),
+                "unconsumed paragraph glyph indices"
+            );
         }
         Ok(ParagraphLayout {
             source: self.source.clone(),
@@ -164,6 +202,8 @@ impl ParagraphShape {
             font_size: self.font_size,
             width,
             runs,
+            icons,
+            run_sizes,
         })
     }
 }
@@ -189,6 +229,27 @@ impl ParagraphLayout {
         &self.faces
     }
 
+    pub(crate) fn line_source_range(&self, line: &parley::layout::Line<'_, ()>) -> Range<usize> {
+        let range = line.text_range();
+        if range.start <= range.end {
+            return range;
+        }
+        // Parley gives a box-only line no text range. All boxes on that
+        // line occupy the same insertion boundary in the source.
+        let top = px(line.metrics().block_min_coord);
+        let index = self
+            .icons
+            .iter()
+            .find(|icon| {
+                icon.box_only_line
+                    .as_ref()
+                    .is_some_and(|band| band.start == top)
+            })
+            .expect("a line without a text range contains an inline box")
+            .index;
+        index..index
+    }
+
     fn cursor(&self, position: TextPosition) -> Result<Cursor> {
         ensure!(
             self.source.is_char_boundary(position.byte_index),
@@ -207,6 +268,18 @@ impl ParagraphLayout {
             f32::from(point.x).is_finite() && f32::from(point.y).is_finite(),
             "invalid hit point"
         );
+        if let Some(icon) = self.icons.iter().find(|icon| {
+            icon.bounds.contains(&point)
+                || icon
+                    .box_only_line
+                    .as_ref()
+                    .is_some_and(|band| band.contains(&point.y))
+        }) {
+            return Ok(TextPosition {
+                byte_index: icon.index,
+                affinity: gpui::TextAffinity::Downstream,
+            });
+        }
         Ok(position(Cursor::from_point(
             &self.layout,
             point.x.into(),
@@ -282,6 +355,13 @@ impl gpui::PlatformParagraphLayout for ParagraphLayout {
     }
     fn font_size(&self) -> Pixels {
         self.font_size
+    }
+
+    fn font_size_for_run(&self, run_index: usize) -> Pixels {
+        self.run_sizes
+            .get(run_index)
+            .copied()
+            .unwrap_or(self.font_size)
     }
     fn size(&self) -> gpui::Size<Pixels> {
         size(self.width, px(self.layout.height()))
