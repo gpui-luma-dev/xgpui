@@ -1998,19 +1998,26 @@ impl From<RenderImageParams> for AtlasKey {
 
 /// Result of admitting a glyph into a preview atlas.
 pub enum PreviewAtlasTile {
-    /// The scene holds the optional page lease while it can replay this tile.
+    /// A tile ready to paint. GPUI keeps one lease per texture ID in each scene
+    /// and clones it when replaying a sprite. All tiles on a reclaimable page
+    /// must share a lease that keeps its texture ID and tile coordinates valid.
+    /// Use `None` when the backend already guarantees that lifetime.
     Resident(AtlasTile, Option<Arc<()>>),
-    /// Admission would exceed the budget. These pages can make room after
-    /// retirement. An empty list means another frame cannot help this request.
+    /// Omit the glyph for this frame. GPUI requests another draw if at least
+    /// one listed page is absent from the new scene's leases. An empty list
+    /// leaves the retry to a future redraw.
     Deferred(Vec<AtlasTextureId>),
-    /// A page already has space, but a pending GPU read temporarily prevents uploading.
+    /// A page has room for the glyph once a pending GPU read finishes. GPUI
+    /// requests another draw even if the new scene still uses that page.
     RetryAfterGpuRead,
 }
 
 #[expect(missing_docs)]
 pub trait PlatformAtlas {
-    /// Admit an explicitly marked preview glyph. The default uses the regular
-    /// glyph cache. Reclaiming backends must pin sampled pages through GPU completion.
+    /// Look up an explicitly marked preview glyph, rasterizing it on a cache
+    /// miss. `build` may run with the atlas locked and must not re-enter it.
+    /// The default uses the regular glyph cache. A reclaiming backend must
+    /// also protect sampled pages until each GPU command using them completes.
     fn preview_glyph(
         &self,
         params: &RenderGlyphParams,
