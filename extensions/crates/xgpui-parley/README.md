@@ -171,9 +171,9 @@ pages awaiting GPU completion charged until retirement. When the limit would
 be exceeded, defer admission until retirement makes room. The color-texture
 workload and in-flight safety checks belong to the reclamation stage.
 
-**Core API review for #139b (pending).**
+**Core API review for #139b (approved 2026-11-30).**
 
-| Proposed API | Purpose and ownership |
+| Approved API | Purpose and ownership |
 | --- | --- |
 | `FontVariations::into_preview()` | A controller marks coordinates so GPUI and the native backend can apply the shared preview budget. Existing constructors produce ordinary settings. |
 | `FontVariations::is_preview()` | Core and backend code read the same marker during descriptor resolution and shaping. |
