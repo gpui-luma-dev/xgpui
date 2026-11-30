@@ -57,6 +57,41 @@ quantizes before resolution and limits admitted descriptors without evicting
 resources. See the [font-controls guide](https://xgpui.dev/font-controls.html)
 for styling, fallback, backend support and migration.
 
+### Measuring variation previews
+
+Run the headless CPU sweep from the repository root:
+
+```sh
+cargo test --locked --config .cargo/validation.toml --release -p xgpui-parley --lib multi_axis_sweep_baseline -- --ignored --nocapture
+```
+
+Each case starts with a fresh Parley backend and the bundled Roboto Flex font.
+It visits 256 weight, width and slant combinations three times, using either
+precise coordinates or the preview controller. The matrix covers a short Latin
+specimen and a multilingual paragraph shaped as one line, sizes 14/28/48 px,
+scale factors 1/2, and either integer origins or all four horizontal subpixel
+placements. The four-placement case deliberately exercises every mask variant
+for each glyph in a single update.
+
+Each output row covers one cycle. CPU p50/p95/p99 measure one descriptor
+selection, line shape, raster-key lookup and generation of any new masks.
+The harness remembers keys and discards the generated pixels. Mask bytes
+therefore measure cumulative raster output. Window layout, presentation,
+GPUI cache allocations and GPU memory require separate measurements.
+
+For the 48 px paragraph at 2× with all four placements, one Windows release
+run (Ryzen 7 255, rustc 1.100.0) measured:
+
+| Coordinates | Backend descriptors | Registered faces | Raster keys | Generated mask bytes | First-cycle CPU p95 | Third-cycle CPU p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Precise | 257 | 515 | 93,184 | 291,909,171 | 8.29 ms | 0.16 ms |
+| Quantized | 28 | 57 | 9,828 | 32,283,676 | 7.30 ms | 0.17 ms |
+
+Counts include setup entries. All 48 cases repeated their first-cycle counts
+on cycles two and three. These figures characterize repeated coordinates;
+long-lived sessions visiting new coordinates and frame-safe reclamation
+remain part of [issue #139](https://github.com/gpui-luma-dev/xgpui/issues/139).
+
 ## Lines and paragraphs
 
 | Path | Supported behavior |
