@@ -766,6 +766,7 @@ impl MetalRenderer {
         texture: &metal::TextureRef,
         viewport_size: Size<DevicePixels>,
     ) -> Result<metal::CommandBuffer> {
+        let preview_pages = Cell::new(Some(self.sprite_atlas.pin_preview_pages(scene)));
         if scene.backdrops.is_empty() && scene.layer_boundaries.is_empty() {
             if let Some(effects) = &mut self.backdrops {
                 effects.clear();
@@ -980,6 +981,7 @@ impl MetalRenderer {
         let instance_buffer = Cell::new(Some(writer.finish()));
         let block = RcBlock::new(
             move |_: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+                drop(preview_pages.take());
                 drop(content_lifetimes.take());
                 drop(surface_lifetimes.take());
                 if let Some(instance_buffer) = instance_buffer.take() {
@@ -2816,14 +2818,22 @@ fn preview_frame_cache_matrix() -> Result<()> {
                         .context("expected one preview window")?;
                     Ok(Some(Box::new(renderer)))
                 });
-            case.measure(app, || {
-                let counts = atlas.allocation_counts();
-                assert!(counts[0].0 > 0 && counts[0].1 > 0 && counts[0].2 > 0);
-                (fonts.instance_counts(), counts)
-            })
+            case.measure(
+                app,
+                || {
+                    let counts = atlas.allocation_counts();
+                    assert!(counts[0].0 > 0 && counts[0].1 > 0 && counts[0].2 > 0);
+                    assert!(counts.iter().map(|page| page.1).sum::<usize>() <= 56 * 1024 * 1024);
+                    (fonts.instance_counts(), counts)
+                },
+                |(cpu, pages)| (*cpu, pages.map(|(_, bytes, _)| bytes)),
+            )
         })
     })
 }
+
+#[cfg(all(test, feature = "font-kit"))]
+mod preview_tests;
 
 /// Owned, unsubmitted native frame for lifecycle validation only.
 #[cfg(any(test, feature = "test-support"))]

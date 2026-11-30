@@ -47,6 +47,8 @@ jobs:
           shared-key: text-preview-macos-release
       - name: Verify retained CoreText faces after reclamation
         run: cargo test --release --locked --config .cargo/validation.toml -p xgpui-apple --features test-support,font-kit,runtime_shaders --lib retained_preview_line_rasterizes_after_its_face_is_reclaimed
+      - name: Verify preview page retirement and texel reuse on Metal
+        run: cargo test --release --locked --config .cargo/validation.toml -p xgpui-apple --features test-support,font-kit,runtime_shaders --lib metal_renderer::preview_tests
       - name: Measure native preview frames and Metal atlas allocations
         shell: bash
         run: |

@@ -168,8 +168,38 @@ The largest quantized case used 45 MiB. The extra 11 MiB allows about 24%
 headroom for packing and variation in glyph coverage. Measure the change in
 whole-page allocation above an equivalent scene with previews disabled. Keep
 pages awaiting GPU completion charged until retirement. When the limit would
-be exceeded, defer admission until retirement makes room. The color-texture
-workload and in-flight safety checks belong to the reclamation stage.
+be exceeded, defer admission until retirement makes room.
+
+Metal stores preview glyphs in dedicated monochrome and color pages. Each scene
+holds its pages through paint replay. Metal also holds them through command
+completion and skips uploads to pages with pending reads. Under pressure the
+atlas releases the oldest idle pages. A subsequent paint of an evicted glyph
+rasterizes it again from its stable font ID. When the visible preview alone
+cannot fit, additional glyphs are deferred. Ordinary glyph and image pages
+have their existing lifetime.
+
+All 48 native workloads held their allocated byte counts across three sweeps.
+For the 48 px paragraph at scale 2 with all subpixel placements, the precise
+preview fell from 409 MiB to 56 MiB. Its third-cycle CPU draw p95 increased
+from 36.06 ms to 46.58 ms. The quantized case used 45 MiB in both runs, with
+p95 of 1.43 ms before and 1.32 ms after. Separate Metal readbacks verified
+both texture kinds through pending commands and identical pixels when a
+retained `ShapedLine` repainted after eviction.
+[Native Metal regressions and 144 measurements](https://github.com/gpui-luma-dev/xgpui/actions/runs/46435931783).
+
+**Core API review for #139c (approved 2026-11-30).**
+
+- `PlatformAtlas::preview_glyph` passes the preview policy and raster builder from
+  window painting to the platform atlas. Its default uses the existing glyph
+  cache. Existing backends require no migration.
+- `PreviewAtlasTile` reports a resident tile with an optional scene lifetime
+  token, the pages whose retirement can unblock a deferred glyph, or a pending
+  GPU read that currently prevents an upload into available space. It adds
+  no fields to the GPU sprite or tile layouts.
+
+Both additions are source-compatible and have no serialized representation.
+An extension cannot transfer page ownership across core scene replay and
+native command submission.
 
 **Core API review for #139b (approved 2026-11-30).**
 

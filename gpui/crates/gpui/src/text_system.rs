@@ -651,6 +651,10 @@ impl TextSystem {
         }
     }
 
+    pub(crate) fn is_preview_font(&self, id: FontId) -> bool {
+        self.platform_text_system.is_preview_font(id)
+    }
+
     pub(crate) fn rasterize_glyph(
         &self,
         params: &RenderGlyphParams,
