@@ -1686,6 +1686,16 @@ pub trait PlatformDispatcher: Send + Sync {
 
 #[expect(missing_docs)]
 pub trait PlatformTextSystem: Send + Sync {
+    /// Whether this backend owns the ID exclusively for interactive variation previews.
+    fn is_preview_font(&self, _id: FontId) -> bool {
+        false
+    }
+
+    /// Recover the requested descriptor of a retained preview ID after cache eviction.
+    fn preview_descriptor(&self, _id: FontId) -> Option<Font> {
+        None
+    }
+
     fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()>;
     /// Installs a nonblocking sink for unresolved grapheme clusters.
     fn set_missing_glyph_sink(&self, _sink: Option<Arc<dyn MissingGlyphSink>>) {}

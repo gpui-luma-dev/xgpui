@@ -73,7 +73,8 @@ impl Case {
                             };
                             (tag.parse().expect("four-byte fixture tag"), value)
                         },
-                    ))?;
+                    ))?
+                    .into_preview();
                     descriptors.push(descriptor);
                 }
             }
@@ -94,6 +95,7 @@ impl Case {
                 font: None,
             })
         })?;
+        let baseline = app.update(|cx| cx.text_system().cache_counts());
         let mut previous = None;
         for cycle in 1..=3 {
             let mut samples = Vec::with_capacity(descriptors.len());
@@ -111,6 +113,11 @@ impl Case {
             // Read the app's own text system, which is also used by its window.
             let core = app.update(|cx| cx.text_system().cache_counts());
             assert!(core.metrics > 0 && core.raster_bounds > 0 && core.pooled_wrappers > 0);
+            assert!(core.descriptors <= baseline.descriptors + 32);
+            assert!(core.metrics <= baseline.metrics + 32);
+            assert!(core.wrapper_keys <= baseline.wrapper_keys + 32);
+            assert!(core.pooled_wrappers <= baseline.pooled_wrappers + 32);
+            assert!(core.raster_bounds <= baseline.raster_bounds + 12_288);
             let backend = backend_counts();
             samples.sort_unstable();
             let micros = |percent: usize| {

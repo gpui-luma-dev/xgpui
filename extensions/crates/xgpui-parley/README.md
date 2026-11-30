@@ -107,8 +107,8 @@ cargo test --release --locked --config .cargo/validation.toml -p xgpui-apple --f
 ```
 
 The first command uses Parley with the headless CPU atlas. Its backend counts
-are descriptor selections and registered faces. The second uses CoreText and
-a real Metal atlas on Apple hardware. It reports native selections and fonts,
+now include ordinary selections, ordinary faces, resident preview faces, stable preview IDs and distinct preview font sources. The second uses CoreText and
+a real Metal atlas on Apple hardware. It reports the same first four counts and the number of distinct source texts retained for context-dependent fallback,
 then pages, allocated bytes and live tiles for the monochrome and polychrome
 textures separately. This grayscale workload exercises the monochrome pages.
 The **Text layout** workflow also accepts a manual `metal_preview` run.
@@ -137,11 +137,30 @@ keys, 32 idle wrappers and 12,288 raster-bounds entries. The quantized cases
 used at most 27 of each descriptor/metric/wrapper resource and 9,828 raster
 bounds. Allow 64 live preview faces per backend text system. Both measured
 backends registered at most 55 faces in quantized cases, including setup.
-These limits count live preview-owned entries. Ordinary
-document fonts, committed author coordinates and the lightweight records
-needed to resolve a retained font ID have separate lifetimes. The proposed
-limits are targets for the eviction implementation. Current caches can exceed
-them as the user visits new coordinates, glyphs or sizes.
+The frame diagnostic checks those limits after each cycle. On Windows the
+largest precise sweep held at 32 descriptors, 32 metrics, 32 wrapper keys,
+32 idle wrappers, 12,288 raster bounds and 64 resident Parley faces. The
+tables above report measurements before eviction.
+
+The same precise 48 px paragraph on macOS reached those five core limits
+and 64 resident CoreText faces. Both backends kept 512 stable preview IDs.
+Third-cycle CPU draw p95 rose from 0.35 to 2.16 ms on Windows and from
+2.23 to 36.06 ms on the macOS runner. With quantization the corresponding
+p95 values after reclamation were 0.28 and 1.43 ms. The Metal atlas still
+allocated 409 MiB for the precise case and 45 MiB for the quantized case.
+All 48 native workloads used single-character replay for shaped IDs.
+[Native regression and 144 cycle measurements](https://github.com/gpui-luma-dev/xgpui/actions/runs/46428381728).
+
+Parley and CoreText assign stable IDs to preview fonts. On a cache miss, the
+Parley backend restores the original font data and effective coordinates.
+CoreText replays the original font selection. For a shaped face, it first
+verifies that shaping a single character selects the same native descriptor
+and variation coordinates. If selection depends on surrounding text, it keeps
+the original text, font IDs, size and run position. Those records share text
+across sweeps. A retained line can therefore draw after eviction. Ordinary document fonts
+and committed author coordinates have their own lifetime. Each distinct
+preview ID keeps a lookup record for the lifetime of the text system. The
+diagnostic reports these records separately from resident faces.
 
 For Metal reclamation, use **56 MiB of incremental allocated texture storage
 per window atlas**, shared by all preview controllers and both texture kinds.
@@ -151,6 +170,22 @@ whole-page allocation above an equivalent scene with previews disabled. Keep
 pages awaiting GPU completion charged until retirement. When the limit would
 be exceeded, defer admission until retirement makes room. The color-texture
 workload and in-flight safety checks belong to the reclamation stage.
+
+**Core API review for #139b (approved 2026-11-30).**
+
+| Approved API | Purpose and ownership |
+| --- | --- |
+| `FontVariations::into_preview()` | A controller marks coordinates so GPUI and the native backend can apply the shared preview budget. Existing constructors produce ordinary settings. |
+| `FontVariations::is_preview()` | Core and backend code read the same marker during descriptor resolution and shaping. |
+| `PlatformTextSystem::is_preview_font(id)` | The backend identifies preview-owned requested and shaped IDs when core caches receive an opaque ID. The default returns false. |
+| `PlatformTextSystem::preview_descriptor(id)` | The backend recovers the requested descriptor for reverse lookup after core evicts it. The default returns `None`. |
+
+All four additions are source-compatible. Existing callers require no migration.
+New backends opting in should implement both trait methods. Marked settings have
+distinct runtime equality and hash identity. The existing JSON map and schema
+remain valid, and deserialization produces ordinary author coordinates. The
+trait methods carry no serialized data. The core must own these entry points
+because an extension cannot inspect native shaped IDs inside the core caches.
 
 **Core API review for #139 (approved 2026-11-30).** The `test-support` feature gains
 `TextSystem::cache_counts()` and its return type `TextCacheCounts`. The
