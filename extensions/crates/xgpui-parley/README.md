@@ -152,7 +152,7 @@ pages awaiting GPU completion charged until retirement. When the limit would
 be exceeded, defer admission until retirement makes room. The color-texture
 workload and in-flight safety checks belong to the reclamation stage.
 
-**Core API review for #139 (pending).** The `test-support` feature gains
+**Core API review for #139 (approved 2026-11-30).** The `test-support` feature gains
 `TextSystem::cache_counts()` and its return type `TextCacheCounts`. The
 five public fields count descriptors, metrics, raster bounds, wrapper keys
 and pooled wrappers. They let backend tests inspect the private core maps
