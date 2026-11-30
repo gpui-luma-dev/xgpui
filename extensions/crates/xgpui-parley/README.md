@@ -257,10 +257,19 @@ The raster tests sample a concentric radial gradient and a partial sweep from
 Google's COLRv1 Static Test Glyphs font. They check interpolated palette colors,
 sweep direction and the colors beyond the gradient stops.
 
+## Monochrome bitmap strikes
+
+Embedded EBDT and CBDT coverage masks use the run's text color and opacity.
+An exact device-size strike takes precedence over an outline. Between strikes,
+glyphs with outlines use them; bitmap-only glyphs scale the selected strike
+with nearest-neighbor sampling. Bearings snap to the device pixel grid.
+`just text bitmap-strikes` shows Cozette at its native 13 pixels per em and at
+two enlarged sizes.
+
 ## Current limits
 
 Synthetic styles, LCD rasterization, dilation, arbitrary embedded widgets, vertical layout and
-split-style cluster fragments are unsupported. The rasterizer skips monochrome bitmap strikes.
+split-style cluster fragments are unsupported.
 Raster requests above 4096 pixels per device dimension are rejected.
 An empty right-to-left paragraph places its caret
 slightly inside the right edge, following Parley's nominal empty-line advance.

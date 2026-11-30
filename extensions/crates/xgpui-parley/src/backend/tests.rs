@@ -3,6 +3,35 @@ use crate::test_support::{INTER, PLEX, fonts};
 use gpui::{TextRun, TextSystem, WindowTextSystem, font};
 
 #[test]
+fn bitmap_atlas_reuses_coverage_across_text_colors() -> Result<()> {
+    use gpui::{TestAppContext, TestDispatcher, VisualTestContext, div, prelude::*, rgb};
+    use std::sync::atomic::Ordering;
+
+    let backend = Arc::new(ParleyTextSystem::new(fonts(), "IBM Plex Sans")?);
+    backend.add_fonts(vec![Cow::Borrowed(include_bytes!(
+        "../../tests/fonts/cozette.otb"
+    ))])?;
+    let mut cx =
+        TestAppContext::build_with_text_system(TestDispatcher::new(0), None, backend.clone());
+    cx.update(|cx| crate::typeset::install(backend.clone(), cx));
+    let viewport = gpui::size(px(150.), px(100.));
+    let window = cx.open_window(viewport, |_, _| gpui::Empty);
+    let mut visual = VisualTestContext::from_window(window.into(), &cx);
+    let initial = backend.raster_calls.load(Ordering::Relaxed);
+    for color in [0xffbf00, 0x00ccff] {
+        visual.draw(Default::default(), viewport, |_, _| {
+            div()
+                .font_family("Cozette")
+                .text_size(px(13.))
+                .text_color(rgb(color))
+                .child(crate::typeset("A"))
+        });
+        assert_eq!(backend.raster_calls.load(Ordering::Relaxed) - initial, 1);
+    }
+    Ok(())
+}
+
+#[test]
 fn color_glyph_atlas_reuses_matching_palette_and_run_foreground() -> Result<()> {
     use gpui::{
         StyledText, TestAppContext, TestDispatcher, VisualTestContext, div, prelude::*, rgb,

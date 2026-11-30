@@ -40,10 +40,11 @@ impl<'a> ColorProbe<'a> {
     pub fn has(&self, glyph: u32) -> bool {
         let glyph = GlyphId::new(glyph);
         self.colr.get(glyph).is_some()
-            || self
-                .bitmaps
-                .glyph_for_size(Size::new(64.0), glyph)
-                .is_some_and(|bitmap| !matches!(bitmap.data, BitmapData::Mask(_)))
+            || self.bitmaps.iter().any(|strike| {
+                strike
+                    .get(glyph)
+                    .is_some_and(|bitmap| !matches!(bitmap.data, BitmapData::Mask(_)))
+            })
     }
 }
 
@@ -70,10 +71,15 @@ pub(crate) fn render(
     if let Some(raster) = render_colr(font, coords, glyph, ppem, style)? {
         return Ok(Some(raster));
     }
-    render_bitmap(font, glyph, ppem)
+    render_bitmap(font, glyph, ppem, style.foreground)
 }
 
-fn render_bitmap(font: &FontRef, glyph: GlyphId, ppem: f32) -> Result<Option<ColorRaster>> {
+fn render_bitmap(
+    font: &FontRef,
+    glyph: GlyphId,
+    ppem: f32,
+    foreground: [u8; 4],
+) -> Result<Option<ColorRaster>> {
     let Some(bitmap) = font.bitmap_strikes().glyph_for_size(Size::new(ppem), glyph) else {
         return Ok(None);
     };
@@ -89,8 +95,24 @@ fn render_bitmap(font: &FontRef, glyph: GlyphId, ppem: f32) -> Result<Option<Col
                 .context("empty color bitmap")?;
             Pixmap::from_vec(rgba, size).context("invalid color bitmap")?
         }
-        // Monochrome strikes are not color glyphs; outlines handle them.
-        BitmapData::Mask(_) => return Ok(None),
+        // A glyph with a color strike at a different size uses a color atlas
+        // entry even when its best strike at the device size is a mask.
+        BitmapData::Mask(ref mask) => {
+            let mask = super::bitmap_mask::raster(&bitmap, mask.clone(), ppem, Default::default())?;
+            let [r, g, b, a] = foreground;
+            let bgra = mask
+                .coverage
+                .into_iter()
+                .flat_map(|v| [b, g, r, ((u16::from(a) * u16::from(v) + 127) / 255) as u8])
+                .collect();
+            return Ok(Some(ColorRaster {
+                left: mask.bounds.left().0,
+                top: mask.bounds.top().0,
+                width: mask.bounds.size.width.0 as u32,
+                height: mask.bounds.size.height.0 as u32,
+                bgra,
+            }));
+        }
     };
     let upem = font.head().map(|head| head.units_per_em()).unwrap_or(1000) as f32;
     let strike_scale = ppem / bitmap.ppem_y.max(1.0);
