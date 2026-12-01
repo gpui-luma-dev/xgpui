@@ -91,50 +91,45 @@ impl Controls {
         })
     }
 
-    fn apply(&mut self, values: Vec<f32>) {
-        let result = FontVariations::new(
+    fn settings(&self) -> FontVariations {
+        FontVariations::new(
             self.axes
                 .iter()
-                .zip(values)
-                .map(|(axis, value)| (axis.info.tag, value)),
+                .zip(&self.values)
+                .map(|(axis, &value)| (axis.info.tag, value)),
         )
-        .and_then(|settings| self.preview.font(&settings));
-        match result {
+        .expect("slider coordinates are finite and each axis has a unique tag")
+    }
+
+    fn preview(&mut self) {
+        match self.preview.font(&self.settings()) {
             Ok(font) => {
-                self.values = self
-                    .axes
-                    .iter()
-                    .map(|axis| {
-                        font.variations
-                            .settings()
-                            .iter()
-                            .find(|(tag, _)| *tag == axis.info.tag)
-                            .unwrap()
-                            .1
-                    })
-                    .collect();
                 self.font = font;
                 self.error = None;
             }
             Err(error) => {
                 self.error = Some(format!(
-                    "Preview held: {error}. Revisit earlier settings or restart the lab for a fresh session."
+                    "Preview held: {error}. Release to apply the exact value."
                 ))
             }
         }
     }
 
+    fn commit(&mut self) {
+        self.font.variations = self.settings();
+        self.error = None;
+    }
+
     fn set(&mut self, axis: usize, value: f32) {
-        let mut values = self.values.clone();
-        values[axis] = value.clamp(
+        self.values[axis] = value.clamp(
             self.axes[axis].info.min_value,
             self.axes[axis].info.max_value,
         );
-        self.apply(values);
+        self.commit();
     }
 
     fn preset(&mut self, preset: usize) {
-        let values = match preset {
+        self.values = match preset {
             1 => vec![400.0, 50.0, 0.0, 14.0],
             2 => vec![400.0, 100.0, -10.0, 14.0],
             3 => vec![700.0, 150.0, -5.0, 72.0],
@@ -144,7 +139,7 @@ impl Controls {
                 .map(|axis| axis.info.default_value)
                 .collect(),
         };
-        self.apply(values);
+        self.commit();
     }
 }
 
@@ -168,24 +163,29 @@ impl AxisLab {
         }
     }
 
-    fn scrub(&mut self, axis: usize, x: Pixels) {
-        let Some(bounds) = self.bounds[axis] else {
-            return;
-        };
+    fn pointer_value(&self, axis: usize, x: Pixels) -> Option<f32> {
+        let bounds = self.bounds[axis]?;
         if bounds.size.width <= px(0.0) {
-            return;
+            return None;
         }
         let fraction = ((x - bounds.left()) / bounds.size.width).clamp(0.0, 1.0);
         let info = &self.controls.axes[axis].info;
-        self.controls.set(
-            axis,
-            info.min_value + fraction * (info.max_value - info.min_value),
-        );
+        Some(info.min_value + fraction * (info.max_value - info.min_value))
+    }
+
+    fn scrub(&mut self, axis: usize, x: Pixels) {
+        if let Some(value) = self.pointer_value(axis, x) {
+            self.controls.values[axis] = value;
+            self.controls.preview();
+        }
     }
 
     fn pointer_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
         if event.pressed_button != Some(MouseButton::Left) {
-            self.dragging = None;
+            if self.dragging.take().is_some() {
+                self.controls.commit();
+                cx.notify();
+            }
         } else if let Some(axis) = self.dragging {
             self.scrub(axis, event.position.x);
             cx.notify();
@@ -364,9 +364,20 @@ impl Render for AxisLab {
                     }
                 });
                 let released = entity.clone();
-                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
-                    if phase == DispatchPhase::Bubble {
-                        released.update(cx, |this, _| this.dragging = None).ok();
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                        released
+                            .update(cx, |this, cx| {
+                                if let Some(axis) = this.dragging.take() {
+                                    if let Some(value) = this.pointer_value(axis, event.position.x)
+                                    {
+                                        this.controls.values[axis] = value;
+                                    }
+                                    this.controls.commit();
+                                    cx.notify();
+                                }
+                            })
+                            .ok();
                     }
                 });
             },
@@ -385,7 +396,7 @@ impl Render for AxisLab {
         let mut panel = div().id("live-axis-controls").relative().w_full().flex_none().p_3().rounded_md().bg(rgb(0x1f2937)).flex().flex_col().gap_2()
             .child(pointer)
             .child(div().text_size(px(18.0)).child(format!("{} · live Roboto Flex axes", self.name)))
-            .child("Drag a slider; arrows adjust, Shift makes larger steps, Home/End reach the limits.");
+            .child("Drag to preview, release to apply the exact value. Use arrows to adjust, Shift for larger steps, or Home/End for limits.");
         let mut presets = div().flex().flex_wrap().gap_2();
         for (index, label) in ["Default", "Condensed", "Slanted", "Wide + optical 72"]
             .into_iter()

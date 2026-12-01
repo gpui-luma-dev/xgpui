@@ -78,10 +78,24 @@ fn interaction_checks(backend: Arc<dyn PlatformTextSystem>) {
         });
         draw(&mut visual, &view);
     }
-    // Keyboard changes use the same admission/rendering path.
+    // Keyboard changes commit immediately.
     visual.simulate_keystrokes("home right");
     visual.update(|_, cx| assert_eq!(view.read(cx).controls.values[3], 9.0));
     draw(&mut visual, &view);
+    // Release at a different sub-step coordinate than the last preview event.
+    let bounds = visual.debug_bounds("axis-weight").unwrap();
+    let release = point(bounds.left() + px(31.0), bounds.center().y);
+    let expected = visual.update(|_, cx| view.read(cx).pointer_value(0, release.x).unwrap());
+    assert_ne!(expected % 10.0, 0.0);
+    visual.simulate_mouse_down(bounds.center(), MouseButton::Left, Modifiers::default());
+    visual.update(|_, cx| assert!(view.read(cx).controls.font.variations.is_preview()));
+    visual.simulate_mouse_up(release, MouseButton::Left, Modifiers::default());
+    visual.update(|_, cx| {
+        let controls = &view.read(cx).controls;
+        assert_eq!(controls.values[0], expected);
+        assert_eq!(controls.font.variations, controls.settings());
+        assert!(!controls.font.variations.is_preview());
+    });
     // Drag outside the track, then release outside the panel. A later move must
     // not continue changing the slider, and thumb/value must remain in range.
     let bounds = visual.debug_bounds("axis-width").unwrap();
@@ -193,13 +207,17 @@ fn preview_limit_holds_previous_font_and_reset_still_works() {
     let controls = Controls::for_backend(&*backend).unwrap().unwrap();
     let metadata = controls.axes.iter().map(|axis| axis.info.clone()).collect();
     let mut controls = Controls::new(metadata, 2).unwrap();
-    controls.set(0, 700.0);
+    controls.values[0] = 703.25;
+    controls.preview();
     let previous = controls.font.clone();
-    let values = controls.values.clone();
-    controls.set(1, 50.0);
+    controls.values[1] = 51.25;
+    controls.preview();
     assert!(controls.error.is_some());
     assert_eq!(controls.font, previous);
-    assert_eq!(controls.values, values);
+    controls.commit();
+    assert_eq!(controls.font.variations, controls.settings());
+    assert!(!controls.font.variations.is_preview());
+    assert_eq!(&controls.values[..2], &[703.25, 51.25]);
     assert_eq!(controls.preview.admitted_instances(), 2);
     controls.preset(0);
     assert_eq!(controls.values, vec![400.0, 100.0, 0.0, 14.0]);

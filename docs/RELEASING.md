@@ -7,8 +7,8 @@ reviews live in [release-reviews/](release-reviews/).
 A release starts as a **release issue** that shows the whole plan in one place:
 what changed, every crate's next version and why, the release notes and the
 remaining steps. Everything that changes the repository then lands through
-reviewed PRs. The owner makes the decisions and starts the workflows that
-publish the crates and deploy the website, or asks the agent to start them.
+reviewed PRs. The owner approves the release decisions and merges. The agent
+publishes the crates and deploys the website through GitHub Actions.
 
 | Step | Who | Result |
 | --- | --- | --- |
@@ -16,9 +16,9 @@ publish the crates and deploy the website, or asks the agent to start them.
 | 2. Decisions | owner | Version questions answered on the issue |
 | 3. Release PRs | agent, owner merges | Versions and pins, website docs, records, merged to `main` |
 | 4. Tag and draft record | agent | Release tag on the merged commit and a draft GitHub release |
-| 5. Publish crates | owner, or agent when asked | Crates uploaded from the tag, with verification reports |
+| 5. Publish crates | agent | Publish crates workflow uploads from the tag and produces verification reports |
 | 6. Finish the record | agent | Verification table added and the GitHub release published |
-| 7. Deploy the website | owner, or agent when asked | Pages workflow run manually |
+| 7. Deploy the website | agent | Publish documentation workflow deploys the site and the agent verifies it live |
 
 The issue's checklist tracks these steps; the agent ticks items as their PRs
 merge. [#338](https://github.com/gpui-luma-dev/xgpui/issues/338) (XGPUI 4.1.0)
@@ -71,7 +71,7 @@ repository in this step.
   computed from Cargo metadata.
 - **Checklist:** the remaining steps in this guide, plus any release-specific PRs.
   The issue ends with a **Lessons learned** section, filled in after the release
-  (see [step 7](#7-deploy-the-website--owner-or-agent-when-asked)).
+  (see [step 7](#7-deploy-the-website--agent)).
 
 Questions the policy can't settle (for example, whether a technically breaking
 change in a core crate takes a major or a minor version) go in a **Decision
@@ -125,7 +125,7 @@ On the merged commit, **before any upload**:
   old → new version table. Keep a copy of the title and body for the final record.
 - Add the tag and the draft's link to the issue.
 
-## 5. Publish crates — owner, or agent when asked
+## 5. Publish crates — agent
 
 In GitHub Actions, run **Publish crates** on `main`. Enter the exact reviewed
 release tag and `publish FULL_COMMIT_SHA` using the full SHA verified in step 4.
@@ -134,10 +134,9 @@ tests the release tooling, then runs preflight, packaging checks and publication
 from the tagged source. The repository must have access to the organization's
 `CARGO_REGISTRY_TOKEN` Actions secret. Only the publish step receives it.
 
-The owner may ask the agent to start it instead. The request authorizes this one
-dispatch for the reviewed tag; it doesn't authorize anything else. The agent runs
-it from `main` with the inputs recorded on the issue, waits for the run and
-reports its result:
+Once the tag and draft release are verified, the agent dispatches the workflow
+from `main` with the reviewed inputs, waits for completion and records the run
+link and result on the issue.
 
 ```sh
 gh workflow run publish-crates.yml --ref main \
@@ -145,19 +144,8 @@ gh workflow run publish-crates.yml --ref main \
   -f "confirmation=publish FULL_COMMIT_SHA"
 ```
 
-The optional local path uses the same stages from a clean checkout of the tag,
-with `CARGO_REGISTRY_TOKEN` set:
-
-```sh
-git switch --detach release-YYYY-MM-DD-COMMIT
-just release-preflight   # registry plan; no uploads
-just release-check       # package and build check; no uploads
-just release-publish     # uploads in dependency order
-```
-
 Each stage requires the previous stage's report for the same tag. The workflow
-uploads JSON reports as the `crates-io-release-<run>-<attempt>` artifact. Local
-runs keep reports in `../xgpui-release-artifacts/<commit>/`. Publication skips versions already
+uploads JSON reports as the `crates-io-release-<run>-<attempt>` artifact. Publication skips versions already
 on crates.io with identical contents, verifies each upload before its dependents
 proceed, and stops on an unknown upload outcome.
 
@@ -168,10 +156,9 @@ old draft superseded and keep its tag.
 
 ## 6. Finish the record — agent
 
-After the owner reports the publish:
+After the Publish crates workflow succeeds:
 
-- Read the publish report from the Actions artifact or the local release
-  artifacts directory. Every crate must be `published-verified` or
+- Read the publish report from the Actions artifact. Every crate must be `published-verified` or
   `already-published` with a registry checksum, and the source SHA must match the
   tag.
 - Check the release from a fresh consumer outside the checkout: exact versions from
@@ -182,12 +169,11 @@ After the owner reports the publish:
   draft and recheck the tag SHA.
 - Tick the issue's checklist.
 
-## 7. Deploy the website — owner, or agent when asked
+## 7. Deploy the website — agent
 
-Run the **Publish documentation** workflow
-([`pages.yml`](../.github/workflows/pages.yml)) manually on `main`, then tell the
-agent. The owner may instead ask the agent to start it
-(`gh workflow run pages.yml --ref main`). It can run while Publish crates is
+The agent dispatches **Publish documentation**
+([`pages.yml`](../.github/workflows/pages.yml)) from `main` with
+`gh workflow run pages.yml --ref main` and waits for the result. It can run while Publish crates is
 still uploading, as on #492, because What's new links the release issue for
 publication status. Prefer running it after the upload when the pages announce
 versions as available on crates.io. On #338 "deployed" was reported before any
@@ -232,7 +218,8 @@ them with links to those approvals.
 ## Documentation-only publishing
 
 Website fixes and improvements can ship without a crate release, tag or version
-bump: merge the `pages/` change, then the owner runs the Pages workflow. Keep the
+bump. After the approved `pages/` change merges, the agent dispatches the same
+Publish documentation workflow on `main` and verifies the deployment. Keep the
 website accurate for currently published crates and don't announce unreleased
 APIs as available. A docs-only deployment is not a new release baseline.
 
@@ -283,7 +270,7 @@ just test --only release-sync
 or test code. Pass the baseline explicitly: the history parser recognizes only the
 verification table above, and a missed baseline can falsely flag unchanged crates.
 
-The owner's publish commands (`just release-preflight`, `release-check`,
+The local tooling commands (`just release-preflight`, `release-check`,
 `release-publish`) wrap `registry-release` in its `plan`, `dry-run` and `publish`
 modes:
 

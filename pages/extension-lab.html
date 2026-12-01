@@ -150,6 +150,17 @@ just labs test live_axis -- --nocapture
 Tests run with backtraces. The same sliders also run in the <a href="examples/extensions/?demo=font-controls">Wasm font inspector</a>
 with Parley on WebGPU/WebGL2. See <a href="font-controls.html">font controls</a> for support,
 preview admission limits and core 3.0 migration.</p>
+<p>The <a href="examples/extensions/?demo=parley">browser paragraph editor</a> includes selectable read-only cells. The <a href="examples/extensions/?demo=bidi">browser bidi lab</a> compares the provider and flat text paths. Use the paragraph editor’s example picker to try alignment, run styles, inline icons, badges, interactive chips, color palettes and bitmap strikes. The same views run locally with these commands:</p>
+<pre><code class="language-sh">just text alignment
+just text run-styles
+just text inline-icons
+just text inline-badges
+just text inline-chips
+just text color-glyphs
+just text bitmap-strikes
+just text scrolling-table
+</code></pre>
+<p>The scrolling-table task measures flat text, provider-backed text and <code>typeset()</code> with the same visible rows. See the <a href="parley-text.html#parley-011">API examples</a>.</p>
 <h3 id="desktop-shell-lab">Desktop shell lab</h3>
 <p>Inspect the desktop preferences XGPUI reads, and try per-window shell overrides
 and window state controls:</p>

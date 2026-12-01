@@ -232,9 +232,7 @@ screen reader acceptance remain manual platform checks.</p>
 <p>Completed: static shaped text, mouse selection, keyboard navigation, authentic
 copy, focus and accessibility metadata, cluster-aware typewriter reveal, bounded
 wave motion, deterministic glyph scramble, gradient fills, glyph glow/drop shadows, reduced-motion fallback, and a shared native/browser demo.</p>
-<p>This milestone supports <strong>one left-to-right line</strong>. Construction rejects tabs,
-line breaks, control characters, RTL characters and explicit bidi controls rather than offering
-incorrect selection geometry through the flat-LTR layout APIs. LTR Unicode and
+<p>This milestone supports <strong>one left-to-right line</strong>. The shader typography element accepts a single-line selection model and rejects tabs, line breaks, control characters, RTL characters and explicit bidi controls. For wrapped mixed-direction selection and copy, see <a href="parley-text.html#selection-example">Parley selectable text</a>. LTR Unicode and
 emoji rely on the active text backend's font fallback; unavailable fonts can show
 missing glyphs. Empty text is valid. A single grapheme exceeding 255 UTF-8 bytes is rejected because AccessKit character lengths use a byte-sized field.</p>
 <p>Deferred: wrapping, bidirectional selection, editable/rich text, stacked shadows

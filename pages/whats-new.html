@@ -20,7 +20,10 @@
 </aside>
 <main id="content" tabindex="-1">
 <p><a href="index.html">← Overview</a></p><article class="extension-document"><h1 id="whats-new">What's new</h1>
-<h2 id="unreleased-font-previews">Unreleased · Variable-font previews</h2>
+<h2 id="xgpui-6-0-0">XGPUI 6.0.0 and Parley 0.11.0</h2>
+<p>Parley adds read-only selection and copy across bidirectional runs, per-span language and font size, justified paragraphs, inline icons, badges and clickable chips. Color fonts can use the text foreground and a selected CPAL palette. Windows fixes a crash when closing a window after painting a blurred text shadow.</p>
+<p>If you construct text styles or glyph raster parameters, see the <a href="gpui-public-api.html#core-6-color-glyphs">core 6 migration</a>. For the paragraph APIs and examples, see <a href="parley-text.html#parley-011">Parley 0.11</a>. Track publication in <a href="https://github.com/gpui-luma-dev/xgpui/issues/524">release issue #524</a> and the <a href="https://github.com/gpui-luma-dev/xgpui/releases">GitHub releases</a>.</p>
+<h3 id="unreleased-font-previews">Variable-font previews</h3>
 <p>Parley and CoreText can reclaim preview faces and still repaint retained text.
 Metal shares a 56 MiB resident preview atlas budget across a window’s inspectors.
 In the largest precise sweep, atlas use fell from 409 to 56 MiB and CPU draw p95
@@ -28,6 +31,28 @@ rose from 36.06 to 46.58 ms. The quantized sweep used 45 MiB and measured
 1.32 ms after reclamation. See the <a href="font-controls.html#interactive-preview-policy">slider example</a>,
 <a href="font-controls-reference.html#preview-sweep-results">measurement conditions</a>
 and <a href="gpui-public-api.html#variation-preview-reclamation">core API changes</a>.</p>
+<details><summary>Crate versions for XGPUI 6</summary><table><thead><tr><th>Crate</th><th>Previous</th><th>This release</th></tr></thead><tbody>
+<tr><td><code>xgpui</code></td><td>5.2.0</td><td>6.0.0</td></tr>
+<tr><td><code>xgpui-apple</code></td><td>6.0.1</td><td>7.0.0</td></tr>
+<tr><td><code>xgpui-canvas</code></td><td>0.6.0</td><td>0.7.0</td></tr>
+<tr><td><code>xgpui-color</code></td><td>0.4.0</td><td>0.4.0</td></tr>
+<tr><td><code>xgpui-curve</code></td><td>0.4.0</td><td>0.5.0</td></tr>
+<tr><td><code>xgpui-gamut</code></td><td>0.6.0</td><td>0.7.0</td></tr>
+<tr><td><code>xgpui-gpu-interop</code></td><td>0.4.0</td><td>0.5.0</td></tr>
+<tr><td><code>xgpui-ios</code></td><td>3.0.0</td><td>4.0.0</td></tr>
+<tr><td><code>xgpui-linux</code></td><td>4.1.0</td><td>5.0.0</td></tr>
+<tr><td><code>xgpui-macos</code></td><td>6.2.0</td><td>7.0.0</td></tr>
+<tr><td><code>xgpui-macros</code></td><td>1.0.5</td><td>1.0.6</td></tr>
+<tr><td><code>xgpui-media</code></td><td>0.8.1</td><td>0.9.0</td></tr>
+<tr><td><code>xgpui-parley</code></td><td>0.10.0</td><td>0.11.0</td></tr>
+<tr><td><code>xgpui-platform</code></td><td>4.0.0</td><td>5.0.0</td></tr>
+<tr><td><code>xgpui-shader</code></td><td>0.6.1</td><td>0.7.0</td></tr>
+<tr><td><code>xgpui-shell</code></td><td>0.5.0</td><td>0.6.0</td></tr>
+<tr><td><code>xgpui-svg</code></td><td>0.5.2</td><td>0.6.0</td></tr>
+<tr><td><code>xgpui-web</code></td><td>4.0.1</td><td>5.0.0</td></tr>
+<tr><td><code>xgpui-wgpu</code></td><td>4.0.1</td><td>5.0.0</td></tr>
+<tr><td><code>xgpui-windows</code></td><td>4.1.0</td><td>5.0.0</td></tr>
+</tbody></table></details>
 <h2 id="xgpui-5-2-0">XGPUI 5.2.0 — GPUI 1.30.2, right-to-left text, native cursors, Shell 0.5 and Curve 0.4</h2>
 <p>Follow <a href="https://github.com/gpui-luma-dev/xgpui/issues/492">release issue #492</a> for publication status and the <a href="https://github.com/gpui-luma-dev/xgpui/releases">GitHub releases</a> for verified packages.</p>
 <h3 id="gpui-1302-preview">GPUI 1.30.2</h3>
