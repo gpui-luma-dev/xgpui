@@ -321,11 +321,10 @@ ordinary default builds keep forwarding GPUI's defaults.</p>
 patch transfer instructions, see <a href="#testing-font-controls">font-controls testing</a>.</p>
 <h2 id="interactive-text-lab-inspector">Interactive text-lab inspector</h2>
 <p>The comparison workload now includes application-local live sliders for <code>wght</code>,
-<code>wdth</code>, <code>slnt</code>, and <code>opsz</code> on each supporting backend. Presets, keyboard and
-accessibility actions share the same <code>VariationPreview</code> path as pointer drags.
+<code>wdth</code>, <code>slnt</code>, and <code>opsz</code> on each supporting backend. Pointer drags use <code>VariationPreview</code>. Presets, keyboard adjustments and accessibility actions apply their values immediately.
 A fixed 512-descriptor admission limit holds the previous preview on exhaustion;
 admitted combinations stay available for the controller’s lifetime. The specimen font and
-its advance measurement use the same effective settings. No new core GPUI
+its advance measurement use the same effective settings. The native and Wasm inspectors retain the exact slider coordinates and apply them on release, even after the preview limit is reached. The <a href="font-controls.html#interactive-preview-policy">editor example</a> keeps author coordinates separately for a precise commit. No new core GPUI
 public API was added for these controls.</p>
 <h2 id="release-versions">Release versions</h2>
 <p>The combined font-controls and GPUI 1.27.0 release uses these selected versions

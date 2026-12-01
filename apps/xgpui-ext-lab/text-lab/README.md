@@ -210,7 +210,9 @@ just labs test axes::tests -- --nocapture
 Drag any slider or focus it and use arrows (Shift for larger steps), Home, or
 End. Presets and Default use the same values on native and Parley. The large
 specimen, small wrapping specimen, axis values, and measured advance update
-live. The steps are `wght=10`, `wdth=1`, `slnt=0.25`, `opsz=1` in design units.
+live. While dragging, the specimen uses preview steps of `wght=10`, `wdth=1`,
+`slnt=0.25`, and `opsz=1` in design units. Releasing applies the exact pointer
+coordinate, including when the preview limit has been reached.
 The controls expose slider values and increment/decrement/set-value actions to
 accessibility clients.
 

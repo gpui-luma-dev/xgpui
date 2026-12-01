@@ -23,7 +23,7 @@
 <p><code>xgpui 3.0</code> adds precise variable-font axes and resolved-face feature inspection.
 Native CoreText on macOS, DirectWrite on Windows, and the Parley backend apply
 the same settings through shaping, metrics, wrapping, fallback and rasterization.
-<code>xgpui-parley 0.4</code> also provides an optional quantized preview controller.</p>
+<code>xgpui-parley</code> provides <code>VariationPreview</code> for quantized axis drags.</p>
 <p>The <a href="font-controls-reference.html">font controls reference</a> holds the implementation contract, measurements, API rationale and how to test it.</p>
 <h2 id="try-the-live-inspector">Try the live inspector</h2>
 <p><a href="examples/extensions/?demo=font-controls">Open the Wasm font inspector</a>, or
@@ -39,7 +39,7 @@ WebGPU/WebGL2 chooses the GPU renderer, not a different text engine.</p>
 <strong>slant</strong>, and <strong>optical size</strong>, plus Default, Condensed, Slanted, and Wide presets.
 The large specimen, wrapping specimen and measured advance update together.
 Focus a slider and use arrows, Shift for larger steps, or Home/End for limits.
-Feature tags and available axis ranges appear with the static samples.</p>
+Feature tags and available axis ranges appear with the static samples. Dragging uses a stepped font preview. Releasing the slider applies the exact coordinate to both specimens and the advance measurement. The <a href="#interactive-preview-policy">editor example</a> shows how to retain and commit the exact author value.</p>
 <p>Run the lab tests, with backtraces enabled:</p>
 <pre><code class="language-sh">just labs test
 </code></pre>

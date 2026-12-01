@@ -4,6 +4,7 @@ Reads checked-in files only; runs no build. Usage: python3 scripts/check_pages.p
 """
 
 from fnmatch import fnmatch
+from html import unescape
 from html.parser import HTMLParser
 import json
 from pathlib import Path
@@ -200,8 +201,17 @@ for example in SHADER_EXAMPLES:
         check(f'href="?example={example}{suffix}"' in shader_index, f"examples/shaders: missing {example}{suffix}")
         check(f'href="../shaders/?example={example}{suffix}"' in demo_index,
               f"examples/extensions: missing shader link {example}{suffix}")
-launches = re.findall(r'<a href="([^"]+)">Open demo ↗</a>', demo_index)
-check(len(launches) == len(set(launches)) == 29, "examples/extensions: expected 29 distinct demo launches")
+launches = re.findall(r'<a href="([^"]+)">Open demo ↗</a>', unescape(demo_index))
+check(len(launches) == len(set(launches)) == 36, "examples/extensions: expected 36 distinct demo launches")
+picker = re.search(r'<select id="paragraph-panel">(.*?)</select>', demo_index, re.S)
+section = re.search(r'<section id="parley"[^>]*>(.*?)</section>', demo_index, re.S)
+check(picker and section, "examples/extensions: missing Parley picker or gallery section")
+if picker and section:
+    hrefs = {href for _, _, href, _ in Page(section.group(1)).links}
+    for panel in re.findall(r'<option value="([^"]*)">', picker.group(1)):
+        route = "?demo=parley" + (f"&panel={panel}" if panel else "")
+        for suffix in ("", "&backend=webgpu", "&backend=webgl"):
+            check(route + suffix in hrefs, f"examples/extensions: missing Parley card link {route}{suffix}")
 for path in re.findall(r'href="https://github\.com/gpui-luma-dev/xgpui/blob/main/([^"#]+)', demo_index):
     check((ROOT / path).exists(), f"examples/extensions: source link target missing: {path}")
 for html in (demo_index, shader_index):
