@@ -7824,7 +7824,7 @@ checksum = "163b33ed8786455e2fa5d72f554057ce3f3182425434f756cd39c99839d88e23"
 
 [[package]]
 name = "xgpui"
-version = "5.2.0"
+version = "6.0.0"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -7914,7 +7914,7 @@ dependencies = [
 
 [[package]]
 name = "xgpui-apple"
-version = "6.0.1"
+version = "7.0.0"
 dependencies = [
  "anyhow",
  "async-task",
@@ -7969,7 +7969,7 @@ dependencies = [
 
 [[package]]
 name = "xgpui-canvas"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -7990,7 +7990,7 @@ dependencies = [
 
 [[package]]
 name = "xgpui-curve"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "kurbo",
  "naga 30.0.1",
@@ -8058,7 +8058,7 @@ dependencies = [
 
 [[package]]
 name = "xgpui-gamut"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -8073,7 +8073,7 @@ dependencies = [
 
 [[package]]
 name = "xgpui-gpu-interop"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "ash",
@@ -8091,7 +8091,7 @@ dependencies = [
 
 [[package]]
 name = "xgpui-ios"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -8113,7 +8113,7 @@ dependencies = [
 
 [[package]]
 name = "xgpui-linux"
-version = "4.1.0"
+version = "5.0.0"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -8156,7 +8156,7 @@ dependencies = [
 
 [[package]]
 name = "xgpui-macos"
-version = "6.2.0"
+version = "7.0.0"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -8198,7 +8198,7 @@ dependencies = [
 
 [[package]]
 name = "xgpui-macros"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "heck 0.5.0",
  "proc-macro2",
@@ -8209,7 +8209,7 @@ dependencies = [
 
 [[package]]
 name = "xgpui-media"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "half",
@@ -8228,7 +8228,7 @@ dependencies = [
 
 [[package]]
 name = "xgpui-parley"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "icu_properties",
@@ -8242,7 +8242,7 @@ dependencies = [
 
 [[package]]
 name = "xgpui-platform"
-version = "4.0.0"
+version = "5.0.0"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -8258,7 +8258,7 @@ dependencies = [
 
 [[package]]
 name = "xgpui-shader"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -8280,7 +8280,7 @@ dependencies = [
 
 [[package]]
 name = "xgpui-shell"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "xgpui",
@@ -8288,7 +8288,7 @@ dependencies = [
 
 [[package]]
 name = "xgpui-svg"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "web-time",
@@ -8298,7 +8298,7 @@ dependencies = [
 
 [[package]]
 name = "xgpui-web"
-version = "4.0.1"
+version = "5.0.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -8326,7 +8326,7 @@ dependencies = [
 
 [[package]]
 name = "xgpui-wgpu"
-version = "4.0.1"
+version = "5.0.0"
 dependencies = [
  "anyhow",
  "ash",
@@ -8356,7 +8356,7 @@ dependencies = [
 
 [[package]]
 name = "xgpui-windows"
-version = "4.1.0"
+version = "5.0.0"
 dependencies = [
  "accesskit",
  "accesskit_windows",
