@@ -89,9 +89,14 @@ gives each change's purpose, compatibility and migration in full, and the
 <li><strong>Behavior:</strong> per-run text colors, backgrounds and underlines follow logical runs for right-to-left glyphs on every backend.</li>
 <li><strong>Dependency:</strong> <code>unicode-bidi</code> 0.3 (already in the dependency tree through <code>usvg</code>).</li>
 </ul>
-<h2 id="paragraph-run-size-172">Paragraph glyph size per visual run (#172, proposed)</h2>
+<h2 id="core-6-color-glyphs">Migrating text and color glyphs to XGPUI 6</h2>
+<p>Upgrade core, platform, backends and extensions together so types passed across crate boundaries come from the same major version. The owner approved the selection, per-run size and color-glyph APIs in <a href="https://github.com/gpui-luma-dev/xgpui/issues/524">release issue #524</a>.</p>
+<ul><li>In exhaustive <code>TextStyle</code> literals add <code>font_palette: 0</code>. In <code>TextStyleRefinement</code> literals add <code>font_palette: None</code>. In exhaustive patterns bind the field or add <code>..</code>. Existing serialized refinements may omit the field.</li>
+<li>In <code>RenderGlyphParams</code> literals add <code>color_glyph: Default::default()</code> for palette zero and opaque black. To request a specific palette and foreground, pass <code>ColorGlyphStyle { palette, foreground }</code> with straight sRGB RGBA bytes.</li>
+<li>Use <code>Styled::font_palette</code> for inherited palette selection and <code>Window::paint_emoji_with_color</code> for an explicit run color. The existing <code>paint_emoji</code> method uses the current text color. <a href="https://github.com/gpui-luma-dev/xgpui/pull/510">Color glyph API review</a>.</li></ul>
+<h2 id="paragraph-run-size-172">Paragraph glyph size per visual run (core 6)</h2>
 <p><code>PlatformParagraphLayout::font_size_for_run(run_index)</code> supplies the logical pixel size of a run in <code>runs()</code> paint order. The default returns the paragraph's existing <code>font_size()</code>, so backend implementations and callers require no migration. <code>paint_paragraph</code> uses this size for bounds, glyphs and emoji. The addition has no serialized representation. Language and source span APIs belong to xgpui-parley. The size query belongs on the core trait because callers can pass an erased layout to the shared GPUI painter.</p>
-<h2 id="provider-selection-172">Provider-backed text selection (#172, proposed)</h2>
+<h2 id="provider-selection-172">Provider-backed text selection (core 6)</h2>
 <ul>
 <li><code>TextSelection</code> carries highlight rectangles and ordered UTF-8 ranges of visible source text. A provider can construct this non-exhaustive result with <code>Default</code> and fill the two vectors. Rectangle order and count are independent of source ranges.</li>
 <li><code>ProvidedTextLayout::selection_for_range</code> lets the engine that shaped and truncated the text supply element-local rectangles and retained source ranges. Its default returns <code>None</code>, so existing providers compile without changes.</li>

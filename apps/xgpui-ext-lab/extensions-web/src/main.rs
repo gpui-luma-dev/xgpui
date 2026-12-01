@@ -26,6 +26,7 @@ mod italy;
 mod media;
 #[path = "../../text-lab/src/paragraph.rs"]
 mod paragraph;
+mod rich_paragraph;
 #[allow(dead_code)]
 #[path = "../../text-lab/src/samples.rs"]
 mod samples;
@@ -70,7 +71,7 @@ pub fn demo_behavior(demo: &str) -> String {
         }
         "svg" => "SVG: independent views • sharp / texture zoom • no worker",
         "font-controls" => "Variable fonts: weight, width, slant, optical size • Parley shaping and rasterization in Wasm",
-        "parley" => "Parley: editable paragraphs • selection and BiDi",
+        "parley" => "Parley: editable paragraphs • alignment, styled spans, inline objects and glyphs",
         "bidi" => "Right to left: GPUI labels, styled runs and paragraphs • Parley in Wasm",
         "brushes" => "Brushes: universal fills, noise, glyphs and paths",
         "hermite" => "Hermite: live 2×2 / 3×3 mesh editor • points and tangent vectors",
@@ -119,6 +120,10 @@ fn launch() -> anyhow::Result<()> {
     let typography = parameters.contains(&"demo=typography");
     let font_controls = parameters.contains(&"demo=font-controls");
     let parley = parameters.contains(&"demo=parley");
+    let rich_panel = parameters.iter().find_map(|p| {
+        p.strip_prefix("panel=")
+            .and_then(rich_paragraph::RichParagraph::from_name)
+    });
     let bidi = parameters.contains(&"demo=bidi");
     let svg = parameters.contains(&"demo=svg");
     let color = parameters.contains(&"demo=color");
@@ -152,14 +157,21 @@ fn launch() -> anyhow::Result<()> {
     let mut parley_text = None;
     let app = if parley || font_controls || bidi {
         let mut fonts = parley::FontContext::new();
-        for data in std::iter::once(PLEX).chain(paragraph::FONTS) {
+        for data in std::iter::once(PLEX).chain(paragraph::FONTS).chain(
+            rich_panel
+                .filter(|_| parley)
+                .and_then(|panel| panel.fixture()),
+        ) {
             fonts
                 .collection
                 .register_fonts(parley::fontique::Blob::new(Arc::new(data.to_vec())), None);
         }
         // Wasm has no system fallback lists, so text without explicit fallbacks
         // (plain GPUI labels) would show missing glyphs for these scripts.
-        for (script, family) in [(*b"Hebr", "Noto Sans Hebrew"), (*b"Arab", "Noto Sans Arabic")] {
+        for (script, family) in [
+            (*b"Hebr", "Noto Sans Hebrew"),
+            (*b"Arab", "Noto Sans Arabic"),
+        ] {
             let id = fonts
                 .collection
                 .family_id(family)
@@ -215,6 +227,10 @@ fn launch() -> anyhow::Result<()> {
                 })
             })
             .expect("open font-controls demo");
+        } else if let Some(panel) = rich_panel.filter(|_| parley) {
+            xgpui_parley::typeset::install(parley_text.take().expect("Parley text system"), cx);
+            cx.open_window(options, |_, cx| cx.new(|_| panel))
+                .expect("open rich paragraph demo");
         } else if parley {
             let timings = paragraph::measure(cx.text_system().clone(), 5)
                 .expect("paragraph layout diagnostics");
@@ -247,8 +263,10 @@ fn launch() -> anyhow::Result<()> {
             })
             .expect("open typography demo");
         } else if curve {
-            cx.open_window(options, |_, cx| cx.new(|_| curve::CurveLab::new(curve_panel)))
-                .expect("open curve demo");
+            cx.open_window(options, |_, cx| {
+                cx.new(|_| curve::CurveLab::new(curve_panel))
+            })
+            .expect("open curve demo");
         } else if hermite {
             cx.open_window(options, |_, cx| cx.new(|_| hermite::HermiteDemo::new()))
                 .expect("open Hermite editor");

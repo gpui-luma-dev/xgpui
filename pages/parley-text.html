@@ -20,12 +20,28 @@
 </aside>
 <main id="content" tabindex="-1">
 <p><a href="extensions.html">← Extensions to GPUI</a></p><p class="guide-intro"><strong>Text backend extension.</strong> Parley shaping and geometry; GPUI caches, atlas and native input.</p><article class="extension-document"><h1 id="xgpui-parley">xgpui-parley</h1>
-<p>Opt-in Parley 0.12/HarfRust text backend: flat-LTR compatibility, BiDi paragraphs,
-resolved-face metrics, precise variable-font axes and grayscale rasterization.
+<p>The <code>xgpui-parley</code> 0.11 extension uses Parley 0.12 and HarfRust to shape flat lines and bidirectional paragraphs. It supports variable-font previews, monochrome masks and color glyphs.
 GPUI retains platform input,
 frame caches and glyph atlas ownership.</p>
+<h2 id="parley-011">Selection and styled paragraphs in 0.11</h2>
+<p>Call <code>typeset(text).selectable(id)</code> to opt into drag selection and copy, or wrap provider-backed <code>StyledText</code> with <code>selectable_text(id, text)</code>. Copy uses logical source order, preserves line endings and skips hidden text. Try <code>just text provider-selection</code>.</p>
+<p>Use <code>Typeset::alignment</code> for justification and <code>with_spans</code> for language and size overrides on ordered UTF-8 ranges. Add an <code>InlineIcon</code> or <code>InlineBadge</code> to a paragraph. A badge with an action acts as a chip. Try <code>just text run-styles</code> and <code>just text color-glyphs</code>. See the <a href="gpui-public-api.html#core-6-color-glyphs">core 6 migration</a> for changes to custom painters.</p>
+<h3 id="selection-example">Copy a label or a styled paragraph</h3>
+<pre><code class="language-rust">use xgpui_parley::{ParagraphAlignment, ParagraphSpan, selectable_text, typeset};
+
+let label = selectable_text("price", gpui::StyledText::new("מחיר 32 €"));
+let report = typeset("Platform 12")
+    .with_spans([ParagraphSpan {
+        range: 9..11,
+        font_size: Some(gpui::px(32.)),
+        language: None,
+    }])?
+    .alignment(ParagraphAlignment::Center)
+    .selectable("platform-report");
+</code></pre>
+<p>Give each selectable element a stable ID. Spans use sorted, disjoint UTF-8 byte ranges and can cross color or font runs. Justification expands soft-wrapped lines; the final line and lines ending in a hard break use logical start. Icons occupy a source boundary and contribute no clipboard bytes. Badges enclose source text, so a selection can copy part of a badge. Add a stable ID and action with <code>InlineBadge::with_action</code> to activate it by click, Enter or Space. Dragging selects the text.</p>
 <h2 id="gpui-public-api-changes-additions-and-compatibility">GPUI public API changes: additions and compatibility</h2>
-<p>This crate adds <code>Application::with_platform_and_text_system</code> to select the
+<p>The core <code>xgpui</code> crate exposes <code>Application::with_platform_and_text_system</code> to select the
 backend before GPUI caches are built, <code>PlatformTextSystem::shape_paragraph</code>,
 paragraph layout/cache geometry, and <code>paint_paragraph</code>. Since core 4.1 the
 paragraph API is reachable for every backend through <code>window.text_system()</code>:
@@ -42,8 +58,9 @@ changes to existing GPUI callers.</p>
 <p><strong><a href="gpui-public-api.html#added-text-backend-and-paragraph-seams">GPUI public API changes: additions and compatibility</a>.</strong></p>
 <h2 id="construction">Construction</h2>
 <pre><code class="language-toml">[dependencies]
-gpui = { package = "xgpui", version = "5.0.0" }
-xgpui-parley = { version = "0.10.0", features = ["system-fonts"] }
+gpui = { package = "xgpui", version = "6.0.0" }
+gpui_platform = { package = "xgpui-platform", version = "5.0.0" }
+xgpui-parley = { version = "0.11.0", features = ["system-fonts"] }
 </code></pre>
 <pre><code class="language-rust">use gpui::{Application, PlatformTextSystem};
 use std::sync::Arc;
@@ -61,7 +78,7 @@ Native platform initialization is unchanged. Native and Parley font-controls
 labs/tests are verified on macOS and Windows. Linux runtime acceptance and
 paragraph conversion IMEs remain separate checks.</p>
 <h2 id="variable-fonts-and-inspection">Variable fonts and inspection</h2>
-<p>Version 0.4.0 accepts <code>Font::variations</code> in flat-line and paragraph shaping and
+<p>The backend accepts <code>Font::variations</code> in flat-line and paragraph shaping and
 retains the actual resolved coordinates for metrics and rasterization. Use
 <code>FontTag::{WEIGHT, WIDTH, SLANT, OPTICAL_SIZE, ITALIC}</code> for standard axes, and
 validated tag parsing for custom axes; see the <a href="font-controls.html#set-precise-axes">typed styling example</a>. Explicit
@@ -165,7 +182,7 @@ invalidate geometry until repaint. Apply origin/scrolling once at the UI edge.</
 public GPUI APIs (<code>Window::request_measured_layout</code>, a GPUI global and
 <code>paint_paragraph</code>). Install it with the backend, then use it like text:</p>
 <pre><code class="language-rust">xgpui_parley::typeset::install(backend.clone(), cx); // the installed Arc&lt;ParleyTextSystem&gt;
-// Or, to lay out plain GPUI text with Parley too (xgpui-parley 0.8):
+// To use Parley for ordinary GPUI text as well, use this installer instead:
 // xgpui_parley::install_text_layout(backend.clone(), cx);
 
 div().w(px(150.0)).truncate().child(
@@ -179,13 +196,7 @@ on <code>StyledText</code>, including per-run fonts, colors, backgrounds, underl
 strikethroughs; styles follow truncated text. Wrapping text reports min-content and max-content widths, as in
 taffy's Parley example. Truncation is logical and verified by reshaping. Shapes,
 reflows and fits are cached in the engine. Without <code>install</code> it renders as GPUI
-text. With <code>install_text_layout</code> (xgpui-parley 0.8,
-<a href="https://github.com/gpui-luma-dev/xgpui/issues/332">#332</a>), plain GPUI text
-uses the same engine, so <code>typeset()</code> is only needed for an explicit direction
-or language; see <a href="right-to-left-text.html">Right-to-left text</a>. Without it,
-plain GPUI text under this backend renders single-line right-to-left and mixed
-labels, and per-run colors, backgrounds and underlines follow the text, but
-wrapping, carets and start/end alignment stay left-to-right. The text lab's Paragraph panel
+text. <code>install_text_layout</code> also applies Parley to ordinary GPUI labels. Use <code>typeset()</code> for explicit paragraph alignment, spans or inline content. Without a provider, GPUI’s flat path wraps in logical order and places carets by visual run; its Left and Right alignments stay physical. See <a href="right-to-left-text.html">Right-to-left text</a>. The text lab's Paragraph panel
 draws every label with <code>typeset()</code>: truncated cells, a tooltip and a clamp, plus
 a UI-language toggle (en/he/ar/fa/ur) that mirrors the panel for right-to-left
 languages.</p>
@@ -196,6 +207,8 @@ languages.</p>
 <tr><td><code>PlatformTextSystem::paragraph_support()</code>, <code>TextSystem::paragraph_support()</code>, <code>ParagraphSupport</code></td><td>What a backend's paragraphs support: <code>Unsupported</code>, <code>LeftToRight</code> or <code>Full</code> (core 4.1)</td></tr>
 <tr><td><code>PlatformParagraphShape::layout(width)</code></td><td>Immutable width-dependent reflow</td></tr>
 <tr><td><code>PlatformParagraphShape::content_widths()</code></td><td>Min-content and max-content widths (core 4.1)</td></tr>
+<tr><td><code>PlatformParagraphLayout::font_size_for_run</code></td><td>Gives the shared paragraph painter the size of each visual run. Existing providers default to the paragraph size.</td></tr>
+<tr><td><code>TextSelection</code>, <code>ProvidedTextLayout::selection_for_range</code>, <code>TextLayout::selection_for_range</code></td><td>Provide highlight rectangles and ordered, visible source ranges for read-only selection.</td></tr>
 <tr><td><code>PlatformParagraphLayout</code></td><td>Source, size, visual glyph runs, hit testing, caret, movement and selection geometry</td></tr>
 <tr><td><code>ParagraphRequest</code>, <code>ParagraphPosition</code>, <code>TextAffinity</code>, <code>VisualDirection</code></td><td>Backend-neutral request and interaction types</td></tr>
 <tr><td><code>TextDirection</code>, <code>ParagraphShapeOptions</code></td><td>Base direction and content language for a paragraph; part of the cache key (core 4.1)</td></tr>
@@ -206,12 +219,12 @@ languages.</p>
 </tbody></table>
 <p><code>ParleyTextSystem</code>, <code>FaceRegistry</code>, <code>RegisteredFace</code>, <code>GlyphRasterizer</code>,
 <code>ParagraphShape</code>, <code>ParagraphLayout</code>, <code>VariationPreview</code>, <code>ParagraphOptions</code>,
-<code>TextLanguage</code>, <code>Typeset</code>, <code>typeset::install</code> and <code>install_text_layout</code> belong to <strong>xgpui-parley</strong>, not GPUI.
+<code>ParagraphAlignment</code>, <code>ParagraphSpan</code>, <code>TextLanguage</code>, <code>InlineIcon</code>, <code>InlineBadge</code>, <code>selectable_text</code>, <code>Typeset</code>, <code>typeset::install</code> and <code>install_text_layout</code> belong to <strong>xgpui-parley</strong>, not GPUI.
 <code>set_text_layout_direction</code> sets the app-wide <a href="right-to-left-text.html#default-direction">plain text base direction</a> at runtime.
 The default is <code>Auto</code>. <code>AutoOr</code> sets a fallback for text without a strong character, and <code>Fixed</code> sets the base for every plain text layout.
 <code>xgpui_parley::TextDirection</code> re-exports <code>gpui::TextDirection</code> (since 0.7).
 Parley/HarfRust/Skrifa types do not enter the core signatures.</p>
-<p>The paragraph additions add no required trait methods. Core 4.1 made
+<p>For the core 6 changes to exhaustive text-style and glyph-raster literals, see the <a href="gpui-public-api.html#core-6-color-glyphs">color-glyph migration</a>. The paragraph additions add no required trait methods. Core 4.1 made
 <code>ParagraphRequest</code> <code>#[non_exhaustive]</code> with an <code>options</code> field; backends
 that build one use <code>ParagraphRequest::new</code>. Core 3.0 font controls separately add descriptor/style fields; see the
 <a href="gpui-public-api.html#font-axes-and-inspection-core-30">migration table</a>. Existing backend implementations need no paragraph override;
@@ -235,26 +248,20 @@ font selection behavior without adding public API.</p>
 rebreaks retained Parley layout. Skrifa metrics/rasterization use the same
 registered instance; a bounded LRU retains hinting setup and one staged outline
 avoids repeating extraction between matching bounds and raster calls. Shaping
-and rasterization use separate locks. No extension layout or
-bitmap cache is added. <a href="gpui-public-api.html">Core API additions</a>.</p>
+and rasterization use separate locks. GPUI owns frame caches and atlas sprites. The extension’s typeset engine also caches shapes, reflows and truncation fits. <a href="gpui-public-api.html">Core API additions</a>.</p>
 <h2 id="supported-subset">Supported subset</h2>
 <p>Flat-line compatibility requires one size, scale 1 and start alignment.
 Right-to-left and mixed lines are laid out in visual order with logical cluster
 indices, as native backends report them (0.7).
 <code>try_layout_line</code> returns errors; the infallible hook substitutes <code>.notdef</code> with
 original indices and reports rejection outside the backend lock.</p>
-<p>Paragraphs support mixed LTR/RTL, automatic direction (explicit direction and a
-paragraph language through GPUI's <code>layout_paragraph_with_options</code> or
-<code>prepare_paragraph_with_options</code>), start alignment, one size,
-multiple font runs and U+2028 hard breaks. Callers split document paragraphs;
-the lab normalizes pasted line endings to U+2028.</p>
-<p>Color emoji (COLR v0/v1, sbix and CBDT) are supported in plain GPUI text and
-<code>typeset()</code>; registered emoji families are automatic fallbacks. Synthetic styles,
-LCD, dilation, inline boxes, vertical text and split-style cluster fragments are
-unsupported. Raster size/bounds are capped
-at 4096 device pixels. Explicit alignment, per-run languages, advanced styling,
-accessibility and broader BiDi/UAX #14 conformance remain follow-ups.</p>
+<p>Paragraphs support mixed LTR/RTL, explicit direction and language, hard breaks and multiple font runs. Parley supports start, center, end and justified paragraph layout. Use <code>prepare_paragraph_with_spans</code> or <code>Typeset::with_spans</code> for per-span size and language. The single-size restriction above applies to the flat-line adapter.</p>
+<h3 id="color-and-bitmap-glyphs">Color glyphs and bitmap strikes</h3>
+<p>Set <code>.font_palette(1)</code> on a styled container to select the second CPAL palette. Descendants inherit it. A missing palette falls back to palette zero. COLR v0/v1 foreground layers and gradient stops use the text run’s color and alpha. Embedded color bitmaps (sbix and CBDT) retain their own colors.</p>
+<p>Monochrome EBDT and CBDT strikes take the run foreground. An exact device-size strike takes precedence over an outline. Between strikes, outlined glyphs use the outline and bitmap-only glyphs scale with nearest-neighbor sampling. Try <code>just text color-glyphs</code> and <code>just text bitmap-strikes</code>.</p>
+<p>Inline content supports monochrome SVG icons, badges and actionable chips. Arbitrary embedded widgets, synthetic styles, LCD rasterization, dilation, vertical layout and split-style cluster fragments remain unsupported. Raster requests are limited to 4096 pixels per device dimension.</p>
 <h2 id="lab-and-validation">Lab and validation</h2>
+<p>Open the <a href="examples/extensions/?demo=parley">Wasm paragraph editor</a> and use the example picker to compare alignment and per-span styles. Try the <a href="examples/extensions/?demo=parley&amp;panel=inline-chips">interactive chip</a>, select text across an inline icon or badge, switch COLR palettes, or inspect Cozette’s bitmap strikes.</p>
 <p><a href="examples/extensions/?demo=font-controls">The Wasm font inspector</a> runs the
 same GPUI axis controls with Parley shaping and rasterization in Wasm, through
 WebGPU or WebGL2. It displays axis ranges, GSUB/GPOS feature tags and precise

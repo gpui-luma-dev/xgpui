@@ -16,7 +16,7 @@ fails explicitly if unavailable; check the browser console for adapter details.
 | `xgpui-shader` | `?demo=shader` | Existing gradients, meshes and portable WGSL paints. |
 | `xgpui-shader` | `?demo=brushes` | Universal solid/linear/radial fills and borders, 16-point freeform, regular and tangent-controlled Hermite mesh, Simplex/Worley/dither modulation, glyph masks and direct/native paths. |
 | `xgpui-shader` | `?demo=layers` | Subtree opacity, grayscale/saturation/brightness/contrast/inversion, adaptive/full-resolution blur, seven destination blends and backdrop blur. |
-| `xgpui-parley` | `?demo=parley` | Paragraph shaping, bidirectional text and editing. |
+| `xgpui-parley` | `?demo=parley` | Paragraph editor and seven native text-lab examples. Use the example picker for alignment, per-span styles, inline icons, badges, interactive chips, color palettes and bitmap strikes. |
 | `xgpui-parley` | `?demo=bidi` | The desktop text lab's right-to-left view: plain GPUI Hebrew/Arabic/mixed labels, styled runs, end truncation and a GPUI paragraph (`layout_paragraph_with_options`) with direction and width controls. |
 | `xgpui-parley` | `?demo=font-controls` | Shared native-lab weight/width/slant/optical-size sliders, presets, real layout advances and axis/feature inspection in Wasm. |
 | `xgpui-svg` | `?demo=svg` | Progressive SVG rendering and viewport rasterization. |
@@ -64,7 +64,7 @@ clipboard access. The supplied server also sends cross-origin isolation headers.
   in a rounded background, border and diamond path.
   Animate mesh/WGSL, pause, change group opacity, scroll, and resize. Check rounded
   edges, transparent stops, path coverage, scene order, and console errors.
-- Parley: run both forced backends. Cycle the three samples; switch narrow/wide
+- Parley: run both forced backends. Cycle the four editor samples; switch narrow/wide
   and resize. Verify Arabic shaping and Hebrew/Latin visual order. Click/drag,
   use arrows and Shift, type, delete grapheme clusters, copy/paste, and try IME
   composition/commit/cancel with the candidate window near the caret.
@@ -92,7 +92,7 @@ rasterizes glyphs in Wasm. CSS font rendering and native CoreText/DirectWrite
 are not used; WebGPU/WebGL2 only selects GPUI's renderer.
 
 Drag all four sliders, focus a slider and use arrows/Home/End, and compare the
-Default, Condensed, Slanted and Wide presets. The large and wrapping specimens,
+Default, Condensed, Slanted and Wide presets. Release between preview steps and check the value and advance. The large and wrapping specimens,
 values and 32px advance update together. Axis metadata and GSUB/GPOS tags come
 from the resolved Roboto Flex face. Static rows also include Inter's numeric
 `cv02=2` feature. Font licenses are packaged under `font-licenses/` and linked

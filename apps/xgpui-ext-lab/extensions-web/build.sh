@@ -36,6 +36,8 @@ for notice in README.md manifest.json CC0-1.0.txt; do
     cp "extensions/crates/xgpui-color/tests/reference/real-icc/$notice" "$out/icc/$notice"
 done
 cp extensions/crates/xgpui-parley/tests/fonts/RobotoFlex-OFL.txt \
+    extensions/crates/xgpui-parley/tests/fonts/color-fonts-LICENSE \
+    extensions/crates/xgpui-parley/tests/fonts/Cozette-LICENSE \
     extensions/crates/xgpui-parley/tests/fonts/Inter-LICENSE \
     extensions/crates/xgpui-parley/tests/fonts/NotoSans-LICENSE "$out/font-licenses/"
 cp gpui/crates/gpui-web/assets/fonts/ibm-plex-sans/license.txt "$out/font-licenses/IBM-Plex-license.txt"

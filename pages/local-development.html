@@ -105,7 +105,7 @@ configuration and the shared <code>target/</code> directory.</p>
 <tr><td><code>just paint</code></td><td>Paints, gradients, brushes and layer effects</td></tr>
 <tr><td><code>just gamut</code></td><td>Native wide-SDR <a target="_blank" rel="noopener noreferrer" href="https://en.wikipedia.org/wiki/Gamut">gamut ↗</a> comparison</td></tr>
 <tr><td><code>just color</code></td><td>Swatches and CIE chromaticity/FP16/ICC workspaces</td></tr>
-<tr><td><code>just text</code> / <code>just text</code></td><td>Native/Parley text, live font-axis sliders, paragraphs and scrolling</td></tr>
+<tr><td><code>just text</code></td><td>Native and Parley text, font-axis sliders, selectable paragraphs and <a href="extension-lab.html#native-text-comparison">text lab views</a></td></tr>
 <tr><td><code>just svg</code></td><td>SVG rendering, zoom and scheduling</td></tr>
 <tr><td><code>just gpu-interop</code></td><td>wgpu engine on its own device presenting into xgpui</td></tr>
 <tr><td><code>just interop-boids</code></td><td>wgpu's boids example as an independent engine</td></tr>
@@ -152,7 +152,7 @@ Cargo arguments. Specialized captures, benchmarks and platform tests are tasks:
 <code>just labs media</code> lists the media lab's, and <code>just media capture</code> runs one.</p>
 <h2 id="ios-backend">iOS backend</h2>
 <p>The iOS source follows captured upstream 1.29.3 with XGPUI package and shared
-renderer integration. Its downstream version is 2.0.1, with core 4.0.0 and Apple 5.0.0
+renderer integration. Its downstream version is 4.0.0, with core 6.0.0 and Apple 7.0.0
 pins. Simulator compilation is checked; interactive
 simulator/device validation remains pending.
 Install Xcode, select its developer directory, and add the simulator target:</p>
