@@ -2792,16 +2792,12 @@ pub struct MetalHeadlessRenderer {
 }
 
 #[cfg(all(test, feature = "font-kit"))]
-#[path = "../../../../extensions/crates/xgpui-parley/tests/support/preview_frames.rs"]
-mod preview_frames;
-
-#[cfg(all(test, feature = "font-kit"))]
 #[test]
 #[ignore = "requires a Metal device; measure native preview frames and atlas allocations"]
 fn preview_frame_cache_matrix() -> Result<()> {
     use gpui::PlatformTextSystem;
     use std::{cell::RefCell, rc::Rc};
-    preview_frames::each_case(|case| {
+    crate::preview_frames::each_case(|case| {
         objc2::rc::autoreleasepool(|_| {
             let fonts = Arc::new(crate::AppleTextSystem::new());
             fonts.add_fonts(vec![std::borrow::Cow::Borrowed(include_bytes!(
