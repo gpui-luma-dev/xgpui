@@ -1,6 +1,6 @@
 [package]
 name = "xgpui-parley"
-version = "0.10.0"
+version = "0.11.0"
 edition = "2024"
 publish = ["crates-io"]
 repository = "https://github.com/gpui-luma-dev/xgpui"
@@ -19,11 +19,11 @@ native-test = ["dep:gpui-platform"]
 [dependencies]
 anyhow = "1"
 icu_properties = "2.4"
-gpui = { path = "../../../gpui/crates/gpui" , package = "xgpui", version = "5.0.0" }
+gpui = { path = "../../../gpui/crates/gpui" , package = "xgpui", version = "6.0.0" }
 parley = { version = "=0.12.0", default-features = false, features = ["std", "complex-scripts"] }
 skrifa = "=0.44.0"
 tiny-skia = { version = "=0.12.0", default-features = false, features = ["std", "simd", "png-format"] }
-gpui-platform = { path = "../../../gpui/crates/gpui-platform", optional = true , package = "xgpui-platform", version = "4.0.0" }
+gpui-platform = { path = "../../../gpui/crates/gpui-platform", optional = true , package = "xgpui-platform", version = "5.0.0" }
 
 [[test]]
 name = "construction"
@@ -31,5 +31,5 @@ harness = false
 required-features = ["native-test"]
 
 [dev-dependencies]
-gpui = { path = "../../../gpui/crates/gpui", features = ["test-support"] , package = "xgpui", version = "5.0.0" }
+gpui = { path = "../../../gpui/crates/gpui", features = ["test-support"] , package = "xgpui", version = "6.0.0" }
 write-fonts = { version = "0.55.0", features = ["read"] }
