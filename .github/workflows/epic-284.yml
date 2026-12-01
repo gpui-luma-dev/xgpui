@@ -133,6 +133,14 @@ jobs:
           shared-key: epic-284-macos-v1
       - name: Apple renderer and text tests (Metal)
         run: cargo test --locked --config .cargo/validation.toml -p xgpui-apple --features test-support,font-kit,runtime_shaders --lib
+      - name: Build Apple shaders outside the workspace
+        run: |
+          crate_dir=$(mktemp -d)
+          git archive HEAD:gpui/crates/gpui-apple | tar -x -C "$crate_dir"
+          cargo check --manifest-path "$crate_dir/Cargo.toml" --features runtime_shaders \
+            --config .cargo/validation.toml \
+            --config "patch.crates-io.xgpui.path='$GITHUB_WORKSPACE/gpui/crates/gpui'" \
+            --config "patch.crates-io.xgpui-macros.path='$GITHUB_WORKSPACE/gpui/crates/gpui-macros'"
       - name: Paint lab path readback and retained replay
         if: ${{ !cancelled() }}
         run: cargo test --locked --config .cargo/validation.toml -p xgpui-ext-lab --bin paint-lab --features runtime-shaders,wgpu path_paints
