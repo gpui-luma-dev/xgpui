@@ -14,6 +14,11 @@ mod metal_atlas;
 pub mod metal_renderer;
 pub mod process_info;
 
+// cbindgen parses metal_renderer.rs from the packaged crate, outside the workspace.
+#[cfg(all(test, feature = "font-kit"))]
+#[path = "../../../../extensions/crates/xgpui-parley/tests/support/preview_frames.rs"]
+mod preview_frames;
+
 #[cfg(feature = "font-kit")]
 mod open_type;
 #[cfg(feature = "font-kit")]
