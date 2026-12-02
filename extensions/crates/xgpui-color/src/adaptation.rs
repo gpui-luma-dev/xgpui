@@ -1,32 +1,91 @@
-//! Explicit Bradford adaptation between supported reference whites.
-use crate::{Result, finite, inverse, mul};
+//! Explicit Bradford adaptation between validated reference whites.
+use crate::{ColorError, Result, finite, inverse, mul};
 
-/// White of the supplied XYZ/colorant matrix, not a monitor mode or ICC label.
-/// D50 uses xy=(0.3457,0.3585); D65 uses xy=(0.3127,0.3290).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WhitePoint {
-    D50,
-    D65,
+const BRADFORD: [[f64; 3]; 3] = [
+    [0.8951, 0.2664, -0.1614],
+    [-0.7502, 1.7135, 0.0367],
+    [0.0389, -0.0685, 1.0296],
+];
+
+/// A validated reference white: relative XYZ normalized to Y = 1, with
+/// positive X, Y, Z and positive Bradford cone responses.
+///
+/// This is the white of a colorant matrix or XYZ coordinate system, not a
+/// monitor mode or ICC label. The named whites use these chromaticities:
+///
+/// | Constant | xy | Source |
+/// | --- | --- | --- |
+/// | [`Self::D50`] | (0.3457, 0.3585) | CSS Color 4 |
+/// | [`Self::D65`] | (0.3127, 0.3290) | CSS Color 4 |
+/// | [`Self::ACES`] | (0.32168, 0.33767) | SMPTE ST 2065-1 (≈ D60) |
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WhitePoint {
+    xyz: [f64; 3],
 }
+
 impl WhitePoint {
-    /// Relative XYZ normalized to Y=1.
+    pub const D50: Self = Self::from_xy_unchecked(0.3457, 0.3585);
+    pub const D65: Self = Self::from_xy_unchecked(0.3127, 0.3290);
+    /// The ACES white of AP0 and AP1, close to but not exactly CIE D60.
+    pub const ACES: Self = Self::from_xy_unchecked(0.32168, 0.33767);
+
+    const fn from_xy_unchecked(x: f64, y: f64) -> Self {
+        Self {
+            xyz: [x / y, 1., (1. - x - y) / y],
+        }
+    }
+
+    /// A white from CIE 1931 xy chromaticity. Rejects nonfinite values,
+    /// `x <= 0`, `y <= 0`, `x + y >= 1`, and whites whose Bradford cone
+    /// responses are not all positive.
+    pub fn from_xy(x: f64, y: f64) -> Result<Self> {
+        if !(x.is_finite() && y.is_finite() && x > 0. && y > 0. && x + y < 1.) {
+            return Err(ColorError);
+        }
+        Self::validated(Self::from_xy_unchecked(x, y).xyz)
+    }
+
+    /// A white from relative XYZ with any positive Y, for example an ICC PCS
+    /// illuminant. It is divided by Y; a Y = 1 input is kept exactly.
+    pub fn from_xyz(xyz: [f64; 3]) -> Result<Self> {
+        finite(xyz)?;
+        if xyz.iter().any(|v| *v <= 0.) {
+            return Err(ColorError);
+        }
+        Self::validated(finite(xyz.map(|v| v / xyz[1]))?)
+    }
+
+    fn validated(xyz: [f64; 3]) -> Result<Self> {
+        let cone = finite(mul(BRADFORD, xyz))?;
+        if xyz.iter().chain(cone.iter()).any(|v| *v <= 0.) {
+            return Err(ColorError);
+        }
+        Ok(Self { xyz })
+    }
+
+    /// Relative XYZ normalized to Y = 1.
     pub fn xyz(self) -> [f64; 3] {
-        let (x, y) = match self {
-            Self::D50 => (0.3457, 0.3585),
-            Self::D65 => (0.3127, 0.3290),
-        };
-        [x / y, 1., (1. - x - y) / y]
+        self.xyz
+    }
+
+    /// CIE 1931 xy chromaticity.
+    pub fn xy(self) -> [f64; 2] {
+        let [x, y, z] = self.xyz;
+        let sum = x + y + z;
+        [x / sum, y / sum]
     }
 }
 
 /// Linear chromatic adaptation only. No clipping, transfer curves or alpha.
-/// D50/D65 agree with CSS Color 4's Bradford conversion convention.
+/// D50/D65 agree with CSS Color 4's Bradford conversion convention; ACES to
+/// D65 matches the ACES 1.x CTL (ACES 2.0 uses CAT02 instead).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BradfordAdaptation {
     matrix: [[f64; 3]; 3],
     identity: bool,
 }
 impl BradfordAdaptation {
+    /// Adapt from `source` to `destination`. Equal whites give the identity.
     pub fn new(source: WhitePoint, destination: WhitePoint) -> Self {
         if source == destination {
             return Self {
@@ -34,15 +93,11 @@ impl BradfordAdaptation {
                 identity: true,
             };
         }
-        let cone = [
-            [0.8951, 0.2664, -0.1614],
-            [-0.7502, 1.7135, 0.0367],
-            [0.0389, -0.0685, 1.0296],
-        ];
-        let a = mul(cone, source.xyz());
-        let b = mul(cone, destination.xyz());
-        let scaled: [[f64; 3]; 3] = std::array::from_fn(|i| cone[i].map(|v| v * b[i] / a[i]));
-        let inv = inverse(cone);
+        // Validated whites have positive cone responses, so the ratios exist.
+        let a = mul(BRADFORD, source.xyz());
+        let b = mul(BRADFORD, destination.xyz());
+        let scaled: [[f64; 3]; 3] = std::array::from_fn(|i| BRADFORD[i].map(|v| v * b[i] / a[i]));
+        let inv = inverse(BRADFORD);
         let matrix = std::array::from_fn(|i| {
             std::array::from_fn(|j| (0..3).map(|k| inv[i][k] * scaled[k][j]).sum())
         });
@@ -50,42 +105,6 @@ impl BradfordAdaptation {
             matrix,
             identity: false,
         }
-    }
-    /// Adapt explicitly normalized positive XYZ whites (Y=1), including encoded
-    /// PCS illuminants. Reject nonpositive cone responses and nonfinite ratios.
-    pub fn from_xyz_whites(source: [f64; 3], destination: [f64; 3]) -> Result<Self> {
-        for white in [source, destination] {
-            finite(white)?;
-            if white[1] != 1. || white.iter().any(|v| *v <= 0.) {
-                return Err(crate::ColorError);
-            }
-        }
-        if source == destination {
-            return Ok(Self::new(WhitePoint::D65, WhitePoint::D65));
-        }
-        let cone = [
-            [0.8951, 0.2664, -0.1614],
-            [-0.7502, 1.7135, 0.0367],
-            [0.0389, -0.0685, 1.0296],
-        ];
-        let a = finite(mul(cone, source))?;
-        let b = finite(mul(cone, destination))?;
-        if a.iter().chain(b.iter()).any(|v| *v <= 0.) {
-            return Err(crate::ColorError);
-        }
-        let ratios = finite(std::array::from_fn(|i| b[i] / a[i]))?;
-        let scaled: [[f64; 3]; 3] = std::array::from_fn(|i| cone[i].map(|v| v * ratios[i]));
-        let inv = inverse(cone);
-        let matrix: [[f64; 3]; 3] = std::array::from_fn(|i| {
-            std::array::from_fn(|j| (0..3).map(|k| inv[i][k] * scaled[k][j]).sum())
-        });
-        for row in matrix {
-            finite(row)?;
-        }
-        Ok(Self {
-            matrix,
-            identity: false,
-        })
     }
     pub fn matrix(self) -> [[f64; 3]; 3] {
         self.matrix
