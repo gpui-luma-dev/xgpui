@@ -89,8 +89,72 @@ enum Segment {
     },
 }
 
-/// y = f(x) over strictly increasing knots. Outside the knot range the
-/// curve holds its end values.
+/// How a [`FunctionalCurve`] continues outside its knot range.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Extrapolation {
+    /// Hold the end values (the behaviour of [`FunctionalCurve::eval`]).
+    #[default]
+    Hold,
+    /// Continue along a straight line with the slope of the end tangent.
+    /// A vertical Bézier end tangent has no finite slope, so that end uses
+    /// its segment's secant slope instead.
+    Linear,
+}
+
+/// How [`FunctionalCurve::fill_lut_f32_with`] samples a curve.
+///
+/// The default matches [`FunctionalCurve::fill_lut_f32`]: the knot domain,
+/// output clamped to `[0, 1]`, ends held.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LutOptions {
+    /// Input range: `lut[0]` samples `lo` and `lut[n - 1]` samples `hi`.
+    /// `None` uses the knot domain. A range wider than the knots samples the
+    /// curve outside them, as `extrapolation` says.
+    pub domain: Option<(f64, f64)>,
+    /// Inclusive output bounds, or `None` to keep values outside `[0, 1]`
+    /// (unclamped values beyond the `f32` range saturate to `±f32::MAX`).
+    pub clamp: Option<(f32, f32)>,
+    /// Behaviour outside the knot range.
+    pub extrapolation: Extrapolation,
+}
+
+impl Default for LutOptions {
+    fn default() -> Self {
+        Self {
+            domain: None,
+            clamp: Some((0., 1.)),
+            extrapolation: Extrapolation::Hold,
+        }
+    }
+}
+
+impl LutOptions {
+    /// Sample `domain` without clamping the output, extrapolating linearly:
+    /// the usual setting for a tone curve applied to scene-referred values.
+    pub fn unclamped(domain: (f64, f64)) -> Self {
+        Self {
+            domain: Some(domain),
+            clamp: None,
+            extrapolation: Extrapolation::Linear,
+        }
+    }
+}
+
+/// y = f(x) over strictly increasing knots. Outside the knot range
+/// [`Self::eval`] holds the end values; [`Self::eval_with`] can extrapolate.
+///
+/// # LUT sampling contract
+///
+/// The LUT methods sample endpoint-inclusive: for `n` entries over
+/// `(lo, hi)`, `lut[i] = f(lo + (hi - lo) * i / (n - 1))`. Entry `i` therefore
+/// belongs at the *centre* of texel `i` when uploaded as an `n`-texel 1D
+/// texture. To look up `x` with linear filtering, map it to
+/// `u = (0.5 + (n - 1) * (x - lo) / (hi - lo)) / n`, not `(x - lo) / (hi - lo)`;
+/// the latter is off by up to half a texel and blends in the neighbouring
+/// entry at both ends. With `ClampToEdge` addressing, `u` outside
+/// `[0.5 / n, 1 - 0.5 / n]` returns the end entries, which holds the end
+/// values; sample a wider `domain` to keep extrapolated values on the GPU.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FunctionalCurve {
     xs: Vec<f64>,
@@ -211,8 +275,68 @@ impl FunctionalCurve {
         }
     }
 
+    /// f(x), continuing outside the knot range as `extrapolation` says.
+    /// Inside the knots this equals [`Self::eval`]. NaN evaluates at the
+    /// first knot.
+    pub fn eval_with(&self, x: f64, extrapolation: Extrapolation) -> f64 {
+        let (lo, hi) = self.domain();
+        match extrapolation {
+            Extrapolation::Linear if x < lo => self.eval(lo) + (x - lo) * self.end_slopes().0,
+            Extrapolation::Linear if x > hi => self.eval(hi) + (x - hi) * self.end_slopes().1,
+            _ => self.eval(x),
+        }
+    }
+
+    /// Slopes used by [`Extrapolation::Linear`] at the first and last knot:
+    /// the end tangents, or the end segment's secant where a Bézier end
+    /// tangent is vertical.
+    pub fn end_slopes(&self) -> (f64, f64) {
+        let last = self.segments.len() - 1;
+        (self.end_slope(0, true), self.end_slope(last, false))
+    }
+
+    fn end_slope(&self, i: usize, start: bool) -> f64 {
+        let (x0, x1) = (self.xs[i], self.xs[i + 1]);
+        match self.segments[i] {
+            Segment::Linear { y0, y1 } => (y1 - y0) / (x1 - x0),
+            Segment::Hermite { d0, d1, .. } => {
+                if start {
+                    d0
+                } else {
+                    d1
+                }
+            }
+            Segment::Bezier { p0, c1, c2, p3 } => {
+                let secant = (p3.y - p0.y) / (p3.x - p0.x);
+                let (end, toward) = if start {
+                    (p0, [c1, c2, p3])
+                } else {
+                    (p3, [c2, c1, p0])
+                };
+                // The tangent points at the first control point distinct from
+                // the end; a zero-length handle defers to the next one.
+                let Some(d) = toward
+                    .iter()
+                    .map(|p| Point::new(p.x - end.x, p.y - end.y))
+                    .find(|d| d.x != 0. || d.y != 0.)
+                else {
+                    return secant;
+                };
+                // Handle x is clamped into the segment, so d.x is 0 only for
+                // a vertical tangent; a near-vertical one still has a finite,
+                // if steep, slope.
+                if d.x.abs() > (x1 - x0) * 1e-12 {
+                    d.y / d.x
+                } else {
+                    secant
+                }
+            }
+        }
+    }
+
     /// Sample `N` evenly spaced x values across the domain into a table
-    /// clamped to `[0, 1]` (non-finite results become 0).
+    /// clamped to `[0, 1]` (non-finite results become 0). See the
+    /// [sampling contract](Self#lut-sampling-contract).
     pub fn to_lut_f32<const N: usize>(&self) -> [f32; N] {
         let mut lut = [0f32; N];
         self.fill_lut_f32(&mut lut);
@@ -221,7 +345,32 @@ impl FunctionalCurve {
 
     /// Fill `lut` like [`Self::to_lut_f32`].
     pub fn fill_lut_f32(&self, lut: &mut [f32]) {
-        let (lo, hi) = self.domain();
+        self.fill(lut, self.domain(), LutOptions::default());
+    }
+
+    /// Fill `lut` across `options.domain`, optionally unclamped and
+    /// extrapolated. See the [sampling contract](Self#lut-sampling-contract).
+    /// Rejects a non-finite or reversed domain or clamp range.
+    pub fn fill_lut_f32_with(
+        &self,
+        lut: &mut [f32],
+        options: LutOptions,
+    ) -> Result<(), CurveError> {
+        let domain = options.domain.unwrap_or_else(|| self.domain());
+        finite(&[domain.0, domain.1])?;
+        if domain.0 > domain.1 {
+            return Err(CurveError::OutOfRange("LUT domain"));
+        }
+        if let Some((lo, hi)) = options.clamp
+            && !(lo.is_finite() && hi.is_finite() && lo <= hi)
+        {
+            return Err(CurveError::OutOfRange("LUT clamp range"));
+        }
+        self.fill(lut, domain, options);
+        Ok(())
+    }
+
+    fn fill(&self, lut: &mut [f32], (lo, hi): (f64, f64), options: LutOptions) {
         let n = lut.len();
         for (i, slot) in lut.iter_mut().enumerate() {
             let x = if n <= 1 {
@@ -229,11 +378,13 @@ impl FunctionalCurve {
             } else {
                 lo + (hi - lo) * i as f64 / (n - 1) as f64
             };
-            let y = self.eval(x);
-            *slot = if y.is_finite() {
-                y.clamp(0., 1.) as f32
-            } else {
+            let y = self.eval_with(x, options.extrapolation);
+            *slot = if !y.is_finite() {
                 0.
+            } else if let Some((a, b)) = options.clamp {
+                y.clamp(a as f64, b as f64) as f32
+            } else {
+                y.clamp(-f32::MAX as f64, f32::MAX as f64) as f32
             };
         }
     }
