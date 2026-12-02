@@ -21,8 +21,8 @@ const OVERVIEW: View = View {
     y: (-0.1, 0.9),
 };
 const CLOSE_UP: View = View {
-    x: (0.24, 0.56),
-    y: (0.22, 0.46),
+    x: (0.23, 0.6),
+    y: (0.2, 0.5),
 };
 
 #[derive(Clone, Copy)]
@@ -153,7 +153,8 @@ impl Lab {
         let pick = area.clone();
         let drag = area.clone();
         let white = self.xy();
-        let daylight = self.daylight;
+        // The marker is on the daylight locus only when that exists here.
+        let daylight = self.daylight && daylight_xy(self.white.kelvin()).is_ok();
         div()
             .id(if close { "wb-close-up" } else { "wb-overview" })
             .size_full()
@@ -173,7 +174,9 @@ impl Lab {
             .child(
                 canvas(
                     move |bounds, _, _| record.set(bounds),
-                    move |bounds, _, window, _| paint(view, close, white, daylight, bounds, window),
+                    move |bounds, _, window, cx| {
+                        paint(view, close, white, daylight, bounds, window, cx)
+                    },
                 )
                 .size_full(),
             )
@@ -334,10 +337,13 @@ fn paint(
     daylight: bool,
     bounds: Bounds<Pixels>,
     window: &mut Window,
+    cx: &mut App,
 ) {
     window.paint_quad(fill(bounds, rgb(0x0b1220)));
     let pos = view.map(bounds);
-    window.with_content_mask(Some(ContentMask { bounds }), |window| {
+    // Clip to the plotted range, not the whole canvas.
+    let plot = Bounds::from_corners(pos([view.x.0, view.y.1]), pos([view.x.1, view.y.0]));
+    window.with_content_mask(Some(ContentMask { bounds: plot }), |window| {
         // Grid every 0.1 (overview) or 0.02 (close-up).
         let step = if close { 0.02 } else { 0.1 };
         let mut g = (view.x.0 / step).ceil() * step;
@@ -390,10 +396,12 @@ fn paint(
         });
         polyline(window, daylight_locus, false, 2., rgb(DAYLIGHT));
         if close {
-            // Isotemperature ticks across the locus.
+            // Isotemperature ticks across the locus, labelled below it.
             for kelvin in TICKS {
                 let ends = [-0.012, 0.012].map(|duv| pos(Cct::new(kelvin, duv).unwrap().to_xy()));
                 polyline(window, ends, false, 1.5, rgba(0xffd166b0));
+                let at = pos(Cct::new(kelvin, -0.015).unwrap().to_xy());
+                label(window, cx, format!("{kelvin:.0} K"), at);
             }
         }
         for (white, color) in [
@@ -426,6 +434,30 @@ fn paint(
             rgb(if daylight { DAYLIGHT } else { PLANCK }),
         );
     });
+}
+
+/// Small text centred on `at`, on a dark plate.
+fn label(window: &mut Window, cx: &mut App, text: String, at: Point<Pixels>) {
+    let mut style = window.text_style();
+    style.color = rgb(0xffd166).into();
+    let line = window.text_system().shape_line(
+        text.clone().into(),
+        px(11.),
+        &[style.to_run(text.len())],
+        None,
+    );
+    let origin = at - point(line.width / 2., px(7.));
+    window.paint_quad(
+        fill(
+            Bounds::new(
+                origin - point(px(2.), px(0.)),
+                size(line.width + px(4.), px(14.)),
+            ),
+            rgba(0x0b1220d0),
+        )
+        .corner_radii(px(2.)),
+    );
+    let _ = line.paint(origin, px(14.), TextAlign::Left, None, window, cx);
 }
 
 fn legend(color: u32, label: &str) -> Div {
@@ -482,6 +514,8 @@ impl Render for Lab {
             ("ACES white", 0., 0.),
         ];
         let controls = div()
+            .w(px(560.))
+            .flex_none()
             .flex()
             .flex_col()
             .gap_2()
@@ -516,18 +550,12 @@ impl Render for Lab {
                         }))
                     }))
                     .child(
-                        button(
-                            if daylight.is_some() {
-                                "Daylight locus"
-                            } else {
-                                "Daylight locus (4000 K and up)"
+                        button("Daylight locus", self.daylight).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.daylight = !this.daylight;
+                                cx.notify();
                             },
-                            self.daylight,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.daylight = !this.daylight;
-                            cx.notify();
-                        })),
+                        )),
                     ),
             );
         let swatch = light_color(xy);
@@ -538,16 +566,22 @@ impl Render for Lab {
             .font_family("monospace")
             .text_sm()
             .child(format!("xy ({:.5}, {:.5})", xy[0], xy[1]))
-            .child(format!(
-                "CCT {kelvin:.1} K, Duv {duv:+.5}{}",
-                if self.daylight && daylight.is_some() {
-                    "  (showing the daylight point at this CCT)"
-                } else {
-                    ""
+            .child(match (self.daylight, daylight) {
+                (true, Some(point)) => match Cct::from_xy(point[0], point[1]) {
+                    Ok(own) => format!(
+                        "daylight at {kelvin:.0} K: CCT {:.1} K, Duv {:+.5}",
+                        own.kelvin(),
+                        own.duv()
+                    ),
+                    Err(_) => format!("daylight at {kelvin:.0} K"),
+                },
+                (true, None) => {
+                    format!("CCT {kelvin:.1} K, Duv {duv:+.5}")
                 }
-            ))
+                _ => format!("CCT {kelvin:.1} K, Duv {duv:+.5}"),
+            })
             .child(match daylight {
-                Some([x, y]) => format!("daylight at {kelvin:.0} K: ({x:.5}, {y:.5})"),
+                Some([x, y]) => format!("daylight xy at {kelvin:.0} K: ({x:.5}, {y:.5})"),
                 None => "no daylight locus below 4000 K".to_string(),
             })
             .when(self.rejected, |el| {
