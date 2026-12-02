@@ -3,6 +3,7 @@
 use xgpui_ext_lab::{LabApp, LabWindowTitle};
 mod chromaticity;
 mod diagnostics;
+mod icc_export;
 mod white_balance;
 use clap::{Parser, ValueEnum};
 #[path = "../../extensions-web/src/color_samples.rs"]

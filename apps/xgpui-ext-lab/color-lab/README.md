@@ -9,7 +9,7 @@ native wide-output/compositing lab.
 just color                         # Swatches, the original default.
 just color --chromaticity          # CIE xy/u′v′, storage/ICC inspector.
 just color --mode chromaticity --uv
-just color white-balance           # CCT/Duv, Planckian and daylight loci, AP0/AP1 (also --white-balance).
+just color white-balance           # CCT/Duv, daylight locus, AP0/AP1, ICC v4 export (also --white-balance).
 just color --native-fill
 just color --icc-sampled
 just color --photo                 # WebKit Italy native-wide/sRGB comparison.
