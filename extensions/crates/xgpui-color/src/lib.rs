@@ -13,6 +13,7 @@ pub use adaptation::{BradfordAdaptation, WhitePoint};
 mod definition;
 pub use definition::{ParametricCurve, RgbCurve, RgbDefinition, SampledCurve};
 mod gradient;
+pub mod log;
 mod mapping;
 pub use gradient::{ColorInterpolation, HueInterpolation, LinearGradient, LinearRgba};
 pub use mapping::GamutMapping;

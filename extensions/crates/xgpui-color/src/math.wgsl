@@ -150,3 +150,46 @@ fn gamut_interpolate(a: vec4<f32>, b: vec4<f32>, position: f32, space: u32, mode
     if model != 0u { value = gamut_from_oklab(value, space); }
     return vec4(value, alpha);
 }
+// ACES log encodings; see the crate's `log` module. Constants follow the ACES
+// reference CTL. Inputs must be finite.
+// ACEScct (S-2016-001): log segment above linear 2^-7, linear toe below it that
+// continues into negative values. Unclamped. Both segments are written
+// relative to the break (linear 2^-7, ACEScct 0.155251141552511) so they meet
+// exactly and stay monotonic in f32.
+fn acescct_encode_channel(v: f32) -> f32 {
+    if v <= 0.0078125 { return 0.155251141552511 + 10.5402377416545 * (v - 0.0078125); }
+    return 0.155251141552511 + (log2(v) + 7.0) / 17.52;
+}
+fn acescct_decode_channel(v: f32) -> f32 {
+    if v > 0.155251141552511 { return 0.0078125 * exp2((v - 0.155251141552511) * 17.52); }
+    return 0.0078125 + (v - 0.155251141552511) / 10.5402377416545;
+}
+fn acescct_encode(v: vec3<f32>) -> vec3<f32> {
+    return vec3(acescct_encode_channel(v.r), acescct_encode_channel(v.g), acescct_encode_channel(v.b));
+}
+fn acescct_decode(v: vec3<f32>) -> vec3<f32> {
+    return vec3(acescct_decode_channel(v.r), acescct_decode_channel(v.g), acescct_decode_channel(v.b));
+}
+// ACES lin_to_log2 / log2_to_lin shaper: 0 at min_exposure stops below
+// middle_grey, 1 at max_exposure stops above. Encoding clamps below 0 only;
+// decoding returns 0 below 0.
+fn log2_shaper_encode_channel(v: f32, middle_grey: f32, min_exposure: f32, max_exposure: f32) -> f32 {
+    if v <= 0.0 { return 0.0; }
+    return max((log2(v / middle_grey) - min_exposure) / (max_exposure - min_exposure), 0.0);
+}
+fn log2_shaper_decode_channel(v: f32, middle_grey: f32, min_exposure: f32, max_exposure: f32) -> f32 {
+    if v < 0.0 { return 0.0; }
+    return exp2(v * (max_exposure - min_exposure) + min_exposure) * middle_grey;
+}
+fn log2_shaper_encode(v: vec3<f32>, middle_grey: f32, min_exposure: f32, max_exposure: f32) -> vec3<f32> {
+    return vec3(
+        log2_shaper_encode_channel(v.r, middle_grey, min_exposure, max_exposure),
+        log2_shaper_encode_channel(v.g, middle_grey, min_exposure, max_exposure),
+        log2_shaper_encode_channel(v.b, middle_grey, min_exposure, max_exposure));
+}
+fn log2_shaper_decode(v: vec3<f32>, middle_grey: f32, min_exposure: f32, max_exposure: f32) -> vec3<f32> {
+    return vec3(
+        log2_shaper_decode_channel(v.r, middle_grey, min_exposure, max_exposure),
+        log2_shaper_decode_channel(v.g, middle_grey, min_exposure, max_exposure),
+        log2_shaper_decode_channel(v.b, middle_grey, min_exposure, max_exposure));
+}
