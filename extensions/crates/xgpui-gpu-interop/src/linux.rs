@@ -586,12 +586,27 @@ impl WgpuSurfaceTarget {
         wgpu::Features::VULKAN_EXTERNAL_MEMORY_FD
     }
 
-    /// Create an engine device with the required features and, when supported,
-    /// `VK_KHR_external_semaphore_fd` for GPU-side handoff.
+    /// Create an engine device on `adapter` with [`Self::required_features`]
+    /// and wgpu's default limits (2D textures up to 8192 px, storage buffer
+    /// bindings up to 128 MiB). Where supported it also enables
+    /// `VK_KHR_external_semaphore_fd` for GPU-side handoff and a low-priority
+    /// engine queue. Use
+    /// [`Self::request_device_with_limits`] for larger images or buffers.
     pub fn request_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue)> {
+        Self::request_device_with_limits(adapter, wgpu::Limits::default())
+    }
+
+    /// Like [`Self::request_device`], with explicit limits. Pass
+    /// `adapter.limits()` for everything the GPU offers, or raise only the
+    /// limits the engine needs. Fails when a limit exceeds the adapter's.
+    pub fn request_device_with_limits(
+        adapter: &wgpu::Adapter,
+        limits: wgpu::Limits,
+    ) -> Result<(wgpu::Device, wgpu::Queue)> {
         let descriptor = wgpu::DeviceDescriptor {
             label: Some("engine"),
             required_features: Self::required_features(),
+            required_limits: limits,
             ..Default::default()
         };
         let name = ash::khr::external_semaphore_fd::NAME;

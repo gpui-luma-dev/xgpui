@@ -125,6 +125,14 @@ let output = midpoint
 This is a deterministic mapping policy, not ICC relative colorimetric or CSS
 local MINDE. Invalid or nonfinite values return `ColorError`.
 
+**Cost.** `Clip`, and any value already in gamut, costs one bounds check.
+`ReduceChroma` on an out-of-gamut value runs a binary search on chroma down to an
+absolute width of 1e-7: about log2(C / 1e-7) steps, so 20–23 for OkLCh chroma
+0.1–0.5, and never more than 64. Each step is one OkLCh → linear RGB conversion
+(two 3×3 matrices and a cube). The WGSL `gamut_map` uses the same search, so in a
+shader the cost scales with the share of out-of-gamut pixels; a frame of mostly
+saturated wide-gamut content costs roughly twenty conversions per pixel.
+
 ## WGSL helpers
 
 `WGSL_COLOR_MATH` contains resource-free WGSL helpers with the `gamut_` prefix.
