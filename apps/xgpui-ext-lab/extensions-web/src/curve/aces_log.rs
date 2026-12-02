@@ -21,7 +21,7 @@ struct Plot {
 }
 
 const EXPOSURE: Plot = Plot {
-    x: (-12., 10.),
+    x: (-12., 12.),
     y: (-0.1, 1.6),
     stops: true,
 };
@@ -76,22 +76,35 @@ fn paint(plot: Plot, probe: Option<f64>, bounds: Bounds<Pixels>, window: &mut Wi
     let t = plot.transform(bounds);
     window.paint_quad(fill(bounds, rgb(0x0c1220)));
     let grid = hsla(0., 0., 1., 0.08);
-    let vline = |window: &mut Window, x: f64, color: Hsla, width: f32| {
-        stroke(
-            window,
-            &line(KPoint::new(x, plot.y.0), KPoint::new(x, plot.y.1)),
-            t,
-            width,
+    // Axis-aligned rules as quads: crisp, and cheaper than stroked paths.
+    let rule = |window: &mut Window, a: KPoint, b: KPoint, color: Hsla, width: f32| {
+        let (a, b) = (t * a, t * b);
+        let half = f64::from(width) / 2.;
+        let corners = (
+            KPoint::new(a.x.min(b.x) - half, a.y.min(b.y) - half),
+            KPoint::new(a.x.max(b.x) + half, a.y.max(b.y) + half),
+        );
+        window.paint_quad(fill(
+            Bounds::from_corners(gp(corners.0), gp(corners.1)),
             color,
+        ));
+    };
+    let vline = |window: &mut Window, x: f64, color: Hsla, width: f32| {
+        rule(
+            window,
+            KPoint::new(x, plot.y.0),
+            KPoint::new(x, plot.y.1),
+            color,
+            width,
         )
     };
     let hline = |window: &mut Window, y: f64, color: Hsla, width: f32| {
-        stroke(
+        rule(
             window,
-            &line(KPoint::new(plot.x.0, y), KPoint::new(plot.x.1, y)),
-            t,
-            width,
+            KPoint::new(plot.x.0, y),
+            KPoint::new(plot.x.1, y),
             color,
+            width,
         )
     };
     // Grid: every 2 stops or 0.01 linear; every 0.1 code value.
@@ -118,7 +131,7 @@ fn paint(plot: Plot, probe: Option<f64>, bounds: Bounds<Pixels>, window: &mut Wi
         );
         window.paint_quad(fill(
             Bounds::from_corners(gp(a), gp(b)),
-            hsla(0.0, 0.6, 0.5, 0.08),
+            hsla(0.0, 0.7, 0.5, 0.16),
         ));
         vline(window, 0., hsla(0., 0., 1., 0.35), 1.);
     }
@@ -216,9 +229,13 @@ fn readout(probe: Option<f64>) -> Div {
         Some(v) => {
             let cct = acescct_encode(v);
             let log2 = SHAPER.encode(v);
+            let stops = if v > 0. {
+                format!("{:+.2} stops", (v / GREY).log2())
+            } else {
+                "no stops: not positive".to_string()
+            };
             format!(
-                "linear {v:.6} ({:+.2} stops)  ·  ACEScct {cct:.6} → back {:.6}  ·  log2 shaper {log2:.6} → back {:.6}",
-                (v / GREY).log2(),
+                "linear {v:.6} ({stops})  ·  ACEScct {cct:.6} → back {:.6}  ·  log2 shaper {log2:.6} → back {:.6}",
                 acescct_decode(cct),
                 SHAPER.decode(log2),
             )
@@ -257,13 +274,14 @@ pub fn render(lab: &mut CurveLab, _window: &mut Window, cx: &mut Context<CurveLa
                 .flex_wrap()
                 .gap_3()
                 .child(
-                    card("Encoded value vs exposure: −12 to +10 stops around 0.18, grid 2 stops")
+                    card("Encoded value vs exposure: −12 to +12 stops around 0.18, grid 2 stops")
                         .child(plot_view("aces-exposure", EXPOSURE, exposure_area, probe, cx))
                         .child(
                             div()
+                                .w(px(520.))
                                 .text_xs()
                                 .text_color(rgb(0x9fb0cc))
-                                .child("ACEScct keeps going above 1.0. The shaper clamps to 0 below −6.5 stops and is unclamped above +6.5."),
+                                .child("ACEScct is unclamped and passes 1.0 at linear 222.9 (+10.3 stops). The shaper clamps to 0 below −6.5 stops and is unclamped above +6.5."),
                         ),
                 )
                 .child(
@@ -271,6 +289,7 @@ pub fn render(lab: &mut CurveLab, _window: &mut Window, cx: &mut Context<CurveLa
                         .child(plot_view("aces-toe", TOE, toe_area, probe, cx))
                         .child(
                             div()
+                                .w(px(520.))
                                 .text_xs()
                                 .text_color(rgb(0x9fb0cc))
                                 .child("The red area is negative linear. ACEScct's straight toe carries it through and decodes back; the shaper maps it to 0."),
