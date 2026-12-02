@@ -108,10 +108,7 @@ pub(crate) fn export(
     let definition = space.definition(white.map(|(w, ..)| w))?;
     let (description, file_name) = match white {
         Some((_, kelvin, duv)) => (
-            format!(
-                "{} primaries, {kelvin:.0} K Duv {duv:+.4} white",
-                space.label()
-            ),
+            format!("{}, {kelvin:.0} K Duv {duv:+.4}", space.label()),
             format!("{}-{kelvin:.0}K.icc", space.file_stem()),
         ),
         None => (
@@ -191,10 +188,7 @@ mod tests {
         }
         let named = export(ExportSpace::Srgb, Some(picked), [2026, 12, 2, 0, 0, 0]).unwrap();
         assert_eq!(named.file_name, "srgb-3200K.icc");
-        assert_eq!(
-            named.description,
-            "sRGB primaries, 3200 K Duv -0.0040 white"
-        );
+        assert_eq!(named.description, "sRGB, 3200 K Duv -0.0040");
     }
 
     #[test]

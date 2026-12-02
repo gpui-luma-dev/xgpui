@@ -234,10 +234,10 @@ impl Lab {
                     .text_sm()
                     .child(match &preview {
                         Ok(p) => format!(
-                            "{}: {} bytes; parses back within {:.1e} of the D65 matrix",
-                            p.description,
+                            "{} bytes · round trip {:.1e} · {}",
                             p.bytes.len(),
-                            p.matrix_error
+                            p.matrix_error,
+                            p.description
                         ),
                         Err(error) => error.clone(),
                     }),
