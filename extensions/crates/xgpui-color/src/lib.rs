@@ -7,6 +7,8 @@
 
 use std::fmt;
 mod adaptation;
+pub mod cct;
+mod cie1931;
 #[cfg(feature = "icc")]
 pub mod icc;
 pub use adaptation::{BradfordAdaptation, WhitePoint};

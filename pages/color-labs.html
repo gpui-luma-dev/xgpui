@@ -70,10 +70,11 @@ those storage bounds. Neither necessarily changes the final sRGB preview.
 The native lab is needed to compare actual wide output or inspect GPU readback.</p>
 <h2 id="run-the-native-chromaticity-lab">Run the native chromaticity lab</h2>
 <p>The native chromaticity workspace is integrated into this repository's
-<code>color-lab</code> binary. Run it from the root, then switch between <strong>Swatches</strong> and
-<strong>Chromaticity</strong> with the tabs:</p>
+<code>color-lab</code> binary. Run it from the root, then switch between <strong>Swatches</strong>,
+<strong>Chromaticity</strong> and <strong>White balance</strong> with the tabs:</p>
 <pre><code class="language-sh">just color
 just color --chromaticity
+just color white-balance
 just labs --profile dev color --icc-sampled
 just color --uv --native-fill
 just color --photo
@@ -82,7 +83,7 @@ just color test
 </code></pre>
 <p>Labs build in release; <code>just labs --profile dev color</code> selects a development
 build. Chromaticity flags select that workspace automatically. <code>just color chromaticity</code> (also the older <code>chromaticity</code> alias) opens the chromaticity workspace;
-no sibling checkout is needed. State is retained when switching tabs.
+no sibling checkout is needed. <code>just color white-balance</code> opens the white-balance tab. It plots the Planckian and CIE daylight loci with the ACES AP0 and AP1 gamuts. Drag on a diagram or use the Temperature and Duv sliders to pick a white. It shows that white's CCT, Duv and Bradford matrix to D65. State is retained when switching tabs.
 <code>just gamut</code> remains the separate native wide-output/compositing lab.
 See the <a href="https://github.com/gpui-luma-dev/xgpui/blob/main/apps/xgpui-ext-lab/color-lab/README.md">color-lab README</a>
 for source provenance, fixtures and platform/test scope.</p>
