@@ -103,12 +103,25 @@ deletes the epic branch when it merges, so a follow-up after that recreates
 - **Records:** a review file in `docs/release-reviews/` when the release needs
   more evidence than the issue holds, and any guide changes.
 
-Then open the epic's PR into `main`. CI must pass, with one exception. A macOS job
-cancelled after its queue timeout, with no runner and no steps, is an
-infrastructure failure rather than a test result; it happened on #334, #337 and
-#343. Re-queue it, run its steps locally on the same commit, or let the owner waive
-it, and say which in the PR. The owner tests Windows and Linux by hand only once
-changes are on `main`.
+Run focused checks on each PR into the release epic, including repair PRs. For
+an Apple packaging fix, for example, reproduce the failure against the isolated
+crate archive and verify the fix there. Run the [local release checks](#validation)
+on the assembled epic. Reserve the full cross-platform CI suite for the PR into
+`main`. Manually dispatching it on #529 duplicated the automatic run when #530
+opened on the same Git tree.
+
+Before opening the epic's PR into `main`, tell the owner which workflows the
+changed paths will trigger, the expected workflow and job counts (including
+matrix jobs), and which release step they gate. Open the PR and follow its
+automatic checks on the latest commit. Link the checks from the release issue.
+These checks must pass before merging, subject to the queue-timeout exception below.
+
+If a job times out in the queue, confirm that it received no runner and ran no
+steps. Retry only that job once. If it times out in the queue again, record the
+job and both attempts in the PR and ask the owner how to proceed. For a macOS
+queue timeout, the owner can accept equivalent local results on the same commit
+or explicitly waive the missing check. A failed test still blocks the merge.
+The owner tests Windows and Linux by hand after the changes reach `main`.
 
 The owner merges into `main`. The repository doesn't allow auto-merge, and the
 agent isn't woken when CI succeeds, so the owner tells the agent to merge once CI
