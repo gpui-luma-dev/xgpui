@@ -134,6 +134,14 @@ mapping and interpolation, and the <code>acescct_*</code> and <code>log2_shaper_
 crate README documents IDs, tolerances, hue handling and bounded search behavior.
 Chroma reduction (policy 1) costs about 20–23 conversions, at most 64, for each
 out-of-gamut pixel; in-gamut pixels and clipping cost one bounds check.</p>
+<h3 id="migrating-from-0-4">Migrating from Color 0.4</h3>
+<ul>
+<li><code>WhitePoint</code> is a validated <code>Copy</code> struct with <code>D50</code>, <code>D65</code> and <code>ACES</code> constants, not an enum. Replace <code>match</code> on it with <code>==</code> comparisons.</li>
+<li><code>BradfordAdaptation::from_xyz_whites(source, destination)</code> is removed. Use <code>BradfordAdaptation::new(WhitePoint::from_xyz(source)?, WhitePoint::from_xyz(destination)?)</code>.</li>
+<li><code>RgbDefinition::new_with_xyz_white</code> is removed. Build the white with <code>WhitePoint::from_xyz</code> and call <code>new_with_white_point</code>. <code>from_relative_xyz_matrix</code> now takes a <code>WhitePoint</code>.</li>
+<li><code>ColorInterpolation</code> is <code>#[non_exhaustive]</code> and gains <code>EncodedRgb</code>, <code>Hsl</code> and <code>Lab</code>. Exhaustive matches need a wildcard arm. <code>GamutMapping</code> was already non-exhaustive and gains <code>CssLocalMinde</code>.</li>
+<li>xgpui-gamut 0.8 re-exports Color 0.5 and xgpui-media 0.10 re-exports its <code>GamutMapping</code>: upgrade them together. Gamut's <code>instanced</code> painters return an error for <code>CssLocalMinde</code> and the CPU-only interpolations; map those colors on the CPU first.</li>
+</ul>
 <h2 id="custom-rgb-definitions">Custom RGB definitions</h2>
 <p>Use <code>RgbDefinition</code> for caller-supplied primaries, transfer curves and a reference white. Neutral-space constructors validate a neutral ramp; <code>from_relative_xyz_matrix</code> preserves an explicit relative XYZ matrix whose column sum can differ from its declared reference white. Conversion adapts that reference white to D65 once. The <a href="icc-profiles.html">ICC guide</a> explains the supported profile path.</p>
 <h2 id="white-points-aces-matrix-export">White points, ACES and matrix export</h2>

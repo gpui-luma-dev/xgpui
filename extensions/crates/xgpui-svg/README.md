@@ -9,7 +9,7 @@ effects.
 ```toml
 [dependencies]
 gpui = { package = "xgpui", version = "6.0.0" }
-xgpui-svg = "0.6.0"
+xgpui-svg = "0.6.1"
 ```
 
 ## Display a document

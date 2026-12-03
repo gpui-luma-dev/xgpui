@@ -20,6 +20,25 @@
 </aside>
 <main id="content" tabindex="-1">
 <p><a href="index.html">← Overview</a></p><article class="extension-document"><h1 id="whats-new">What's new</h1>
+<h2 id="xgpui-color-0-5-0">Color 0.5.0 — CSS gamut mapping, HSL/HSV, CIELAB, white balance and ACES</h2>
+<p>An extensions-only release: the core GPUI crates stay at XGPUI 6.0.0. Track publication in <a href="https://github.com/gpui-luma-dev/xgpui/issues/551">release issue #551</a> and the <a href="https://github.com/gpui-luma-dev/xgpui/releases">GitHub releases</a> for verified packages.</p>
+<ul>
+<li><strong>CSS Color 4 gamut mapping.</strong> <code>GamutMapping::CssLocalMinde</code> keeps more chroma than <code>ReduceChroma</code> and matches browsers. See <a href="color-math.html#types-and-contracts">color math</a>.</li>
+<li><strong>HSL, HSV, CIELAB and LCh.</strong> Unclamped <code>Hsl</code> and <code>Hsv</code> in any RGB space, and <code>Lab</code>/<code>Lch</code> with a chosen white: D50 for CSS <code>lab()</code>, D65 to match other tools. Gradients can interpolate in encoded RGB, HSL and Lab. See <a href="color-math.html#hsl-and-hsv">HSL and HSV</a> and <a href="color-math.html#cielab-and-lch">CIELAB and LCh</a>.</li>
+<li><strong>White balance and ACES.</strong> Correlated color temperature and Duv with the CIE daylight locus, ACES AP0/AP1, ACEScct and log2 shapers in Rust and WGSL, and WGSL matrix export. See <a href="color-math.html#color-temperature-and-duv">color temperature</a> and <a href="color-math.html#aces-log-encodings">ACES log encodings</a>.</li>
+<li><strong>ICC v4 export.</strong> Write matrix/TRC display profiles behind the <code>icc</code> feature. See <a href="icc-profiles.html">ICC profiles</a>.</li>
+<li><strong>Curve 0.6.</strong> Unclamped and extrapolated LUT sampling with <code>LutOptions</code> and <code>Extrapolation</code>. See <a href="curve.html">curves</a>.</li>
+<li><strong>GPU Interop 0.6.</strong> <code>request_device_with_limits</code> on every backend, and guidance on errors, resizing, device limits and multiple GPUs. See <a href="gpu-interop.html">GPU interop</a>.</li>
+</ul>
+<p><strong>Breaking:</strong> Color's <code>WhitePoint</code> is now a struct and two XYZ-white constructors are gone; see <a href="color-math.html#migrating-from-0-4">migrating from Color 0.4</a>. Gamut re-exports Color and Media re-exports its <code>GamutMapping</code>, so upgrade the three together. Gamut's <code>instanced</code> painters now return an error for mappings and interpolations they can't run on the GPU.</p>
+<details><summary>Crate versions for this release</summary><table><thead><tr><th>Crate</th><th>Previous</th><th>This release</th></tr></thead><tbody>
+<tr><td><code>xgpui-color</code></td><td>0.4.0</td><td>0.5.0</td></tr>
+<tr><td><code>xgpui-curve</code></td><td>0.5.0</td><td>0.6.0</td></tr>
+<tr><td><code>xgpui-gamut</code></td><td>0.7.0</td><td>0.8.0</td></tr>
+<tr><td><code>xgpui-gpu-interop</code></td><td>0.5.0</td><td>0.6.0</td></tr>
+<tr><td><code>xgpui-media</code></td><td>0.9.0</td><td>0.10.0</td></tr>
+<tr><td><code>xgpui-svg</code></td><td>0.6.0</td><td>0.6.1</td></tr>
+</tbody></table><p>All other crates are unchanged from XGPUI 6.0.0.</p></details>
 <h2 id="xgpui-6-0-0">XGPUI 6.0.0 and Parley 0.11.0</h2>
 <p>Parley adds read-only selection and copy across bidirectional runs, per-span language and font size, justified paragraphs, inline icons, badges and clickable chips. Color fonts can use the text foreground and a selected CPAL palette. Windows fixes a crash when closing a window after painting a blurred text shadow.</p>
 <p>If you construct text styles or glyph raster parameters, see the <a href="gpui-public-api.html#core-6-color-glyphs">core 6 migration</a>. For the paragraph APIs and examples, see <a href="parley-text.html#parley-011">Parley 0.11</a>. Track publication in <a href="https://github.com/gpui-luma-dev/xgpui/issues/524">release issue #524</a> and the <a href="https://github.com/gpui-luma-dev/xgpui/releases">GitHub releases</a>.</p>
