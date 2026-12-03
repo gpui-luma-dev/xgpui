@@ -70,6 +70,26 @@ with more than one GPU, see <a href="#known-limits">known limits</a>.</p>
 <p>If the compositor cannot use the surface (for example, the engine is on a
 different GPU), the first frame fails with a typed <code>Unsupported</code> reason and
 <code>EngineSurface::unsupported()</code> reports it.</p>
+<h3 id="errors">Errors</h3>
+<p>Problems surface in two places. <code>WgpuSurfaceTarget::new</code> fails at once for an
+invalid <code>SurfaceDesc</code> (each side 1–16384 px, 2–8 slots, at most 512 MiB per ring)
+or a device on the wrong wgpu backend. Whether the <em>compositor</em> can import the slots
+is known only at the first composition: if it can't, <code>unsupported()</code> returns
+<code>Some</code> from then on (it is <code>None</code> before the first composition and while
+composition succeeds). <code>acquire</code> and <code>present</code> still succeed but nothing is
+shown, so stop rendering and report <code>reason()</code>; a new surface on the same device
+does not help.</p>
+<h3 id="resizing">Resizing</h3>
+<p>A surface's size is fixed at creation. Keep painting the current surface while the view
+resizes: <code>paint</code> stretches its last frame to the new bounds. Debounce size changes
+(about 100 ms after the last one), then create a new <code>WgpuSurfaceTarget</code> at the new
+physical size on the same device, render its first frame, swap the view to the new
+<code>EngineSurface</code> and drop the old target. Budget memory for both rings meanwhile.</p>
+<h3 id="device-limits">Device limits</h3>
+<p><code>request_device</code> asks for wgpu's default limits: 2D textures up to 8192 px a side and
+storage buffer bindings up to 128 MiB. For larger images or buffers use
+<code>WgpuSurfaceTarget::request_device_with_limits(&amp;adapter, adapter.limits())</code>, or raise
+only the limits you need. It keeps the platform setup of <code>request_device</code>.</p>
 <h2 id="colour">Colour</h2>
 <ul>
 <li><code>Bgra8Srgb</code> shows the same in every window.</li>
@@ -177,8 +197,10 @@ Low-power mode still applies.</p>
 Windows 11); Intel Arc 140T (Windows 11); AMD Radeon 780M (Linux). NVIDIA GPUs are untested.</li>
 <li><strong>One GPU at a time.</strong> The engine must run on the compositor's GPU. On a
 machine with an integrated and a discrete GPU, an engine on the other one is refused
-with <code>Unsupported</code>. Helping engines pick the compositor's GPU is not planned;
-contributions are welcome
+with <code>Unsupported</code> at the first composition (see <a href="#errors">errors</a>). On Windows
+the reason reads <code>engine and compositor use different GPUs (engine adapter …, compositor adapter …)</code>;
+on Linux, <code>the compositor cannot import the engine's memory (different GPU or driver?)</code>.
+Helping engines pick the compositor's GPU is not planned; contributions are welcome
 (<a href="https://github.com/gpui-luma-dev/xgpui/issues/253">#253</a>).</li>
 <li><strong>Engines:</strong> wgpu on all three platforms, and raw Metal on macOS. Raw
 Vulkan and D3D12 engines have no adapter yet.</li>
@@ -200,7 +222,7 @@ supported; Windows cannot lower it through wgpu.</li>
 <div class="table-wrap"><table><thead><tr><th>Item</th><th>Meaning</th></tr></thead><tbody><tr><td><code>SurfaceDesc { width, height, format, slots }</code></td><td>Fixed slot properties. <code>slots</code> is 2–8: use 3, plus one for each extra window showing the surface. <code>validate()</code> checks sizes and the 512 MiB per-surface budget.</td></tr><tr><td><code>SurfaceFormat::Bgra8Srgb</code></td><td>BGRA8, straight alpha, sRGB-encoded. Looks the same in every window.</td></tr><tr><td><code>SurfaceFormat::Rgba16FloatLinearP3</code></td><td>RGBA16F, premultiplied, linear Display P3. Wide gamut in a <code>WideGamutSdr</code> window (macOS, Windows), sRGB preview elsewhere and on Linux. Allows storage (compute) writes.</td></tr><tr><td><code>bytes_per_pixel()</code>, <code>supports_storage()</code>, <code>color_mode(wide)</code></td><td>Format helpers.</td></tr></tbody></table></div>
 <h3 id="api-wgpu-surface-target">WgpuSurfaceTarget (feature <code>wgpu</code>)</h3>
 <p>The adapter for wgpu engines on all three platforms. It creates the shared slots on the engine's device, hands out wgpu textures and presents with a signal the compositor can wait on.</p>
-<div class="table-wrap"><table><thead><tr><th>Method</th><th>Purpose</th></tr></thead><tbody><tr><td><code>new(desc, &amp;device, &amp;queue)</code></td><td>Create the slot ring on the engine's device. Check <code>required_features()</code> when requesting the device.</td></tr><tr><td><code>request_device(&amp;adapter)</code> (Linux)</td><td>Create a Vulkan device with the external-memory extensions and, where supported, a low-priority queue (<code>engine_queue_low_priority()</code>).</td></tr><tr><td><code>surface() -> &amp;EngineSurface</code></td><td>The surface to clone into the view.</td></tr><tr><td><code>texture(&amp;slot) -> wgpu::Texture</code>, <code>format()</code></td><td>The slot as a wgpu texture to render or compute into.</td></tr><tr><td><code>present(slot, command_buffers)</code></td><td>Submit the frame's work with the slot's signal, then publish it.</td></tr><tr><td><code>set_presentation(Presentation)</code>, <code>presentation()</code></td><td><code>GpuWait</code> (default), <code>ObserveOnly</code> or <code>Auto</code>, which switches from the measured GPU time; <code>presentation()</code> is the mode in effect.</td></tr><tr><td><code>step_gpu_ms() -&gt; Option&lt;f32&gt;</code></td><td>Smoothed GPU time per present, measured in every mode.</td></tr><tr><td><code>set_gpu_wait(bool)</code>, <code>gpu_wait()</code>, <code>gpu_sync()</code></td><td>Turn off GPU-side waits (observe-only: frames show once complete).</td></tr><tr><td><code>set_heavy(Option&lt;HeavyEngine&gt;)</code>, <code>heavy()</code></td><td>Heavy-engine mode, and its current status.</td></tr><tr><td><code>pace() -> Duration</code>, <code>suggested_chunks() -> u32</code></td><td>How long to wait before the next frame, and how many submissions to split it into, while the UI lags.</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>Method</th><th>Purpose</th></tr></thead><tbody><tr><td><code>new(desc, &amp;device, &amp;queue)</code></td><td>Create the slot ring on the engine's device. Check <code>required_features()</code> when requesting the device.</td></tr><tr><td><code>request_device(&amp;adapter)</code>, <code>request_device_with_limits(&amp;adapter, limits)</code></td><td>Create the engine device with the required features and wgpu's default or the given limits. On Linux, also the external-memory extensions and, where supported, a low-priority queue (<code>engine_queue_low_priority()</code>).</td></tr><tr><td><code>surface() -> &amp;EngineSurface</code></td><td>The surface to clone into the view.</td></tr><tr><td><code>texture(&amp;slot) -> wgpu::Texture</code>, <code>format()</code></td><td>The slot as a wgpu texture to render or compute into.</td></tr><tr><td><code>present(slot, command_buffers)</code></td><td>Submit the frame's work with the slot's signal, then publish it.</td></tr><tr><td><code>set_presentation(Presentation)</code>, <code>presentation()</code></td><td><code>GpuWait</code> (default), <code>ObserveOnly</code> or <code>Auto</code>, which switches from the measured GPU time; <code>presentation()</code> is the mode in effect.</td></tr><tr><td><code>step_gpu_ms() -&gt; Option&lt;f32&gt;</code></td><td>Smoothed GPU time per present, measured in every mode.</td></tr><tr><td><code>set_gpu_wait(bool)</code>, <code>gpu_wait()</code>, <code>gpu_sync()</code></td><td>Turn off GPU-side waits (observe-only: frames show once complete).</td></tr><tr><td><code>set_heavy(Option&lt;HeavyEngine&gt;)</code>, <code>heavy()</code></td><td>Heavy-engine mode, and its current status.</td></tr><tr><td><code>pace() -> Duration</code>, <code>suggested_chunks() -> u32</code></td><td>How long to wait before the next frame, and how many submissions to split it into, while the UI lags.</td></tr></tbody></table></div>
 <h3 id="api-sync-point">SyncPoint</h3>
 <p>The signal a presented frame waits on. With <code>WgpuSurfaceTarget</code> you never build one. On macOS, raw Metal engines use <code>SyncPoint::new(event, value)</code> (shown once reached) or the <code>unsafe SyncPoint::submitted(event, value)</code> (GPU-side wait; the signal must already be committed). On Linux and Windows, <code>SyncPoint::completed()</code> marks work that is already finished.</p>
 <h3 id="api-stats-and-errors">Stats, heavy mode and errors</h3>

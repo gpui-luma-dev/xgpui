@@ -36,14 +36,27 @@ impl WgpuSurfaceTarget {
         wgpu::Features::empty()
     }
 
-    /// Create an engine device on `adapter` with [`Self::required_features`].
-    /// Available on every platform so engines need no per-platform setup; on
-    /// Linux it also enables GPU-side handoff and, where supported, a
-    /// low-priority engine queue.
+    /// Create an engine device on `adapter` with [`Self::required_features`]
+    /// and wgpu's default limits (2D textures up to 8192 px, storage buffer
+    /// bindings up to 128 MiB). Available on every platform so engines need no
+    /// per-platform setup; on Linux it also enables GPU-side handoff and, where
+    /// supported, a low-priority engine queue. Use
+    /// [`Self::request_device_with_limits`] for larger images or buffers.
     pub fn request_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue)> {
+        Self::request_device_with_limits(adapter, wgpu::Limits::default())
+    }
+
+    /// Like [`Self::request_device`], with explicit limits. Pass
+    /// `adapter.limits()` for everything the GPU offers, or raise only the
+    /// limits the engine needs. Fails when a limit exceeds the adapter's.
+    pub fn request_device_with_limits(
+        adapter: &wgpu::Adapter,
+        limits: wgpu::Limits,
+    ) -> Result<(wgpu::Device, wgpu::Queue)> {
         let descriptor = wgpu::DeviceDescriptor {
             label: Some("engine"),
             required_features: Self::required_features(),
+            required_limits: limits,
             ..Default::default()
         };
         Ok(gpui::block_on(adapter.request_device(&descriptor))?)

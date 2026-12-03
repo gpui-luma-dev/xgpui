@@ -21,6 +21,8 @@ moxcms = { version = "=0.8.1", optional = true, default-features = false }
 
 [dev-dependencies]
 naga = { version = "30.0.1", features = ["wgsl-in", "msl-out", "hlsl-out", "spv-out"] }
+pollster = "0.4"
+wgpu = "30.0.1"
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2 = "0.6"

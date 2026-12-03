@@ -125,6 +125,14 @@ let output = midpoint
 This is a deterministic mapping policy, not ICC relative colorimetric or CSS
 local MINDE. Invalid or nonfinite values return `ColorError`.
 
+**Cost.** `Clip`, and any value already in gamut, costs one bounds check.
+`ReduceChroma` on an out-of-gamut value runs a binary search on chroma down to an
+absolute width of 1e-7: about log2(C / 1e-7) steps, so 20–23 for OkLCh chroma
+0.1–0.5, and never more than 64. Each step is one OkLCh → linear RGB conversion
+(two 3×3 matrices and a cube). The WGSL `gamut_map` uses the same search, so in a
+shader the cost scales with the share of out-of-gamut pixels; a frame of mostly
+saturated wide-gamut content costs roughly twenty conversions per pixel.
+
 ## WGSL helpers
 
 `WGSL_COLOR_MATH` contains resource-free WGSL helpers with the `gamut_` prefix.
@@ -143,6 +151,50 @@ a spurious hue; both thresholds are far below a visible chroma difference.
 These functions do not change a renderer's output color space. Use the explicit
 linear-P3 contract when integrating wide output with `xgpui-shader` or
 `xgpui-gamut`.
+
+## ACES log encodings
+
+The `log` module has ACEScct and the ACES log2 shaper, following the ACES
+reference CTL and the OpenColorIO ACES configs. Use them to grade in ACEScct or
+to fit a scene-linear HDR range into the 0–1 input of a 1D or 3D LUT.
+
+```rust
+use xgpui_color::log::{Log2Shaper, acescct_decode, acescct_encode};
+
+let code = acescct_encode(0.18); // ≈ 0.4135884
+assert!((acescct_decode(code) - 0.18).abs() < 1e-15);
+// Negative scene-linear values go through the linear toe and come back.
+assert!((acescct_decode(acescct_encode(-0.01)) + 0.01).abs() < 1e-15);
+
+// 0 at 6.5 stops below 0.18, 1 at 6.5 stops above it.
+let shaper = Log2Shaper::ACES_48_NITS;
+assert_eq!(shaper.encode(0.18), 0.5);
+let custom = Log2Shaper::new(0.18, -12., 10.)?;
+assert!(custom.encode(100.) < 1.);
+# Ok::<(), xgpui_color::ColorError>(())
+```
+
+- **ACEScct** (S-2016-001) is `(log2(x) + 9.72) / 17.52` above linear 2⁻⁷ and a
+  straight toe below it. The toe continues through zero, so negative values
+  survive and decode exactly. Neither direction clamps.
+- **Log2 shaper** is `(log2(x / middle_grey) − min) / (max − min)`, the ACES
+  `lin_to_log2`. As in the reference, encoding clamps zero, negatives and values
+  below `min` stops to 0 but does not clamp above 1. Decoding returns 0 below 0,
+  so it inverts encoding for linear values from `middle_grey · 2^min` upwards.
+
+ACEScct's two segments are evaluated relative to the break, so they meet exactly
+and stay monotonic in f64 and in f32. The published decimals, used as written,
+are a few f32 ulp apart at the break. Results agree with the published formulas
+to about 1e-15.
+
+`WGSL_COLOR_MATH` has the same functions for `vec3<f32>` (and `_channel` for one
+`f32`): `acescct_encode`, `acescct_decode`, and `log2_shaper_encode` /
+`log2_shaper_decode`, which take the middle grey and the min and max exposures
+as arguments. `tests/log_shapers.rs` runs them through wgpu on the default
+adapter (pick a backend with `WGPU_BACKEND`) and compares them with the f64 CPU
+results to 2e-6 relative. It also checks that the f32 ACEScct is continuous and
+monotonic at the break. Without an adapter, the test reports that it skipped.
+The curve lab's `aces-log` view plots both encodings.
 
 ## Documentation and validation
 
