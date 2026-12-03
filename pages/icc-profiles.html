@@ -45,6 +45,29 @@ RGBA samples, an explicit storage space and mapping policy. Reuse the immutable
 definition across pixels; parse outside rendering and keep admission of profile
 bytes/work on the application's bounded workers. Source alpha remains with the
 caller. <a href="pixels-and-metadata.html">Pixels and metadata</a> covers the full flow.</p>
+<h2 id="write-a-profile">Write a profile</h2>
+<p><code>IccRgbProfile::encode_v4</code> writes any <code>RgbDefinition</code> as an ICC v4.4
+display matrix/TRC profile that the parser above accepts, so exported files can
+be tagged with the working space they were made in.</p>
+<pre><code class="language-rust">use xgpui_color::icc::{IccProfileInfo, IccRgbProfile};
+
+let bytes = IccRgbProfile::encode_v4(
+    &amp;definition,
+    IccProfileInfo {
+        description: "My working space",
+        copyright: "No copyright, use freely",
+        created: [2026, 12, 2, 9, 30, 0], // UTC
+    },
+)?;
+</code></pre>
+<p>The profile uses the XYZ/D50 PCS. Its colorants are Bradford-adapted from D65,
+<code>chad</code> records that adaptation and <code>wtpt</code> is the D50 PCS white,
+as ICC v4 requires. Curves keep their form (<code>curv</code> or <code>para</code>
+0/3/4), and equal curves share a tag. Values are rounded to s15Fixed16, so a
+round trip is within 1/65536 rather than bit-identical. ICC curves cover 0–1, so
+signed sRGB and gamma extensions are not written. The colorants match the
+published ICC sRGB v4 and Apple Display P3 profiles to 4.6e-5. The color lab's
+white-balance tab exports profiles at a space's own white or at a picked one.</p>
 <h2 id="supported-subset">Supported subset</h2>
 <table><thead><tr><th>Item</th><th>Current contract</th></tr></thead><tbody>
 <tr><td>Profiles</td><td>ICC v2/v4 RGB input/display matrix/TRC, XYZ PCS with standard encoded D50 header illuminant</td></tr>

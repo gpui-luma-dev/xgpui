@@ -439,3 +439,50 @@ white. It provides no rendering-intent selection, black-point compensation,
 profile-name inference or file decoding. `decode_to_pcs` exposes the original
 relative XYZ PCS for validation/integration; `rgb_definition` supplies the
 adapted custom definition used by media ingestion.
+
+### Writing profiles
+
+`IccRgbProfile::encode_v4` writes any `RgbDefinition` as an ICC v4.4 display
+(`mntr`) matrix/TRC profile, with the same feature:
+
+```rust,ignore
+use xgpui_color::icc::{IccProfileInfo, IccRgbProfile};
+
+let bytes = IccRgbProfile::encode_v4(
+    &definition,
+    IccProfileInfo {
+        description: "My working space",
+        copyright: "No copyright, use freely",
+        created: [2026, 12, 2, 9, 30, 0], // UTC; supplied so output is reproducible
+    },
+)?;
+```
+
+It writes only the tags the parser admits, following the v4 display
+conventions: XYZ/D50 PCS with the encoded header illuminant; colorants
+Bradford-adapted from D65 to that D50, with `chad` recording the adaptation;
+`wtpt` set to the D50 PCS white; `mluc` `desc` and `cprt`; and a zero profile ID
+(not computed). Curves keep their form: linear is an empty `curv`, a gamma that
+is a multiple of 1/256 is a one-entry `curv` (others are `para` function 0),
+sRGB is `para` function 3 with the IEC 61966-2-1 coefficients, sampled curves
+are `curv` tables, and parametric curves are `para` 0, 3 or 4. Equal curves
+share one tag.
+
+Every number is rounded to s15Fixed16 (1/65536). Parsed back, the D65 matrix is
+within one step (measured 1.0e-5) and parametric curves decode within one step
+(measured 7.2e-6); sampled tables and 1/256 gammas are exact. ICC curves cover
+0–1, so the signed extension of sRGB and gamma curves is not represented. The
+writer rejects values the parser would reject (coefficients of magnitude 128 or
+more), text over 2034 UTF-16 units and invalid dates, and parses its own output
+before returning it.
+
+`tests/icc_writer.rs` round-trips sRGB, Display P3, BT.2020, Adobe RGB, ProPhoto,
+ACEScg, ACES2065-1 and mixed sampled/parametric/gamma curves. It also checks
+the header and tag layout. Three cross-checks compare the output with other
+sources:
+
+- moxcms reads the same colorants and text.
+- moxcms, used as an independent CMM between two written profiles, agrees
+  with this crate's own decode and matrices within 4.3e-5.
+- The colorants are within 4.6e-5 of the published ICC sRGB v4 and Apple
+  Display P3 profiles.

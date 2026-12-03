@@ -83,7 +83,7 @@ just color test
 </code></pre>
 <p>Labs build in release; <code>just labs --profile dev color</code> selects a development
 build. Chromaticity flags select that workspace automatically. <code>just color chromaticity</code> (also the older <code>chromaticity</code> alias) opens the chromaticity workspace;
-no sibling checkout is needed. <code>just color white-balance</code> opens the white-balance tab. It plots the Planckian and CIE daylight loci with the ACES AP0 and AP1 gamuts. Drag on a diagram or use the Temperature and Duv sliders to pick a white. It shows that white's CCT, Duv and Bradford matrix to D65. State is retained when switching tabs.
+no sibling checkout is needed. <code>just color white-balance</code> opens the white-balance tab. It plots the Planckian and CIE daylight loci with the ACES AP0 and AP1 gamuts. Drag on a diagram or use the Temperature and Duv sliders to pick a white. It shows that white's CCT, Duv and Bradford matrix to D65. <strong>Save .icc…</strong> exports an ICC v4 profile for sRGB, Display P3, BT.2020 or ACEScg, at the space's own white or, with <strong>At this white</strong>, at the picked one. State is retained when switching tabs.
 <code>just gamut</code> remains the separate native wide-output/compositing lab.
 See the <a href="https://github.com/gpui-luma-dev/xgpui/blob/main/apps/xgpui-ext-lab/color-lab/README.md">color-lab README</a>
 for source provenance, fixtures and platform/test scope.</p>

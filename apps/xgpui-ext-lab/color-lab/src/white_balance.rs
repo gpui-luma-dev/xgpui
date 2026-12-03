@@ -1,6 +1,8 @@
 //! White balance: CCT and Duv from `xgpui_color::cct` on the CIE 1931 xy
 //! diagram, with the Planckian and daylight loci and the ACES AP0/AP1 gamuts.
-//! Drag on either diagram, or use the sliders, to pick a white.
+//! Drag on either diagram, or use the sliders, to pick a white. Export an ICC
+//! v4 profile of a working space at its own white or at the picked one.
+use crate::icc_export::{self, ExportSpace};
 use gpui::{prelude::*, *};
 use std::{cell::Cell, rc::Rc};
 use xgpui_color::cct::{Cct, daylight_xy};
@@ -80,6 +82,11 @@ pub(crate) struct Lab {
     dragging: Option<Slider>,
     /// Last pick that was outside the supported CCT/Duv range.
     rejected: bool,
+    export_space: ExportSpace,
+    /// Export at the picked white rather than the space's own.
+    export_at_white: bool,
+    /// Last save: the message, and whether it failed.
+    export_status: Option<(String, bool)>,
 }
 
 const KELVIN_MIRED: (f64, f64) = (1e6 / 25000., 1e6 / 1000.);
@@ -97,6 +104,9 @@ impl Lab {
             duv_track: area(),
             dragging: None,
             rejected: false,
+            export_space: ExportSpace::Srgb,
+            export_at_white: false,
+            export_status: None,
         }
     }
 
@@ -119,6 +129,127 @@ impl Lab {
             }
             Err(_) => self.rejected = true,
         }
+    }
+
+    /// The picked white with the CCT and Duv that name it, for export.
+    fn export_white(&self) -> Result<Option<(WhitePoint, f64, f64)>, String> {
+        if !self.export_at_white {
+            return Ok(None);
+        }
+        let [x, y] = self.xy();
+        let white = WhitePoint::from_xy(x, y)
+            .map_err(|_| "This white is outside the spectral locus.".to_string())?;
+        let cct = Cct::from_xy(x, y).unwrap_or(self.white);
+        Ok(Some((white, cct.kelvin(), cct.duv())))
+    }
+
+    fn save_icc(&mut self, cx: &mut Context<Self>) {
+        let exported = self
+            .export_white()
+            .and_then(|white| icc_export::export(self.export_space, white, icc_export::utc_now()));
+        let exported = match exported {
+            Ok(exported) => exported,
+            Err(error) => {
+                self.export_status = Some((error, true));
+                cx.notify();
+                return;
+            }
+        };
+        let directory = std::env::current_dir().unwrap_or_default();
+        let picker = cx.prompt_for_new_path(&directory, Some(&exported.file_name));
+        cx.spawn(async move |this, cx| {
+            let status = match picker.await {
+                Ok(Ok(Some(path))) => match std::fs::write(&path, &exported.bytes) {
+                    Ok(()) => Some((
+                        format!(
+                            "Saved \"{}\", {} bytes, to {}",
+                            exported.description,
+                            exported.bytes.len(),
+                            path.display()
+                        ),
+                        false,
+                    )),
+                    Err(error) => {
+                        Some((format!("Could not write {}: {error}", path.display()), true))
+                    }
+                },
+                Ok(Ok(None)) => None,
+                Ok(Err(error)) => Some((format!("File picker failed: {error}"), true)),
+                Err(_) => Some(("File picker closed unexpectedly.".to_string(), true)),
+            };
+            let _ = this.update(cx, |this, cx| {
+                if status.is_some() {
+                    this.export_status = status;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn export_panel(&self, cx: &mut Context<Self>) -> Div {
+        // What Save would write now; encoding is cheap enough to do per frame.
+        let preview = self
+            .export_white()
+            .and_then(|white| icc_export::export(self.export_space, white, [2026, 1, 1, 0, 0, 0]));
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .pt_2()
+            .child(
+                div()
+                    .text_color(rgb(0xb8c6de))
+                    .child("Export an ICC v4 display profile"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .children(ExportSpace::ALL.into_iter().map(|space| {
+                        button(space.label(), space == self.export_space).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.export_space = space;
+                                cx.notify();
+                            },
+                        ))
+                    }))
+                    .child(
+                        button("At this white", self.export_at_white).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.export_at_white = !this.export_at_white;
+                                cx.notify();
+                            },
+                        )),
+                    )
+                    .child(
+                        button("Save .icc…", false)
+                            .on_click(cx.listener(|this, _, _, cx| this.save_icc(cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .font_family("monospace")
+                    .text_sm()
+                    .child(match &preview {
+                        Ok(p) => format!(
+                            "{} bytes · round trip {:.1e} · {}",
+                            p.bytes.len(),
+                            p.matrix_error,
+                            p.description
+                        ),
+                        Err(error) => error.clone(),
+                    }),
+            )
+            .when_some(self.export_status.clone(), |el, (message, failed)| {
+                el.child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(if failed { 0xfbbf24 } else { 0x86efac }))
+                        .child(message),
+                )
+            })
     }
 
     fn set(&mut self, kelvin: f64, duv: f64) {
@@ -557,7 +688,8 @@ impl Render for Lab {
                             },
                         )),
                     ),
-            );
+            )
+            .child(self.export_panel(cx));
         let swatch = light_color(xy);
         let readout = div()
             .flex()
