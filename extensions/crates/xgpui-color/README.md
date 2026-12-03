@@ -133,6 +133,32 @@ absolute width of 1e-7: about log2(C / 1e-7) steps, so 20–23 for OkLCh chroma
 shader the cost scales with the share of out-of-gamut pixels; a frame of mostly
 saturated wide-gamut content costs roughly twenty conversions per pixel.
 
+## HSL and HSV
+
+`EncodedRgb::to_hsl` and `to_hsv` give the cylindrical forms of encoded RGB in
+any `RgbSpace`, and `Hsl::to_rgb` and `Hsv::to_rgb` invert them. HSL follows the
+CSS Color 4 sample code. Neither clips: a color outside the RGB cube has
+saturation above 1, or lightness outside 0..1, and converts back exactly.
+
+```rust
+use xgpui_color::{EncodedRgb, Hsl, RgbSpace};
+
+let green = Hsl::new(RgbSpace::Srgb, 120., 1., 0.25)?.to_rgb()?;
+assert_eq!(green.components(), [0., 0.5, 0.]);
+// Display P3 red in sRGB coordinates: saturation above 100%.
+let p3_red = EncodedRgb::new(RgbSpace::Srgb, [1.0931, -0.2267, -0.1501])?;
+assert!(p3_red.to_hsl()?.components()[1] > 1.);
+# Ok::<(), xgpui_color::ColorError>(())
+```
+
+Hue is powerless at saturation 0. Converting a gray from RGB gives hue 0, while
+`Hsl::new` and `Hsv::new` keep the hue they are given, so an editor can carry its
+hue across grays. HSL saturation is never negative: like CSS, a negative result
+becomes positive with the hue turned half a turn. HSV is derived from HSL, so it
+inverts wherever HSL does; its saturation is negative only for colors brighter
+than white (HSL lightness above 1). At HSL lightness exactly 0 or 1, an
+out-of-cube color keeps only its lightness, as in CSS.
+
 ## WGSL helpers
 
 `WGSL_COLOR_MATH` contains resource-free WGSL helpers: gamut conversion and

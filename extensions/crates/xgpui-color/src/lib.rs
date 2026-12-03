@@ -9,6 +9,8 @@ use std::fmt;
 mod adaptation;
 pub mod cct;
 mod cie1931;
+mod cylindrical;
+pub use cylindrical::{Hsl, Hsv};
 #[cfg(feature = "icc")]
 pub mod icc;
 pub use adaptation::{BradfordAdaptation, WhitePoint};
