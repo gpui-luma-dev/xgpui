@@ -8,6 +8,15 @@ on:
   workflow_dispatch:
   pull_request:
     branches: [main]
+    # Skip PRs that change only these files, which nothing compiles. Crate
+    # READMEs are not listed: xgpui, xgpui-color and xgpui-curve build theirs
+    # as rustdoc. A PR that also changes anything else still runs.
+    paths-ignore:
+      - 'docs/**'
+      - 'pages/**'
+      - 'AGENTS.md'
+      - 'README.md'
+      - '.github/pull_request_template.md'
 
 permissions:
   contents: read
