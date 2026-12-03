@@ -56,6 +56,8 @@ impl WideGradient {
     /// <=65504, keeping GPU intermediate arithmetic within the supported SDR range.
     /// The shader maps with `Clip` or `ReduceChroma`; other policies, such as the
     /// CPU-only `CssLocalMinde`, return an error.
+    /// The shader interpolates in linear RGB, OkLab or OkLCh; other spaces, such
+    /// as `EncodedRgb`, `Hsl` and `Lab`, return an error.
     pub fn linear(
         start: [f64; 2],
         end: [f64; 2],
@@ -96,6 +98,9 @@ impl WideGradient {
                     HueInterpolation::Increasing => 2.,
                     HueInterpolation::Decreasing => 3.,
                 },
+            ),
+            other => anyhow::bail!(
+                "{other:?} interpolation has no WGSL version; use LinearRgb, Oklab or Oklch"
             ),
         };
         Ok(Self {

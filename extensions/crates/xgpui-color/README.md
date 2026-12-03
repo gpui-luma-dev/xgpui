@@ -102,8 +102,14 @@ imaginary blues can map all the way to the neutral.
 
 `LinearRgb::map_gamut` explicitly chooses a policy: `Clip`, `ReduceChroma`, or
 `CssLocalMinde`, the CSS Color 4 algorithm browsers use for CSS colors.
-`LinearGradient` samples two stops in linear RGB, OkLab or OkLCh, with explicit
-hue interpolation. Map the sampled color before associating alpha for output.
+`LinearGradient` samples two stops in one of the CSS interpolation spaces:
+linear RGB, OkLab or OkLCh, encoded (gamma) RGB, HSL, or CIELAB. Cylindrical
+spaces take an explicit hue path. `EncodedRgb` and `Hsl` work on the output
+space's encoded RGB, so with sRGB output they are CSS `in srgb` and `in hsl`.
+`Lab` takes a white: `Lab(WhitePoint::D50)` is CSS `in lab`, and D65 midpoints
+of saturated colors differ from it by up to about deltaE 4. As in CSS, every
+space interpolates premultiplied by alpha, except hue. Map the sampled color
+before associating alpha for output. `ColorInterpolation` is `#[non_exhaustive]`.
 
 ```rust
 use xgpui_color::{

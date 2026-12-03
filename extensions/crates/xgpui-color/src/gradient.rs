@@ -36,12 +36,25 @@ pub enum HueInterpolation {
     Increasing,
     Decreasing,
 }
+/// The space a gradient interpolates in, as CSS `color-interpolation-method`.
+/// New spaces may be added; match with a wildcard arm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ColorInterpolation {
     /// Linear RGB in the gradient's output primaries.
     LinearRgb,
     Oklab,
     Oklch(HueInterpolation),
+    /// Encoded (gamma) RGB in the gradient's output space, as CSS `in srgb`
+    /// with sRGB output.
+    EncodedRgb,
+    /// HSL of the encoded output RGB, as CSS `in hsl` with sRGB output. Hue is
+    /// powerless at zero saturation.
+    Hsl(HueInterpolation),
+    /// CIELAB relative to a white: `Lab(WhitePoint::D50)` is CSS `in lab`.
+    /// The white matters: D50 and D65 midpoints of saturated colors differ by
+    /// up to about deltaE 4.
+    Lab(WhitePoint),
 }
 /// Two-stop gradient reference. Coordinates are in caller-defined common units.
 /// Stops are fixed at 0 and 1; values beyond them extend the endpoint colors.
@@ -108,45 +121,63 @@ impl LinearGradient {
             let endpoint = if t == 0. { a } else { b };
             return LinearRgba::new(endpoint.rgb.convert(self.output)?, endpoint.alpha);
         }
+        let output = self.output;
         let coords = |color: LinearRgba| -> Result<[f64; 3]> {
+            let rgb = color.rgb;
             Ok(match self.interpolation {
-                ColorInterpolation::LinearRgb => color.rgb.convert(self.output)?.components(),
-                ColorInterpolation::Oklab => color.rgb.to_oklab()?.components(),
-                ColorInterpolation::Oklch(_) => color.rgb.to_oklab()?.to_oklch()?.components(),
+                ColorInterpolation::LinearRgb => rgb.convert(output)?.components(),
+                ColorInterpolation::Oklab => rgb.to_oklab()?.components(),
+                ColorInterpolation::Oklch(_) => rgb.to_oklab()?.to_oklch()?.components(),
+                ColorInterpolation::EncodedRgb => rgb.convert(output)?.encode()?.components(),
+                ColorInterpolation::Hsl(_) => rgb.convert(output)?.encode()?.to_hsl()?.components(),
+                ColorInterpolation::Lab(white) => rgb.to_lab(white)?.components(),
             })
         };
         let mut x = coords(a)?;
         let mut y = coords(b)?;
-        if let ColorInterpolation::Oklch(policy) = self.interpolation {
+        // Cylindrical spaces: (hue index, chroma or saturation index, policy,
+        // powerless threshold). The thresholds absorb matrix rounding at
+        // neutral RGB: OkLab's rounded coefficients, and the primaries
+        // conversion before HSL.
+        let polar = match self.interpolation {
+            ColorInterpolation::Oklch(policy) => Some((2, 1, policy, 1e-7)),
+            ColorInterpolation::Hsl(policy) => Some((0, 1, policy, 1e-9)),
+            _ => None,
+        };
+        if let Some((hue, chroma, policy, threshold)) = polar {
             // Neutral and transparent endpoints have no meaningful hue here.
-            // Threshold accommodates rounded OkLab coefficients at neutral RGB.
-            let powerless_a = x[1] <= 1e-7 || a.alpha == 0.;
-            let powerless_b = y[1] <= 1e-7 || b.alpha == 0.;
+            let powerless_a = x[chroma] <= threshold || a.alpha == 0.;
+            let powerless_b = y[chroma] <= threshold || b.alpha == 0.;
             match (powerless_a, powerless_b) {
                 (true, true) => {
-                    x[2] = 0.;
-                    y[2] = 0.;
+                    x[hue] = 0.;
+                    y[hue] = 0.;
                 }
-                (true, false) => x[2] = y[2],
-                (false, true) => y[2] = x[2],
+                (true, false) => x[hue] = y[hue],
+                (false, true) => y[hue] = x[hue],
                 _ => {}
             }
             // Both powerless hues stay zero, including under the longer policy.
             if !(powerless_a && powerless_b) {
-                y[2] = x[2] + hue_delta(x[2], y[2], policy);
+                y[hue] = x[hue] + hue_delta(x[hue], y[hue], policy);
             }
         }
         let mut value = std::array::from_fn(|i| lerp(x[i] * a.alpha, y[i] * b.alpha, t) / alpha);
+        if let Some((hue, ..)) = polar {
+            // Hue is angular and must not be premultiplied by alpha.
+            value[hue] = lerp(x[hue], y[hue], t);
+        }
         let rgb = match self.interpolation {
-            ColorInterpolation::LinearRgb => LinearRgb::new(self.output, value)?,
-            ColorInterpolation::Oklab => Oklab::new(value)?.to_linear(self.output)?,
-            ColorInterpolation::Oklch(_) => {
-                // Hue is angular and must not be premultiplied by alpha.
-                value[2] = lerp(x[2], y[2], t);
-                Oklch::new(value[0], value[1], value[2])?
-                    .to_oklab()?
-                    .to_linear(self.output)?
-            }
+            ColorInterpolation::LinearRgb => LinearRgb::new(output, value)?,
+            ColorInterpolation::Oklab => Oklab::new(value)?.to_linear(output)?,
+            ColorInterpolation::Oklch(_) => Oklch::new(value[0], value[1], value[2])?
+                .to_oklab()?
+                .to_linear(output)?,
+            ColorInterpolation::EncodedRgb => EncodedRgb::new(output, value)?.decode()?,
+            ColorInterpolation::Hsl(_) => Hsl::new(output, value[0], value[1], value[2])?
+                .to_rgb()?
+                .decode()?,
+            ColorInterpolation::Lab(white) => Lab::new(white, value)?.to_linear(output)?,
         };
         LinearRgba::new(rgb, alpha)
     }
