@@ -45,7 +45,7 @@ fn finite(v: [f64; 3]) -> Result<[f64; 3]> {
 
 /// SDR RGB primaries and transfer function. Display P3 uses the sRGB transfer.
 /// New spaces may be added; match with a wildcard arm.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum RgbSpace {
     Srgb,
