@@ -29,7 +29,7 @@ impl LinearRgba {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HueInterpolation {
     Shorter,
     Longer,
