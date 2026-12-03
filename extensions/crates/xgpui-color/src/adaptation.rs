@@ -22,6 +22,9 @@ const BRADFORD: [[f64; 3]; 3] = [
 pub struct WhitePoint {
     xyz: [f64; 3],
 }
+// Every constructor validates finite, positive components, so no NaN can
+// occur and `PartialEq` is a full equivalence.
+impl Eq for WhitePoint {}
 
 impl WhitePoint {
     pub const D50: Self = Self::from_xy_unchecked(0.3457, 0.3585);

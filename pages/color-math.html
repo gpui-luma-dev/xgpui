@@ -120,7 +120,9 @@ RGB and perceptual conversion retain extended values; gamut mapping is explicit.
 CPU calculations use f64 and reject non-finite inputs/results. All named RGB
 spaces use <a target="_blank" rel="noopener noreferrer" href="https://en.wikipedia.org/wiki/Standard_illuminant">D65 ↗</a>, so these conversions need no white-point adaptation.</p>
 <p><code>LinearRgba</code> validates <a target="_blank" rel="noopener noreferrer" href="https://en.wikipedia.org/wiki/Alpha_compositing">straight alpha ↗</a>. <code>LinearGradient</code> provides two fixed stops,
-linear RGB/OkLab/OkLCh interpolation, alpha-aware components and four hue paths.
+interpolation in linear RGB, OkLab, OkLCh, encoded RGB, HSL or CIELAB (the
+CSS interpolation spaces, with <code>Lab</code> taking a white: D50 for CSS
+<code>in lab</code>), premultiplied alpha and four hue paths.
 Sampling does not map gamut automatically. Map the interpolated result before
 final output association. These APIs describe color math; they do not draw a
 GPUI element or enable wide-gamut window presentation.</p>

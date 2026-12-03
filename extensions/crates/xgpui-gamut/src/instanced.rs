@@ -54,6 +54,8 @@ impl WideGradient {
     /// Coincident endpoints select the second stop; outside positions extend stops.
     /// Upload channels and projection coefficients must fit finite f32 with magnitude
     /// <=65504, keeping GPU intermediate arithmetic within the supported SDR range.
+    /// The shader interpolates in linear RGB, OkLab or OkLCh; other spaces, such
+    /// as `EncodedRgb`, `Hsl` and `Lab`, return an error.
     pub fn linear(
         start: [f64; 2],
         end: [f64; 2],
@@ -94,6 +96,9 @@ impl WideGradient {
                     HueInterpolation::Increasing => 2.,
                     HueInterpolation::Decreasing => 3.,
                 },
+            ),
+            other => anyhow::bail!(
+                "{other:?} interpolation has no WGSL version; use LinearRgb, Oklab or Oklch"
             ),
         };
         Ok(Self {

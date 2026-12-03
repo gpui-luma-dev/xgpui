@@ -32,18 +32,21 @@ pub fn rows_in_space(
         LinearRgb::new(RgbSpace::DisplayP3, b)?,
         if translucent { 0.25 } else { 1. },
     )?;
-    let encoded_a = a.rgb().convert(RgbSpace::Srgb)?.encode()?.components();
-    let encoded_b = b.rgb().convert(RgbSpace::Srgb)?.encode()?.components();
     let mut rows = Vec::new();
-    for (index, label) in ["Encoded sRGB", "Linear RGB", "OkLab", "OkLCh · shorter hue"]
-        .into_iter()
-        .enumerate()
-    {
-        let model = match index {
-            1 => ColorInterpolation::LinearRgb,
-            2 => ColorInterpolation::Oklab,
-            _ => ColorInterpolation::Oklch(HueInterpolation::Shorter),
-        };
+    for (label, model) in [
+        ("Encoded sRGB", ColorInterpolation::EncodedRgb),
+        ("Linear RGB", ColorInterpolation::LinearRgb),
+        ("OkLab", ColorInterpolation::Oklab),
+        (
+            "OkLCh · shorter hue",
+            ColorInterpolation::Oklch(HueInterpolation::Shorter),
+        ),
+        (
+            "HSL · shorter hue",
+            ColorInterpolation::Hsl(HueInterpolation::Shorter),
+        ),
+        ("CIELAB (D50)", ColorInterpolation::Lab(WhitePoint::D50)),
+    ] {
         let gradient = LinearGradient::new([0., 0.], [1., 0.], [a, b], RgbSpace::Srgb, model)?;
         let mut row = SampleRow {
             label,
@@ -52,15 +55,7 @@ pub fn rows_in_space(
         };
         for sample in 0..SAMPLE_COUNT {
             let t = sample as f64 / (SAMPLE_COUNT - 1) as f64;
-            let color = if index == 0 {
-                let alpha = a.alpha() * (1. - t) + b.alpha() * t;
-                let encoded = std::array::from_fn(|i| {
-                    (encoded_a[i] * a.alpha() * (1. - t) + encoded_b[i] * b.alpha() * t) / alpha
-                });
-                LinearRgba::new(EncodedRgb::new(RgbSpace::Srgb, encoded)?.decode()?, alpha)?
-            } else {
-                gradient.sample_at(t)?
-            };
+            let color = gradient.sample_at(t)?;
             // Ignore only numerical noise at the RGB cube boundary.
             row.outside.push(
                 color
@@ -88,7 +83,7 @@ mod tests {
             for policy in [GamutMapping::Clip, GamutMapping::ReduceChroma] {
                 for translucent in [false, true] {
                     let rows = rows(preset, policy, translucent).unwrap();
-                    assert_eq!(rows.len(), 4);
+                    assert_eq!(rows.len(), 6);
                     for row in &rows {
                         assert_eq!(row.rgba.len(), SAMPLE_COUNT);
                         assert_eq!(row.outside.len(), SAMPLE_COUNT);
