@@ -126,7 +126,9 @@ final output association. These APIs describe color math; they do not draw a
 GPUI element or enable wide-gamut window presentation.</p>
 <p><code>WGSL_COLOR_MATH</code> supplies resource-free, prefixed f32 helpers for conversions,
 mapping and interpolation. Host code must validate input ranges and IDs. The
-crate README documents IDs, tolerances, hue handling and bounded search behavior.</p>
+crate README documents IDs, tolerances, hue handling and bounded search behavior.
+Chroma reduction (policy 1) costs about 20–23 conversions, at most 64, for each
+out-of-gamut pixel; in-gamut pixels and clipping cost one bounds check.</p>
 <h2 id="custom-rgb-definitions">Custom RGB definitions</h2>
 <p>Use <code>RgbDefinition</code> for caller-supplied primaries, transfer curves and a reference white. Neutral-space constructors validate a neutral ramp; <code>from_relative_xyz_matrix</code> preserves an explicit relative XYZ matrix whose column sum can differ from its declared reference white. Conversion adapts that reference white to D65 once. The <a href="icc-profiles.html">ICC guide</a> explains the supported profile path.</p>
 <h2 id="adobe-rgb-input-and-gamut-preservation">Adobe RGB input and gamut preservation</h2>

@@ -93,6 +93,8 @@ fn gamut_from_oklch(lch: vec3<f32>) -> vec3<f32> {
 }
 fn gamut_in_bounds(v: vec3<f32>) -> bool { return all(v >= vec3(0.0)) && all(v <= vec3(1.0)); }
 // Policy: 0=clip, 1=bounded fixed-L/h chroma reduction (not CSS MINDE).
+// Policy 1 costs one OkLCh -> RGB conversion per bisection step for each out-of-gamut
+// pixel: about log2(chroma / 1e-7) steps (20-23 typically), at most 64.
 fn gamut_map(v: vec3<f32>, space: u32, policy: u32) -> vec3<f32> {
     if gamut_in_bounds(v) { return v; }
     if policy == 0u { return clamp(v, vec3(0.0), vec3(1.0)); }
