@@ -133,6 +133,31 @@ absolute width of 1e-7: about log2(C / 1e-7) steps, so 20–23 for OkLCh chroma
 shader the cost scales with the share of out-of-gamut pixels; a frame of mostly
 saturated wide-gamut content costs roughly twenty conversions per pixel.
 
+## CIELAB and LCh
+
+`Lab` and `Lch` are CIE 1976 L\*a\*b\* and its polar form, relative to a chosen
+`WhitePoint`, with L from 0 (black) to 100 (the white). CSS `lab()` and `lch()`
+use `WhitePoint::D50`; use `WhitePoint::D65` to match D65 Lab tools.
+`XyzD65::to_lab` and `LinearRgb::to_lab` adapt from D65 to the white with
+Bradford (no adaptation for D65), and `Lab::to_xyz` and `to_linear` invert it.
+
+```rust
+use xgpui_color::{LinearRgb, RgbSpace, WhitePoint};
+
+let red = LinearRgb::new(RgbSpace::Srgb, [1., 0., 0.])?;
+let [l, a, b] = red.to_lab(WhitePoint::D50)?.components();
+assert!((l - 54.29).abs() < 0.01 && (a - 80.80).abs() < 0.01 && (b - 69.89).abs() < 0.01);
+let lch = red.to_lab(WhitePoint::D50)?.to_lch()?;
+# Ok::<(), xgpui_color::ColorError>(())
+```
+
+The formulas follow the CSS Color 4 sample code, with ε = 216/24389 and
+κ = 24389/27 as exact rationals. Their linear segment near black also covers
+negative XYZ, so out-of-gamut colors round-trip. As for `Oklch`, exact zero
+chroma gives `Lch` hue zero. D65 uses the CSS chromaticity (0.3127, 0.3290);
+tools that round the white to (0.95047, 1, 1.08883), as `palette` does, differ
+by at most ΔE 0.015 over the sRGB cube.
+
 ## WGSL helpers
 
 `WGSL_COLOR_MATH` contains resource-free WGSL helpers: gamut conversion and
