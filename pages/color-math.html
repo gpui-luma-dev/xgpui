@@ -53,7 +53,10 @@ let encoded_p3 = p3.components();
 <h3 id="make-an-srgb-preview-of-adobe-rgb-pixels">Make an sRGB preview of Adobe RGB pixels</h3>
 <p>Choose a mapping policy explicitly. A plain conversion retains out-of-gamut
 channels; mapping makes the result fit the destination. Use <code>Clip</code> for channel
-clipping or <code>ReduceChroma</code> for the core's chroma-reduction policy.</p>
+clipping, <code>ReduceChroma</code> for the core's chroma-reduction policy, or
+<code>CssLocalMinde</code> for the CSS Color 4 algorithm browsers use, which keeps more
+chroma by accepting a clipped color within a just-noticeable difference. Only
+clipping and <code>ReduceChroma</code> have WGSL versions.</p>
 <pre><code class="language-rust">use xgpui_color::{EncodedRgb, GamutMapping, RgbSpace};
 
 let adobe_green = EncodedRgb::new(RgbSpace::AdobeRgb1998, [0.0, 1.0, 0.0])?.decode()?;

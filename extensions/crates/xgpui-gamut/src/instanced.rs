@@ -54,6 +54,8 @@ impl WideGradient {
     /// Coincident endpoints select the second stop; outside positions extend stops.
     /// Upload channels and projection coefficients must fit finite f32 with magnitude
     /// <=65504, keeping GPU intermediate arithmetic within the supported SDR range.
+    /// The shader maps with `Clip` or `ReduceChroma`; other policies, such as the
+    /// CPU-only `CssLocalMinde`, return an error.
     /// The shader interpolates in linear RGB, OkLab or OkLCh; other spaces, such
     /// as `EncodedRgb`, `Hsl` and `Lab`, return an error.
     pub fn linear(
@@ -106,19 +108,18 @@ impl WideGradient {
                 first: upload(colors[0])?,
                 second: upload(colors[1])?,
                 axis: checked(axis)?,
-                options: [
-                    model,
-                    hue,
-                    if mapping == GamutMapping::Clip {
-                        0.
-                    } else {
-                        1.
-                    },
-                    0.,
-                ],
+                options: [model, hue, shader_mapping(mapping)?, 0.],
                 shape: [0.; 4],
             },
         })
+    }
+}
+/// The WGSL `gamut_map` policy ID; the shader implements only these two.
+fn shader_mapping(mapping: GamutMapping) -> Result<f32> {
+    match mapping {
+        GamutMapping::Clip => Ok(0.),
+        GamutMapping::ReduceChroma => Ok(1.),
+        other => anyhow::bail!("{other:?} has no WGSL version; use Clip or ReduceChroma"),
     }
 }
 fn checked(values: [f64; 4]) -> Result<[f32; 4]> {

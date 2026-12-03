@@ -61,6 +61,31 @@ fn cpu_only_interpolation_spaces_are_rejected() {
     }
 }
 #[test]
+fn css_mapping_is_rejected_because_the_shader_lacks_it() {
+    let colors = [stop([0., 0., 1.], 0.25), stop([1., 1., 0.], 0.75)];
+    let error = WideGradient::linear(
+        [0.2, 0.],
+        [0.8, 0.],
+        colors,
+        ColorInterpolation::Oklab,
+        GamutMapping::CssLocalMinde,
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("no WGSL version"), "{error}");
+    assert_eq!(
+        gradient(ColorInterpolation::Oklab, GamutMapping::Clip)
+            .parameters
+            .options[2],
+        0.
+    );
+    assert_eq!(
+        gradient(ColorInterpolation::Oklab, GamutMapping::ReduceChroma)
+            .parameters
+            .options[2],
+        1.
+    );
+}
+#[test]
 fn shared_program_batches_and_layout_fits() {
     let painter = WidePainter::new().unwrap();
     let another = WidePainter::new().unwrap();
