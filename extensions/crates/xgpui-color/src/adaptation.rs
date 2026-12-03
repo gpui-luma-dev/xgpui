@@ -93,7 +93,12 @@ impl BradfordAdaptation {
                 identity: true,
             };
         }
-        // Validated whites have positive cone responses, so the ratios exist.
+        // Validated whites have positive cone responses, so the ratios exist,
+        // and they stay finite: positive cones bound a Y = 1 white to about
+        // X < 3.3 and Z < 20, and the smallest reachable response is about
+        // 5e-17 (rounding near the cone boundary), so every ratio is below
+        // about 1e18. Whites that close to the boundary give finite but
+        // extreme matrices; `apply` still rejects overflowing results.
         let a = mul(BRADFORD, source.xyz());
         let b = mul(BRADFORD, destination.xyz());
         let scaled: [[f64; 3]; 3] = std::array::from_fn(|i| BRADFORD[i].map(|v| v * b[i] / a[i]));

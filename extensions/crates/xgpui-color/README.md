@@ -135,7 +135,9 @@ saturated wide-gamut content costs roughly twenty conversions per pixel.
 
 ## WGSL helpers
 
-`WGSL_COLOR_MATH` contains resource-free WGSL helpers with the `gamut_` prefix.
+`WGSL_COLOR_MATH` contains resource-free WGSL helpers: gamut conversion and
+mapping functions with the `gamut_` prefix, and the log encodings
+(`acescct_*`, `log2_shaper_*`).
 Prepend it once to your shader source; it declares no entry point or bindings.
 The GPU contract uses finite `f32` inputs and validated space/policy IDs.
 Space IDs are stable: 0 = sRGB, 1 = Display P3, 2 = Rec.2020, 3 = Adobe RGB (1998),
@@ -364,7 +366,9 @@ assert!(daylight_xy(3200.).is_err());
   finite difference.
 - **`from_xy`** finds the nearest locus point exactly, by bisecting where the
   offset is normal to the locus. It isn't Ohno's table cascade, so it inverts
-  `to_xy` to rounding error.
+  `to_xy` to rounding error. That costs about 300 locus evaluations, each
+  over 421 wavelengths, so call it per interaction (an eyedropper, a slider),
+  not per pixel.
 - **Imaginary whites.** At low temperatures, a positive Duv can leave the
   spectral locus. Such a point has a CCT but no `WhitePoint`.
 
@@ -472,9 +476,16 @@ Every number is rounded to s15Fixed16 (1/65536). Parsed back, the D65 matrix is
 within one step (measured 1.0e-5) and parametric curves decode within one step
 (measured 7.2e-6); sampled tables and 1/256 gammas are exact. ICC curves cover
 0–1, so the signed extension of sRGB and gamma curves is not represented. The
-writer rejects values the parser would reject (coefficients of magnitude 128 or
-more), text over 2034 UTF-16 units and invalid dates, and parses its own output
+writer rejects values the parser would reject (`para` coefficients of magnitude
+128 or more; a 1/256-multiple gamma is a `curv` entry and goes up to 255), text
+over 2034 UTF-16 units and dates that don't exist, and parses its own output
 before returning it.
+
+`RgbDefinition` keeps only D65-relative colorants, so `chad` always records the
+D65 to D50 adaptation, even for a space defined at another white (ACEScg,
+ProPhoto, a custom white). Relative colorimetric and perceptual transforms are
+exact; an absolute colorimetric CMM that undoes `chad` sees D65 as the
+unadapted white.
 
 `tests/icc_writer.rs` round-trips sRGB, Display P3, BT.2020, Adobe RGB, ProPhoto,
 ACEScg, ACES2065-1 and mixed sampled/parametric/gamma curves. It also checks

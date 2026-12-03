@@ -302,6 +302,12 @@ impl IccRgbProfile {
     /// - The XYZ/D50 PCS. The colorants (`rXYZ`, `gXYZ`, `bXYZ`) are this
     ///   definition's D65 matrix, Bradford-adapted to the encoded D50 header
     ///   illuminant, and `chad` records that D65 to D50 adaptation.
+    ///   [`RgbDefinition`] keeps only D65-relative colorants, not the white
+    ///   it was built from, so `chad` names D65 as the source white even for
+    ///   a space defined at another white (ACEScg, ProPhoto, a custom white).
+    ///   Relative colorimetric and perceptual transforms are exact; an
+    ///   absolute colorimetric CMM that undoes `chad` gets D65 as the
+    ///   unadapted white.
     /// - `wtpt` is the D50 PCS white, as v4 requires when `chad` is present.
     /// - Curves keep their form: linear is an empty `curv`; a gamma that is a
     ///   multiple of 1/256 is a one-entry `curv`, and any other is `para`
@@ -316,15 +322,18 @@ impl IccRgbProfile {
     /// step of the input, not bit-identical values. ICC curves cover 0 to 1:
     /// the signed extension of sRGB and gamma curves is not represented.
     ///
-    /// Rejects gamma or parametric values of magnitude 128 or more
-    /// ([`IccError::Unsupported`], as [`Self::parse`] does), text longer than
-    /// [`Self::MAX_TEXT_UNITS`] ([`IccError::Limit`]), an invalid date
-    /// ([`IccError::Unsupported`]) and anything that would not parse back.
+    /// Rejects `para` values of magnitude 128 or more ([`IccError::Unsupported`],
+    /// as [`Self::parse`] does). That covers parametric curves and gammas
+    /// that are not a multiple of 1/256; a gamma that is one is written as a
+    /// one-entry `curv` and admits values up to 255. Also rejects text longer
+    /// than [`Self::MAX_TEXT_UNITS`] ([`IccError::Limit`]), a date that does
+    /// not exist, such as 31 April or 29 February 2026
+    /// ([`IccError::Unsupported`]), and anything that would not parse back.
     pub fn encode_v4(definition: &RgbDefinition, info: IccProfileInfo<'_>) -> Result<Vec<u8>> {
         let [year, month, day, hour, minute, second] = info.created;
         if year == 0
             || !(1..=12).contains(&month)
-            || !(1..=31).contains(&day)
+            || !(1..=days_in_month(year, month)).contains(&day)
             || hour > 23
             || minute > 59
             || second > 59
@@ -401,6 +410,18 @@ impl IccRgbProfile {
         // Guarantee the output is something this crate reads back.
         Self::parse(&out)?;
         Ok(out)
+    }
+}
+
+/// Days in `month` (1–12) of the Gregorian `year`.
+fn days_in_month(year: u16, month: u16) -> u16 {
+    match month {
+        4 | 6 | 9 | 11 => 30,
+        2 if year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400)) => {
+            29
+        }
+        2 => 28,
+        _ => 31,
     }
 }
 
