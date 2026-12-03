@@ -38,13 +38,13 @@ xgpui-canvas = { path = "../../extensions/crates/xgpui-canvas", features = ["gpu
 anyhow = "1"
 env_logger = "0.11"
 gpui = { package = "xgpui", path = "../../gpui/crates/gpui", version = "6.0.0" }
-xgpui-color = { path = "../../extensions/crates/xgpui-color", version = "0.4.0", package = "xgpui-color", features = ["icc"] }
-xgpui-curve = { path = "../../extensions/crates/xgpui-curve", version = "0.5.0", package = "xgpui-curve" }
+xgpui-color = { path = "../../extensions/crates/xgpui-color", version = "0.5.0", package = "xgpui-color", features = ["icc"] }
+xgpui-curve = { path = "../../extensions/crates/xgpui-curve", version = "0.6.0", package = "xgpui-curve" }
 # Instance records for custom WGSL programs (curve-lab spine field, shader_failure_window probe).
 bytemuck = { version = "1", features = ["derive"] }
-xgpui-gamut = { path = "../../extensions/crates/xgpui-gamut", version = "0.7.0", features = ["instanced"] , package = "xgpui-gamut" }
-xgpui-media = { path = "../../extensions/crates/xgpui-media", version = "0.9.0", package = "xgpui-media" }
-xgpui-svg = { path = "../../extensions/crates/xgpui-svg", version = "0.6.0", package = "xgpui-svg" }
+xgpui-gamut = { path = "../../extensions/crates/xgpui-gamut", version = "0.8.0", features = ["instanced"] , package = "xgpui-gamut" }
+xgpui-media = { path = "../../extensions/crates/xgpui-media", version = "0.10.0", package = "xgpui-media" }
+xgpui-svg = { path = "../../extensions/crates/xgpui-svg", version = "0.6.1", package = "xgpui-svg" }
 xgpui-parley = { path = "../../extensions/crates/xgpui-parley", version = "0.11.0", package = "xgpui-parley" }
 xgpui-shader = { path = "../../extensions/crates/xgpui-shader", version = "0.7.0", features = ["portable-shaders", "wgpu"] , package = "xgpui-shader" }
 gpui-wgpu = { package = "xgpui-wgpu", path = "../../gpui/crates/gpui-wgpu", version = "5.0.0" }
@@ -74,7 +74,7 @@ libc = "0.2"
 tempfile = "3"
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
-xgpui-media = { path = "../../extensions/crates/xgpui-media", version = "0.9.0", features = ["wgpu"] , package = "xgpui-media" }
+xgpui-media = { path = "../../extensions/crates/xgpui-media", version = "0.10.0", features = ["wgpu"] , package = "xgpui-media" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ash = { version = "0.38", default-features = false }
@@ -94,7 +94,7 @@ objc2-core-foundation = { version = "=0.3.2", default-features = false, features
 objc2-core-video = { version = "=0.3.2", default-features = false, features = ["CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))'.dependencies]
-xgpui-gpu-interop = { path = "../../extensions/crates/xgpui-gpu-interop", features = ["wgpu"] , package = "xgpui-gpu-interop", version = "0.5.0" }
+xgpui-gpu-interop = { path = "../../extensions/crates/xgpui-gpu-interop", features = ["wgpu"] , package = "xgpui-gpu-interop", version = "0.6.0" }
 futures = "0.3"
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
@@ -106,7 +106,7 @@ raw-window-handle = "0.6"
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 gpui-web = { package = "xgpui-web", path = "../../gpui/crates/gpui-web", version = "5.0.0", default-features = false }
-xgpui-media = { path = "../../extensions/crates/xgpui-media", version = "0.9.0", features = ["wgpu"] , package = "xgpui-media" }
+xgpui-media = { path = "../../extensions/crates/xgpui-media", version = "0.10.0", features = ["wgpu"] , package = "xgpui-media" }
 wasm-bindgen = "=0.2.129"
 web-sys = { version = "0.3", features = ["Window", "Location", "console", "MediaQueryList"] }
 console_error_panic_hook = "0.1"

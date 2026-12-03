@@ -30,7 +30,7 @@ def enc(x):
     return math.copysign(y,x)
 def ingamut(rgb): return all(0<=v<=1 for v in rgb)
 def clip(rgb): return [min(1,max(0,v)) for v in rgb]
-def de(lab,dest_lin): 
+def de(lab,dest_lin):
     b=lin_srgb_to_oklab(dest_to_lin_srgb(dest_lin,dest_g))
     return math.sqrt(sum((lab[i]-b[i])**2 for i in range(3)))
 def css_map(l,c,h,dest):
