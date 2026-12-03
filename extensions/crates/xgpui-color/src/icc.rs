@@ -1,5 +1,9 @@
-//! Optional bounded RGB matrix/TRC parsing. moxcms parses; this crate evaluates.
-use crate::{ColorError, ParametricCurve, RgbCurve, RgbDefinition, SampledCurve, finite, mul};
+//! Optional bounded RGB matrix/TRC profiles: moxcms parses, this crate evaluates
+//! and writes.
+use crate::{
+    BradfordAdaptation, ColorError, ParametricCurve, RgbCurve, RgbDefinition, SampledCurve,
+    WhitePoint, finite, mul,
+};
 use moxcms::{ColorProfile, DataColorSpace, ParsingOptions, ToneReprCurve};
 use std::fmt;
 
@@ -107,7 +111,12 @@ impl IccRgbProfile {
         // applying it again would double-adapt. Use the header PCS illuminant,
         // not the media-white tag or matrix sum, as the adaptation reference.
         // Real profiles need not map RGB(1,1,1) exactly to that reference white.
-        let definition = RgbDefinition::from_relative_xyz_matrix(colorants, curves, pcs_white)?;
+        // The header illuminant is encoded with Y = 1; reject any other.
+        if pcs_white[1] != 1. {
+            return Err(ColorError.into());
+        }
+        let white = WhitePoint::from_xyz(pcs_white)?;
+        let definition = RgbDefinition::from_relative_xyz_matrix(colorants, curves, white)?;
         Ok(Self {
             definition,
             colorants,
@@ -267,4 +276,247 @@ fn preflight(bytes: &[u8]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Text and creation time for a written profile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IccProfileInfo<'a> {
+    /// The `desc` tag: the name applications show.
+    pub description: &'a str,
+    /// The `cprt` tag.
+    pub copyright: &'a str,
+    /// UTC creation time for the header: year, month, day, hour, minute, second.
+    /// The caller supplies it so output is reproducible.
+    pub created: [u16; 6],
+}
+
+impl IccRgbProfile {
+    /// Longest description or copyright, in UTF-16 code units. It keeps each
+    /// text tag within the 4 KiB [`Self::parse`] admits for informational tags.
+    pub const MAX_TEXT_UNITS: usize = 2034;
+
+    /// Encode `definition` as an ICC v4.4 display (`mntr`) matrix/TRC profile
+    /// that [`Self::parse`] accepts.
+    ///
+    /// The profile follows the ICC v4 conventions for display profiles:
+    /// - The XYZ/D50 PCS. The colorants (`rXYZ`, `gXYZ`, `bXYZ`) are this
+    ///   definition's D65 matrix, Bradford-adapted to the encoded D50 header
+    ///   illuminant, and `chad` records that D65 to D50 adaptation.
+    ///   [`RgbDefinition`] keeps only D65-relative colorants, not the white
+    ///   it was built from, so `chad` names D65 as the source white even for
+    ///   a space defined at another white (ACEScg, ProPhoto, a custom white).
+    ///   Relative colorimetric and perceptual transforms are exact; an
+    ///   absolute colorimetric CMM that undoes `chad` gets D65 as the
+    ///   unadapted white.
+    /// - `wtpt` is the D50 PCS white, as v4 requires when `chad` is present.
+    /// - Curves keep their form: linear is an empty `curv`; a gamma that is a
+    ///   multiple of 1/256 is a one-entry `curv`, and any other is `para`
+    ///   function 0; sRGB is `para` function 3 with the IEC 61966-2-1
+    ///   coefficients; sampled curves are `curv` tables; parametric curves
+    ///   are `para` function 0, 3 or 4. Equal curves share one tag.
+    /// - `desc` and `cprt` are `mluc` (en-US). The profile ID is left zero
+    ///   (not computed), which v4 permits.
+    ///
+    /// Encoding rounds each number to s15Fixed16 (1/65536), so parsing the
+    /// result back gives colorants and parametric curves within about that
+    /// step of the input, not bit-identical values. ICC curves cover 0 to 1:
+    /// the signed extension of sRGB and gamma curves is not represented.
+    ///
+    /// Rejects `para` values of magnitude 128 or more ([`IccError::Unsupported`],
+    /// as [`Self::parse`] does). That covers parametric curves and gammas
+    /// that are not a multiple of 1/256; a gamma that is one is written as a
+    /// one-entry `curv` and admits values up to 255. Also rejects text longer
+    /// than [`Self::MAX_TEXT_UNITS`] ([`IccError::Limit`]), a date that does
+    /// not exist, such as 31 April or 29 February 2026
+    /// ([`IccError::Unsupported`]), and anything that would not parse back.
+    pub fn encode_v4(definition: &RgbDefinition, info: IccProfileInfo<'_>) -> Result<Vec<u8>> {
+        let [year, month, day, hour, minute, second] = info.created;
+        if year == 0
+            || !(1..=12).contains(&month)
+            || !(1..=days_in_month(year, month)).contains(&day)
+            || hour > 23
+            || minute > 59
+            || second > 59
+        {
+            return Err(IccError::Unsupported);
+        }
+        let pcs = icc_d50();
+        let adaptation = BradfordAdaptation::new(WhitePoint::D65, WhitePoint::from_xyz(pcs)?);
+        let colorants = adaptation.apply_colorants(definition.linear_to_xyz_d65_matrix())?;
+
+        let mut tags: Vec<([u8; 4], Vec<u8>)> = vec![
+            (*b"desc", mluc(info.description)?),
+            (*b"cprt", mluc(info.copyright)?),
+            (*b"wtpt", xyz_tag(pcs)?),
+            (*b"chad", sf32_tag(adaptation.matrix())?),
+        ];
+        for (signature, column) in [(*b"rXYZ", 0), (*b"gXYZ", 1), (*b"bXYZ", 2)] {
+            tags.push((signature, xyz_tag(colorants.map(|row| row[column]))?));
+        }
+        for (signature, curve) in [*b"rTRC", *b"gTRC", *b"bTRC"]
+            .into_iter()
+            .zip(definition.curves())
+        {
+            tags.push((signature, trc_tag(curve)?));
+        }
+
+        // Header, tag table, then 4-byte-aligned tag data. Identical data is
+        // written once and shared, which the parser admits for exact ranges.
+        let table_end = 132 + tags.len() * 12;
+        let mut data: Vec<u8> = Vec::new();
+        let mut placed: Vec<(usize, usize)> = Vec::with_capacity(tags.len());
+        for (index, (_, bytes)) in tags.iter().enumerate() {
+            let shared = (0..index).find(|&other| tags[other].1 == *bytes);
+            let place = match shared {
+                Some(other) => placed[other],
+                None => {
+                    let offset = table_end + data.len();
+                    data.extend_from_slice(bytes);
+                    data.resize(data.len().next_multiple_of(4), 0);
+                    (offset, bytes.len())
+                }
+            };
+            placed.push(place);
+        }
+        let size = table_end + data.len();
+        if size > Self::MAX_PROFILE_BYTES {
+            return Err(IccError::Limit);
+        }
+        let mut out = Vec::with_capacity(size);
+        out.extend_from_slice(&(size as u32).to_be_bytes());
+        out.extend_from_slice(&[0; 4]); // preferred CMM: none
+        out.extend_from_slice(&[4, 0x40, 0, 0]); // version 4.4
+        out.extend_from_slice(b"mntrRGB XYZ ");
+        for value in info.created {
+            out.extend_from_slice(&value.to_be_bytes());
+        }
+        out.extend_from_slice(b"acsp");
+        // Platform, flags, manufacturer, model, attributes and rendering
+        // intent (perceptual) are all zero.
+        out.resize(68, 0);
+        for value in pcs {
+            out.extend_from_slice(&s15_fixed16(value)?.to_be_bytes());
+        }
+        // Creator, profile ID (not computed) and reserved bytes.
+        out.resize(128, 0);
+        out.extend_from_slice(&(tags.len() as u32).to_be_bytes());
+        for ((signature, _), (offset, length)) in tags.iter().zip(&placed) {
+            out.extend_from_slice(signature);
+            out.extend_from_slice(&(*offset as u32).to_be_bytes());
+            out.extend_from_slice(&(*length as u32).to_be_bytes());
+        }
+        out.extend_from_slice(&data);
+        debug_assert_eq!(out.len(), size);
+        // Guarantee the output is something this crate reads back.
+        Self::parse(&out)?;
+        Ok(out)
+    }
+}
+
+/// Days in `month` (1–12) of the Gregorian `year`.
+fn days_in_month(year: u16, month: u16) -> u16 {
+    match month {
+        4 | 6 | 9 | 11 => 30,
+        2 if year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400)) => {
+            29
+        }
+        2 => 28,
+        _ => 31,
+    }
+}
+
+/// The ICC PCS illuminant as every profile header encodes it: 0.9642, 1 and
+/// 0.8249 rounded to s15Fixed16. The parser requires exactly these values.
+fn icc_d50() -> [f64; 3] {
+    [0x0000_f6d6, 0x0001_0000, 0x0000_d32d].map(|v: i32| f64::from(v) / 65536.)
+}
+
+fn s15_fixed16(value: f64) -> Result<i32> {
+    let scaled = (value * 65536.).round();
+    if !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&scaled) {
+        return Err(IccError::Unsupported);
+    }
+    Ok(scaled as i32)
+}
+
+fn tag_header(kind: &[u8; 4]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(64);
+    out.extend_from_slice(kind);
+    out.extend_from_slice(&[0; 4]);
+    out
+}
+
+fn xyz_tag(xyz: [f64; 3]) -> Result<Vec<u8>> {
+    let mut out = tag_header(b"XYZ ");
+    for value in xyz {
+        out.extend_from_slice(&s15_fixed16(value)?.to_be_bytes());
+    }
+    Ok(out)
+}
+
+fn sf32_tag(matrix: [[f64; 3]; 3]) -> Result<Vec<u8>> {
+    let mut out = tag_header(b"sf32");
+    for value in matrix.as_flattened() {
+        out.extend_from_slice(&s15_fixed16(*value)?.to_be_bytes());
+    }
+    Ok(out)
+}
+
+fn mluc(text: &str) -> Result<Vec<u8>> {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    if units.len() > IccRgbProfile::MAX_TEXT_UNITS {
+        return Err(IccError::Limit);
+    }
+    let mut out = tag_header(b"mluc");
+    out.extend_from_slice(&1u32.to_be_bytes()); // one record
+    out.extend_from_slice(&12u32.to_be_bytes()); // record size
+    out.extend_from_slice(b"enUS");
+    out.extend_from_slice(&(units.len() as u32 * 2).to_be_bytes());
+    out.extend_from_slice(&28u32.to_be_bytes()); // string offset in the tag
+    for unit in units {
+        out.extend_from_slice(&unit.to_be_bytes());
+    }
+    Ok(out)
+}
+
+fn trc_tag(curve: &RgbCurve) -> Result<Vec<u8>> {
+    let para = |function: u16, values: &[f64]| -> Result<Vec<u8>> {
+        // The parser's bound, which keeps its f32 coefficients exact.
+        if values.iter().any(|v| !v.is_finite() || v.abs() >= 128.) {
+            return Err(IccError::Unsupported);
+        }
+        let mut out = tag_header(b"para");
+        out.extend_from_slice(&function.to_be_bytes());
+        out.extend_from_slice(&[0; 2]);
+        for value in values {
+            out.extend_from_slice(&s15_fixed16(*value)?.to_be_bytes());
+        }
+        Ok(out)
+    };
+    let curv = |entries: &[u16]| {
+        let mut out = tag_header(b"curv");
+        out.extend_from_slice(&(entries.len() as u32).to_be_bytes());
+        for entry in entries {
+            out.extend_from_slice(&entry.to_be_bytes());
+        }
+        out
+    };
+    match curve {
+        RgbCurve::Linear => Ok(curv(&[])),
+        RgbCurve::Gamma(gamma) => {
+            let fixed = gamma * 256.;
+            if fixed.fract() == 0. && (1. ..=65535.).contains(&fixed) {
+                Ok(curv(&[fixed as u16]))
+            } else {
+                para(0, &[*gamma])
+            }
+        }
+        RgbCurve::Srgb => para(3, &[2.4, 1. / 1.055, 0.055 / 1.055, 1. / 12.92, 0.04045]),
+        RgbCurve::Sampled(table) => Ok(curv(table.samples())),
+        RgbCurve::Parametric(curve) => match curve.coefficients() {
+            [g, 1., 0., 0., 0., 0., 0.] => para(0, &[g]),
+            [g, a, b, c, d, 0., 0.] => para(3, &[g, a, b, c, d]),
+            all => para(4, &all),
+        },
+    }
 }

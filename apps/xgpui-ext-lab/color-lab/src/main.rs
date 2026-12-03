@@ -3,6 +3,8 @@
 use xgpui_ext_lab::{LabApp, LabWindowTitle};
 mod chromaticity;
 mod diagnostics;
+mod icc_export;
+mod white_balance;
 use clap::{Parser, ValueEnum};
 #[path = "../../extensions-web/src/color_samples.rs"]
 mod color_samples;
@@ -57,6 +59,7 @@ enum Mode {
     #[default]
     Swatches,
     Chromaticity,
+    WhiteBalance,
 }
 
 #[derive(Clone, Debug, Default, Parser)]
@@ -70,6 +73,9 @@ struct Options {
     /// Start in the chromaticity workspace.
     #[arg(long, conflicts_with = "mode")]
     chromaticity: bool,
+    /// Start in the white-balance (CCT and Duv) workspace.
+    #[arg(long, conflicts_with_all = ["mode", "chromaticity"])]
+    white_balance: bool,
     /// Start the chromaticity diagram in CIE u′v′ instead of xy.
     #[arg(long)]
     uv: bool,
@@ -106,12 +112,18 @@ impl Options {
             "Chromaticity options cannot be used with --mode swatches"
         );
         anyhow::ensure!(
+            !self.white_balance || !chromaticity_options,
+            "Chromaticity options cannot be used with --white-balance"
+        );
+        anyhow::ensure!(
             !self.effects || cfg!(target_os = "macos"),
             "--effects requires macOS Metal; omit it for the Windows/Linux color workspace"
         );
         Ok(self
             .mode
-            .unwrap_or(if self.chromaticity || chromaticity_options {
+            .unwrap_or(if self.white_balance {
+                Mode::WhiteBalance
+            } else if self.chromaticity || chromaticity_options {
                 Mode::Chromaticity
             } else {
                 Mode::Swatches
@@ -125,6 +137,7 @@ struct Workspace {
     options: Options,
     swatches: Option<Entity<ColorLab>>,
     chromaticity: Option<Entity<chromaticity::Lab>>,
+    white_balance: Option<Entity<white_balance::Lab>>,
 }
 impl Workspace {
     fn swatch_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -155,6 +168,11 @@ impl Render for Workspace {
                     .clone()
                     .into_any_element()
             }
+            Mode::WhiteBalance => self
+                .white_balance
+                .get_or_insert_with(|| cx.new(|_| white_balance::Lab::new()))
+                .clone()
+                .into_any_element(),
         };
         div()
             .size_full()
@@ -167,6 +185,7 @@ impl Render for Workspace {
                     [
                         (Mode::Swatches, "Swatches"),
                         (Mode::Chromaticity, "Chromaticity"),
+                        (Mode::WhiteBalance, "White balance"),
                     ]
                     .into_iter()
                     .map(|(mode, label)| {
@@ -222,6 +241,7 @@ fn main() -> anyhow::Result<()> {
                     options,
                     swatches: None,
                     chromaticity: None,
+                    white_balance: None,
                 })
             },
         )
@@ -262,6 +282,15 @@ mod cli_tests {
                 .unwrap(),
             Mode::Chromaticity
         );
+        for args in [
+            &["color-lab", "--white-balance"][..],
+            &["color-lab", "--mode", "white-balance"],
+        ] {
+            assert_eq!(
+                Options::parse_from(args).initial_mode().unwrap(),
+                Mode::WhiteBalance
+            );
+        }
     }
     #[::core::prelude::v1::test]
     fn incompatible_launch_modes_fail_before_opening_a_window() {
@@ -270,6 +299,11 @@ mod cli_tests {
         );
         assert!(
             Options::parse_from(["color-lab", "--mode", "swatches", "--uv"])
+                .initial_mode()
+                .is_err()
+        );
+        assert!(
+            Options::parse_from(["color-lab", "--white-balance", "--uv"])
                 .initial_mode()
                 .is_err()
         );

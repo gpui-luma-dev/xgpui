@@ -1,6 +1,7 @@
 # Color lab
 
-One native app contains **Swatches** and **Chromaticity** workspaces. Switch tabs
+One native app contains **Swatches**, **Chromaticity** and **White balance**
+workspaces. Switch tabs
 without losing either workspace's settings. `lab-gamut` remains the separate
 native wide-output/compositing lab.
 
@@ -8,6 +9,7 @@ native wide-output/compositing lab.
 just color                         # Swatches, the original default.
 just color --chromaticity          # CIE xy/u′v′, storage/ICC inspector.
 just color --mode chromaticity --uv
+just color white-balance           # CCT/Duv, daylight locus, AP0/AP1, ICC v4 export (also --white-balance).
 just color --native-fill
 just color --icc-sampled
 just color --photo                 # WebKit Italy native-wide/sRGB comparison.

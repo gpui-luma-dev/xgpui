@@ -125,9 +125,19 @@ let output = midpoint
 This is a deterministic mapping policy, not ICC relative colorimetric or CSS
 local MINDE. Invalid or nonfinite values return `ColorError`.
 
+**Cost.** `Clip`, and any value already in gamut, costs one bounds check.
+`ReduceChroma` on an out-of-gamut value runs a binary search on chroma down to an
+absolute width of 1e-7: about log2(C / 1e-7) steps, so 20–23 for OkLCh chroma
+0.1–0.5, and never more than 64. Each step is one OkLCh → linear RGB conversion
+(two 3×3 matrices and a cube). The WGSL `gamut_map` uses the same search, so in a
+shader the cost scales with the share of out-of-gamut pixels; a frame of mostly
+saturated wide-gamut content costs roughly twenty conversions per pixel.
+
 ## WGSL helpers
 
-`WGSL_COLOR_MATH` contains resource-free WGSL helpers with the `gamut_` prefix.
+`WGSL_COLOR_MATH` contains resource-free WGSL helpers: gamut conversion and
+mapping functions with the `gamut_` prefix, and the log encodings
+(`acescct_*`, `log2_shaper_*`).
 Prepend it once to your shader source; it declares no entry point or bindings.
 The GPU contract uses finite `f32` inputs and validated space/policy IDs.
 Space IDs are stable: 0 = sRGB, 1 = Display P3, 2 = Rec.2020, 3 = Adobe RGB (1998),
@@ -143,6 +153,50 @@ a spurious hue; both thresholds are far below a visible chroma difference.
 These functions do not change a renderer's output color space. Use the explicit
 linear-P3 contract when integrating wide output with `xgpui-shader` or
 `xgpui-gamut`.
+
+## ACES log encodings
+
+The `log` module has ACEScct and the ACES log2 shaper, following the ACES
+reference CTL and the OpenColorIO ACES configs. Use them to grade in ACEScct or
+to fit a scene-linear HDR range into the 0–1 input of a 1D or 3D LUT.
+
+```rust
+use xgpui_color::log::{Log2Shaper, acescct_decode, acescct_encode};
+
+let code = acescct_encode(0.18); // ≈ 0.4135884
+assert!((acescct_decode(code) - 0.18).abs() < 1e-15);
+// Negative scene-linear values go through the linear toe and come back.
+assert!((acescct_decode(acescct_encode(-0.01)) + 0.01).abs() < 1e-15);
+
+// 0 at 6.5 stops below 0.18, 1 at 6.5 stops above it.
+let shaper = Log2Shaper::ACES_48_NITS;
+assert_eq!(shaper.encode(0.18), 0.5);
+let custom = Log2Shaper::new(0.18, -12., 10.)?;
+assert!(custom.encode(100.) < 1.);
+# Ok::<(), xgpui_color::ColorError>(())
+```
+
+- **ACEScct** (S-2016-001) is `(log2(x) + 9.72) / 17.52` above linear 2⁻⁷ and a
+  straight toe below it. The toe continues through zero, so negative values
+  survive and decode exactly. Neither direction clamps.
+- **Log2 shaper** is `(log2(x / middle_grey) − min) / (max − min)`, the ACES
+  `lin_to_log2`. As in the reference, encoding clamps zero, negatives and values
+  below `min` stops to 0 but does not clamp above 1. Decoding returns 0 below 0,
+  so it inverts encoding for linear values from `middle_grey · 2^min` upwards.
+
+ACEScct's two segments are evaluated relative to the break, so they meet exactly
+and stay monotonic in f64 and in f32. The published decimals, used as written,
+are a few f32 ulp apart at the break. Results agree with the published formulas
+to about 1e-15.
+
+`WGSL_COLOR_MATH` has the same functions for `vec3<f32>` (and `_channel` for one
+`f32`): `acescct_encode`, `acescct_decode`, and `log2_shaper_encode` /
+`log2_shaper_decode`, which take the middle grey and the min and max exposures
+as arguments. `tests/log_shapers.rs` runs them through wgpu on the default
+adapter (pick a backend with `WGPU_BACKEND`) and compares them with the f64 CPU
+results to 2e-6 relative. It also checks that the f32 ACEScct is continuous and
+monotonic at the break. Without an adapter, the test reports that it skipped.
+The curve lab's `aces-log` view plots both encodings.
 
 ## Documentation and validation
 
@@ -227,23 +281,112 @@ conditioned and normalized to D65 white (Y=1); white admission permits at most
 admission bound is not the numerical accuracy promised by conversions.
 
 `new_d65` accepts already-adapted colorants. Alternatively,
-`RgbDefinition::new_with_white_point(matrix, curves, WhitePoint::D50)` explicitly
-Bradford-adapts D50 colorants to D65 once. The matrix must sum to the declared
-white within the colorant quantization bound. That bound is propagated through
-the adaptation matrix; colorants are never silently renormalized.
+`RgbDefinition::new_with_white_point(matrix, curves, white)` explicitly
+Bradford-adapts colorants in any `WhitePoint` to D65 once. The matrix must sum to
+the declared white within the colorant quantization bound. That bound is
+propagated through the adaptation matrix; colorants are never silently
+renormalized. `RgbDefinition::from_primaries(xy_primaries, white, curves)` derives
+that matrix from xy primaries first (SMPTE RP 177).
 
-`BradfordAdaptation::new(source, destination)` also adapts relative XYZ or colorant
-matrices directly between `WhitePoint::D50` and `WhitePoint::D65`. Same-white
-adaptation preserves finite input exactly, including signed zero. Other routes
-retain finite extended coordinates and reject overflow. The white chromaticities
-and Bradford convention follow [CSS Color 4](https://www.w3.org/TR/css-color-4/#color-conversion-code):
-D50 xy=(0.3457,0.3585), D65 xy=(0.3127,0.3290), both normalized to Y=1.
+`WhitePoint` is a validated white normalized to Y=1. `WhitePoint::D50` and
+`WhitePoint::D65` use the [CSS Color 4](https://www.w3.org/TR/css-color-4/#color-conversion-code)
+chromaticities, D50 xy=(0.3457,0.3585) and D65 xy=(0.3127,0.3290);
+`WhitePoint::ACES` is xy=(0.32168,0.33767). `WhitePoint::from_xy(x, y)` and
+`WhitePoint::from_xyz(xyz)` (any positive Y, for example an ICC PCS illuminant)
+accept any other white with positive XYZ and positive Bradford cone responses,
+and reject the rest.
 
-This is not ICC rendering-intent handling. A future adapter must resolve profile
+`BradfordAdaptation::new(source, destination)` adapts relative XYZ or colorant
+matrices directly between any two whites. Same-white adaptation preserves finite
+input exactly, including signed zero. Other routes retain finite extended
+coordinates and reject overflow. D50/D65 follow the CSS Color 4 Bradford
+convention.
+
+This is not ICC rendering-intent handling. A profile adapter must resolve profile
 PCS normalization, encoded illuminant values and existing adaptation tags before
-using this API; a profile's media-white label alone is insufficient. These two
-reference whites do not represent every custom or encoded ICC white. Sampled and parametric curves and optional ICC parsing are described below.
+using this API; a profile's media-white label alone is insufficient. Sampled and
+parametric curves and optional ICC parsing are described below.
 Alpha and file decoding stay outside this color API.
+
+## ACES and matrix export
+
+`RgbDefinition::aces2065_1()` (linear AP0) and `RgbDefinition::acescg()` (linear
+AP1) use the ACES primaries (`ACES_AP0`, `ACES_AP1`) and the ACES white. Like
+every `RgbDefinition`, they are stored relative to D65, adapted with one Bradford
+step. This matches the ACES 1.x CTL (`D60_2_D65_CAT`); ACES 2.0 adapts with CAT02,
+so its D65 values differ slightly. Between AP0 and AP1 the adaptation cancels and
+`linear_to_linear_matrix` reproduces the CTL's `AP0_2_AP1_MAT`.
+
+These spaces have no WGSL space ID. Upload a matrix instead: compose it on the CPU
+with `linear_to_linear_matrix` (or `linear_to_xyz_d65_matrix` /
+`xyz_d65_to_linear_matrix`), then pack it with `wgsl::mat3x3_from_row_major`, which
+transposes the crate's row-major matrix into the three 16-byte columns of a WGSL
+`mat3x3<f32>` (48 bytes). `RgbDefinition::linear_space(RgbSpace::DisplayP3)` gives a
+named space's matrix with linear curves for such compositions.
+
+```rust
+use xgpui_color::{RgbDefinition, RgbSpace, wgsl};
+
+let to_display = RgbDefinition::acescg()
+    .linear_to_linear_matrix(&RgbDefinition::linear_space(RgbSpace::DisplayP3));
+let uniform: [[f32; 4]; 3] = wgsl::mat3x3_from_row_major(to_display)?;
+// WGSL: struct Params { working_to_display: mat3x3<f32> }; ... params.working_to_display * rgb
+# Ok::<(), xgpui_color::ColorError>(())
+```
+
+## Color temperature and Duv
+
+The `cct` module converts between CIE 1931 xy and correlated color temperature
+(CCT) plus Duv, the signed distance from the Planckian locus in CIE 1960 uv.
+Positive Duv is greener and negative Duv is pinker. A photo editor's Tint slider
+is usually a scaled −Duv.
+
+```rust
+use xgpui_color::{BradfordAdaptation, WhitePoint};
+use xgpui_color::cct::{Cct, daylight_xy};
+
+// White balance: adapt from a 3200 K, slightly magenta light to D65.
+let light = Cct::new(3200., -0.003)?.white_point()?;
+let to_d65 = BradfordAdaptation::new(light, WhitePoint::D65);
+// Measure a white: D65 is about 6504 K, Duv +0.0032.
+let d65 = WhitePoint::D65.cct()?;
+assert!((d65.kelvin() - 6504.).abs() < 1.);
+// The CIE daylight locus is separate, and only exists from 4000 K.
+assert!(daylight_xy(3200.).is_err());
+# let _ = (to_d65, daylight_xy(5003.)?);
+# Ok::<(), xgpui_color::ColorError>(())
+```
+
+- **Range.** `Cct` covers 1000–25000 K and |Duv| ≤ 0.05, the range Ohno (2013)
+  validates. `Cct::new` and `Cct::from_xy` reject anything outside it.
+- **Locus.** The Planckian locus integrates Planck's law (c2 = 1.4388e-2 m·K,
+  CIE 015) against the CIE 1931 2° observer from 360 to 780 nm at 1 nm.
+- **`to_xy`** follows Ohno (2013) and ANSI C78.377: it offsets along the locus
+  normal. It uses the analytic derivative where colour-science takes a 0.01 K
+  finite difference.
+- **`from_xy`** finds the nearest locus point exactly, by bisecting where the
+  offset is normal to the locus. It isn't Ohno's table cascade, so it inverts
+  `to_xy` to rounding error. That costs about 300 locus evaluations, each
+  over 421 wavelengths, so call it per interaction (an eyedropper, a slider),
+  not per pixel.
+- **Imaginary whites.** At low temperatures, a positive Duv can leave the
+  spectral locus. Such a point has a CCT but no `WhitePoint`.
+
+`tests/cct_numeric.rs` compares against colour-science 0.4.7 fixtures in
+`tests/reference/cct.rs`:
+
+| Check | Agreement |
+| --- | --- |
+| Planckian uv | 5e-16 |
+| CCT/Duv → xy | 1e-7 in uv, the size of colour-science's finite-difference normal |
+| xy → CCT/Duv, against colour-science's Ohno 2013 cascade | 3e-6 relative CCT and 5e-8 Duv |
+| CIE daylight locus | 1e-15 |
+| `from_xy(to_xy(…))` round trip | 2e-13 relative CCT |
+
+`scripts/generate_cct_references.py` regenerates the fixtures and the
+colour-matching table in `src/cie1931.rs`. Run it with `--check` to verify them.
+The color lab's `white-balance` view (`just color white-balance`) plots both loci
+with the AP0 and AP1 gamuts.
 
 ## Sampled and parametric decoding
 
@@ -300,3 +443,57 @@ white. It provides no rendering-intent selection, black-point compensation,
 profile-name inference or file decoding. `decode_to_pcs` exposes the original
 relative XYZ PCS for validation/integration; `rgb_definition` supplies the
 adapted custom definition used by media ingestion.
+
+### Writing profiles
+
+`IccRgbProfile::encode_v4` writes any `RgbDefinition` as an ICC v4.4 display
+(`mntr`) matrix/TRC profile, with the same feature:
+
+```rust,ignore
+use xgpui_color::icc::{IccProfileInfo, IccRgbProfile};
+
+let bytes = IccRgbProfile::encode_v4(
+    &definition,
+    IccProfileInfo {
+        description: "My working space",
+        copyright: "No copyright, use freely",
+        created: [2026, 12, 2, 9, 30, 0], // UTC; supplied so output is reproducible
+    },
+)?;
+```
+
+It writes only the tags the parser admits, following the v4 display
+conventions: XYZ/D50 PCS with the encoded header illuminant; colorants
+Bradford-adapted from D65 to that D50, with `chad` recording the adaptation;
+`wtpt` set to the D50 PCS white; `mluc` `desc` and `cprt`; and a zero profile ID
+(not computed). Curves keep their form: linear is an empty `curv`, a gamma that
+is a multiple of 1/256 is a one-entry `curv` (others are `para` function 0),
+sRGB is `para` function 3 with the IEC 61966-2-1 coefficients, sampled curves
+are `curv` tables, and parametric curves are `para` 0, 3 or 4. Equal curves
+share one tag.
+
+Every number is rounded to s15Fixed16 (1/65536). Parsed back, the D65 matrix is
+within one step (measured 1.0e-5) and parametric curves decode within one step
+(measured 7.2e-6); sampled tables and 1/256 gammas are exact. ICC curves cover
+0–1, so the signed extension of sRGB and gamma curves is not represented. The
+writer rejects values the parser would reject (`para` coefficients of magnitude
+128 or more; a 1/256-multiple gamma is a `curv` entry and goes up to 255), text
+over 2034 UTF-16 units and dates that don't exist, and parses its own output
+before returning it.
+
+`RgbDefinition` keeps only D65-relative colorants, so `chad` always records the
+D65 to D50 adaptation, even for a space defined at another white (ACEScg,
+ProPhoto, a custom white). Relative colorimetric and perceptual transforms are
+exact; an absolute colorimetric CMM that undoes `chad` sees D65 as the
+unadapted white.
+
+`tests/icc_writer.rs` round-trips sRGB, Display P3, BT.2020, Adobe RGB, ProPhoto,
+ACEScg, ACES2065-1 and mixed sampled/parametric/gamma curves. It also checks
+the header and tag layout. Three cross-checks compare the output with other
+sources:
+
+- moxcms reads the same colorants and text.
+- moxcms, used as an independent CMM between two written profiles, agrees
+  with this crate's own decode and matrices within 4.3e-5.
+- The colorants are within 4.6e-5 of the published ICC sRGB v4 and Apple
+  Display P3 profiles.

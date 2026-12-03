@@ -147,9 +147,11 @@ impl RgbDefinition {
     pub fn new_d65(to_xyz_d65: [[f64; 3]; 3], curves: [RgbCurve; 3]) -> Result<Self> {
         Self::validate_d65(to_xyz_d65, curves, [3. / 65536.; 3])
     }
-    /// Construct from relative RGB → XYZ colorants in the declared matrix white.
-    /// D50 is Bradford-adapted once to D65. This does not infer ICC tag semantics,
-    /// media white, rendering intent, or an existing chromatic-adaptation tag.
+    /// Construct from relative RGB → XYZ colorants in the declared matrix white,
+    /// which RGB(1,1,1) must map to (within 3/65536 per component). Any white
+    /// other than D65 is Bradford-adapted once to D65. Colorants are already
+    /// relative to that white; do not apply an ICC chad tag again. This does
+    /// not infer ICC tag semantics, media white or rendering intent.
     pub fn new_with_white_point(
         colorants: [[f64; 3]; 3],
         curves: [RgbCurve; 3],
@@ -158,23 +160,14 @@ impl RgbDefinition {
         if matrix_white == WhitePoint::D65 {
             return Self::new_d65(colorants, curves);
         }
-        Self::new_with_xyz_white(colorants, curves, matrix_white.xyz())
-    }
-    /// Explicit encoded/source XYZ white, normalized to Y=1. Colorants are
-    /// already relative to that white; do not apply an ICC chad tag again.
-    pub fn new_with_xyz_white(
-        colorants: [[f64; 3]; 3],
-        curves: [RgbCurve; 3],
-        matrix_white: [f64; 3],
-    ) -> Result<Self> {
-        let adaptation = BradfordAdaptation::from_xyz_whites(matrix_white, WhitePoint::D65.xyz())?;
+        let adaptation = BradfordAdaptation::new(matrix_white, WhitePoint::D65);
         for row in colorants {
             finite(row)?;
         }
         let white = finite(mul(colorants, [1.; 3]))?;
         if white
             .iter()
-            .zip(matrix_white)
+            .zip(matrix_white.xyz())
             .any(|(a, b)| (a - b).abs() > 3. / 65536.)
         {
             return Err(ColorError);
@@ -197,11 +190,48 @@ impl RgbDefinition {
     pub fn from_relative_xyz_matrix(
         colorants: [[f64; 3]; 3],
         curves: [RgbCurve; 3],
-        reference_white: [f64; 3],
+        reference_white: WhitePoint,
     ) -> Result<Self> {
-        let adaptation =
-            BradfordAdaptation::from_xyz_whites(reference_white, WhitePoint::D65.xyz())?;
+        let adaptation = BradfordAdaptation::new(reference_white, WhitePoint::D65);
         Self::validate_matrix(adaptation.apply_colorants(colorants)?, curves)
+    }
+
+    /// Construct from CIE 1931 xy primaries (red, green, blue) and their white,
+    /// deriving the normalized primary matrix (SMPTE RP 177) in f64 and then
+    /// adapting it like [`Self::new_with_white_point`]. Primaries may lie
+    /// outside the spectral locus (ACES AP0's do) but must have `y != 0` and
+    /// span a well-conditioned, nondegenerate triangle.
+    pub fn from_primaries(
+        primaries: [[f64; 2]; 3],
+        white: WhitePoint,
+        curves: [RgbCurve; 3],
+    ) -> Result<Self> {
+        Self::new_with_white_point(primary_matrix(primaries, white)?, curves, white)
+    }
+
+    /// Linear ACES2065-1: AP0 primaries, ACES white, adapted to D65 with one
+    /// Bradford step as in the ACES 1.x CTL (`AP0_2_XYZ_MAT` then
+    /// `D60_2_D65_CAT`). ACES 2.0 adapts with CAT02, so its D65 values differ.
+    pub fn aces2065_1() -> Self {
+        Self::from_primaries(ACES_AP0, WhitePoint::ACES, [const { RgbCurve::Linear }; 3])
+            .expect("valid AP0 primaries")
+    }
+
+    /// Linear ACEScg: AP1 primaries, ACES white, adapted to D65 like
+    /// [`Self::aces2065_1`].
+    pub fn acescg() -> Self {
+        Self::from_primaries(ACES_AP1, WhitePoint::ACES, [const { RgbCurve::Linear }; 3])
+            .expect("valid AP1 primaries")
+    }
+
+    /// A named space's D65 matrix with linear curves, for composing matrices
+    /// with custom definitions (its transfer function is not represented).
+    pub fn linear_space(space: RgbSpace) -> Self {
+        Self::validate_matrix(
+            space.linear_to_xyz_matrix(),
+            [const { RgbCurve::Linear }; 3],
+        )
+        .expect("valid named-space matrix")
     }
 
     fn validate_d65(
@@ -255,8 +285,23 @@ impl RgbDefinition {
         }
         Ok(Self { to_xyz_d65, curves })
     }
+    /// Linear RGB to relative XYZ/D65, row-major.
     pub fn linear_to_xyz_d65_matrix(&self) -> [[f64; 3]; 3] {
         self.to_xyz_d65
+    }
+    /// Relative XYZ/D65 to linear RGB, row-major; the inverse of
+    /// [`Self::linear_to_xyz_d65_matrix`].
+    pub fn xyz_d65_to_linear_matrix(&self) -> [[f64; 3]; 3] {
+        inverse(self.to_xyz_d65)
+    }
+    /// Linear RGB in `self` to linear RGB in `destination`, row-major, through
+    /// XYZ/D65. No clipping, transfer curves or further adaptation. Pack it for
+    /// a shader with [`crate::wgsl::mat3x3_from_row_major`].
+    pub fn linear_to_linear_matrix(&self, destination: &Self) -> [[f64; 3]; 3] {
+        if self.to_xyz_d65 == destination.to_xyz_d65 {
+            return [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+        }
+        mat_mul(destination.xyz_d65_to_linear_matrix(), self.to_xyz_d65)
     }
     /// Conservative retained metadata footprint, including immutable sample tables.
     pub fn retained_bytes(&self) -> usize {
@@ -289,6 +334,35 @@ impl RgbDefinition {
         finite(linear)?;
         XyzD65::new(mul(self.to_xyz_d65, linear))
     }
+}
+
+/// ACES AP0 xy primaries (red, green, blue), SMPTE ST 2065-1.
+pub const ACES_AP0: [[f64; 2]; 3] = [[0.7347, 0.2653], [0., 1.], [0.0001, -0.077]];
+/// ACES AP1 xy primaries (red, green, blue), S-2014-004 (ACEScg).
+pub const ACES_AP1: [[f64; 2]; 3] = [[0.713, 0.293], [0.165, 0.83], [0.128, 0.044]];
+
+fn mat_mul(a: [[f64; 3]; 3], b: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|k| a[i][k] * b[k][j]).sum()))
+}
+
+/// Normalized primary matrix: columns are the primaries' XYZ, scaled so
+/// RGB(1,1,1) maps to the white.
+fn primary_matrix(primaries: [[f64; 2]; 3], white: WhitePoint) -> Result<[[f64; 3]; 3]> {
+    for [x, y] in primaries {
+        if !(x.is_finite() && y.is_finite()) || y == 0. {
+            return Err(ColorError);
+        }
+    }
+    // Unscaled primary XYZ (Y = 1) as columns.
+    let p: [[f64; 3]; 3] =
+        std::array::from_fn(|row| primaries.map(|[x, y]| [x / y, 1., (1. - x - y) / y][row]));
+    let inv = inverse(p);
+    for row in inv {
+        finite(row)?;
+    }
+    // A primary with y < 0 (AP0 blue) gets a negative scale and luminance.
+    let scale = finite(mul(inv, white.xyz()))?;
+    Ok(p.map(|row| std::array::from_fn(|j| row[j] * scale[j])))
 }
 
 #[cfg(test)]
@@ -382,7 +456,7 @@ mod tests {
     fn relative_matrix_preserves_non_neutral_ramps_and_rejects_unusable_metadata() {
         let m = [[0.5, 0., 0.], [0., 0.25, 0.], [0., 0., 0.75]];
         let curves = [const { RgbCurve::Linear }; 3];
-        let white = WhitePoint::D65.xyz();
+        let white = WhitePoint::D65;
         let d = RgbDefinition::from_relative_xyz_matrix(m, curves.clone(), white).unwrap();
         assert_eq!(d.linear_to_xyz_d65_matrix(), m);
         assert_eq!(
@@ -415,14 +489,14 @@ mod tests {
             )
             .is_err()
         );
-        for reference in [
-            [1., 0., 1.],
-            [1., 2., 1.],
-            [-1., 1., 1.],
-            [f64::NAN, 1., 1.],
-        ] {
-            assert!(RgbDefinition::from_relative_xyz_matrix(m, curves.clone(), reference).is_err());
+        for reference in [[1., 0., 1.], [-1., 1., 1.], [f64::NAN, 1., 1.]] {
+            assert!(WhitePoint::from_xyz(reference).is_err());
         }
+        // Any positive Y is normalized.
+        assert_eq!(
+            WhitePoint::from_xyz([1., 2., 1.]).unwrap(),
+            WhitePoint::from_xyz([0.5, 1., 0.5]).unwrap()
+        );
     }
 
     #[test]

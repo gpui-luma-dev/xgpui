@@ -35,14 +35,43 @@ target.surface().paint(window, cx, bounds, radii); // in an element's paint phas
 | Linux (Vulkan) | opaque-fd external memory | exported timeline semaphore | none |
 | Windows (D3D12 engine, D3D11 compositor) | shared NT-handle textures | shared fence | none |
 
-Engines today: on Linux and Windows an engine uses wgpu, through feature `wgpu` and `WgpuSurfaceTarget`. Create its device with `WgpuSurfaceTarget::request_device`, which works on every platform (on Linux it also enables GPU-side handoff and a low-priority queue). On macOS a raw Metal engine can also present directly, using `SyncPoint::new` or the `unsafe SyncPoint::submitted`. The shared memory and signals are native to each platform, so adapters for raw Vulkan or D3D12 engines could be added later.
+Engines today: on Linux and Windows an engine uses wgpu, through feature `wgpu` and `WgpuSurfaceTarget`. Create its device with `WgpuSurfaceTarget::request_device`, or `request_device_with_limits` for more than wgpu's default limits; both work on every platform (on Linux they also enable GPU-side handoff and a low-priority queue). On macOS a raw Metal engine can also present directly, using `SyncPoint::new` or the `unsafe SyncPoint::submitted`. The shared memory and signals are native to each platform, so adapters for raw Vulkan or D3D12 engines could be added later.
 
 ## Guarantees
 - **Slots are immutable once published.** A presented slot is never rewritten while a retained scene or in-flight composition uses it. It returns to the ring afterwards, even if no further frames are drawn. Size the ring at 3 plus one for each additional window showing the surface: a window that isn't drawing, such as a minimized one, keeps its last frame in its retained scene, and that pins the slot until it draws again.
 - **Colour.** `Bgra8Srgb` works in every window. `Rgba16FloatLinearP3` is shown in wide gamut in a `WideGamutSdr` window and as a mapped sRGB preview elsewhere: `paint` chooses for each window, and `preview_content` / `content` choose explicitly. RGBA16F slots allow storage writes. Colour is verified against a CPU reference on all three platforms.
 - **A misbehaving engine can't stall composition.** The compositor waits on the GPU only for frames whose signal is known to be submitted. Every `WgpuSurfaceTarget` frame qualifies, and so does a macOS frame presented with the `unsafe SyncPoint::submitted`. Any other frame is shown only once its signal has been seen reached, and until then the last ready frame stays on screen. Not covered: submitted work that never finishes (a GPU hang), which ends with the driver's timeout and device-loss handling.
-- **Unsupported compositors.** A compositor that can't use the surface, for example because the engine is on a different GPU, fails the first preparation with `Unsupported`. The surface latches that reason, reported by `EngineSurface::unsupported()`, and offers no further frames.
+- **Unsupported compositors.** A compositor that can't use the surface, for example because the engine is on a different GPU, fails the first preparation with `Unsupported`. The surface latches that reason, reported by `EngineSurface::unsupported()`, and offers no further frames. See [Errors](#errors).
 - **Recovery.** `EngineSurface::invalidate()` on engine device loss: the last frame keeps showing, and a new surface on a new device recovers. Replacement of the compositor's own device re-imports slots. On Windows, D3D12 devices are singletons per adapter, so drop every object of the lost device (device, queue, resources, `WgpuSurfaceTarget`) before creating the replacement; `invalidate()` releases the surface's own D3D12 objects.
+
+## Errors
+
+Problems surface in two places, so check both:
+
+- **Creation.** `WgpuSurfaceTarget::new` returns an error immediately for an invalid `SurfaceDesc` (each side 1–16384 px, 2–8 slots, at most 512 MiB per ring), or for a device on the wrong wgpu backend (for example, not D3D12 on Windows). Nothing has been shown yet.
+- **First composition.** Whether the *compositor* can import the slots is known only when a window first composites the surface. If it can't, that preparation fails with `Unsupported`, and `EngineSurface::unsupported()` returns `Some` from then on. It returns `None` before the first composition and whenever composition succeeded. Once set it never clears. `acquire` and `present` still succeed, but no frame is shown, so stop rendering and report `reason()`. A new surface does not help; it needs a different engine device.
+
+`acquire` reports ring state separately: `AcquireError::WouldBlock` (retry after the next frame) and `AcquireError::Invalidated` (after `invalidate()`; create a new surface).
+
+## Resizing
+
+A surface's size is fixed at creation. To follow a resizable view:
+
+1. Keep painting the current surface. `paint` scales the slot to `bounds`, so the last frame stretches to the new size meanwhile.
+2. Debounce size changes, for example by about 100 ms after the last change, so a window drag doesn't create a surface per frame.
+3. Then create a new `WgpuSurfaceTarget` at the new physical size (`bounds` × the window's scale factor) on the same device, render its first frame, hand the new `EngineSurface` to the view, and drop the old target.
+
+Each surface holds its own ring of slots, so budget memory for both while they overlap.
+
+## Device limits
+
+`WgpuSurfaceTarget::request_device` requests wgpu's default limits: 2D textures up to 8192 px a side and storage buffer bindings up to 128 MiB. A `SurfaceDesc` may be up to 16384 px a side, but the engine can render into a slot only within its device's `max_texture_dimension_2d`. For large images, or engines with large buffers, use `request_device_with_limits`:
+
+```rust,ignore
+let (device, queue) = WgpuSurfaceTarget::request_device_with_limits(&adapter, adapter.limits())?;
+```
+
+Pass `adapter.limits()` for everything the GPU offers, or raise only the limits you need. It keeps the platform setup of `request_device`, so prefer it to calling `adapter.request_device` yourself.
 
 ## Pacing and presentation
 
@@ -97,7 +126,7 @@ Measured with 4 × 4K engines at a GPU-saturating load on an Intel Iris Xe: the 
 ## Known limits
 
 - **Tested hardware:** Apple M-series; Intel Iris Xe (Fedora 44 and Windows 11); Intel Arc 140T (Windows 11); AMD Radeon 780M (Linux). NVIDIA GPUs are untested.
-- **One GPU at a time.** The engine must run on the compositor's GPU; on a machine with two GPUs an engine on the other one is refused with `Unsupported`. Helping engines pick the compositor's GPU is not planned; contributions are welcome ([#253](https://github.com/gpui-luma-dev/xgpui/issues/253)).
+- **One GPU at a time.** The engine must run on the compositor's GPU; on a machine with two GPUs an engine on the other one is refused with `Unsupported`. Helping engines pick the compositor's GPU is not planned; contributions are welcome ([#253](https://github.com/gpui-luma-dev/xgpui/issues/253)). Creating the surface succeeds; the refusal comes at the first composition, as [`unsupported()`](#errors). The reason names the cause where the platform can tell: on Windows, `engine and compositor use different GPUs (engine adapter …, compositor adapter …)` with both adapter LUIDs; on Linux, `the compositor cannot import the engine's memory (different GPU or driver?)`.
 - **Colour:** Linux shows wide content as the sRGB preview until [#146](https://github.com/gpui-luma-dev/xgpui/issues/146).
 - **Engines:** wgpu on all three platforms and raw Metal on macOS; raw Vulkan and D3D12 engines have no adapter yet.
 

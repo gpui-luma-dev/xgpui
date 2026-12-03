@@ -303,3 +303,176 @@ fn metal_transfer_matches_oracle(name: &str, id: u32, oracle: &[(f32, f64, f64)]
         );
     }
 }
+
+/// A deliberately non-symmetric working → display matrix: AP1 → Display P3.
+fn ap1_to_p3() -> [[f64; 3]; 3] {
+    RgbDefinition::acescg()
+        .linear_to_linear_matrix(&RgbDefinition::linear_space(RgbSpace::DisplayP3))
+}
+
+const MATRIX_PIXELS: [[f64; 3]; 4] = [
+    [1., 0., 0.],
+    [0., 1., 0.],
+    [0.18, 0.5, 2.5],
+    [-0.25, 0.75, 0.1],
+];
+
+fn matrix_shader() -> String {
+    "struct Params { m: mat3x3<f32>, }\n\
+     @group(0) @binding(0) var<storage, read_write> output: array<vec4<f32>>;\n\
+     @group(0) @binding(1) var<uniform> params: Params;\n\
+     @group(0) @binding(2) var<storage, read> input: array<vec4<f32>>;\n\
+     @compute @workgroup_size(1) fn main(@builtin(global_invocation_id) id: vec3<u32>) {\n\
+         output[id.x] = vec4(params.m * input[id.x].xyz, 1.0);\n\
+     }"
+    .into()
+}
+
+#[test]
+fn packed_matrices_are_transposed_padded_columns() {
+    let m = [[1., 2., 3.], [4., 5., 6.], [7., 8., 9.]];
+    assert_eq!(
+        wgsl::mat3x3_from_row_major(m).unwrap(),
+        [[1., 4., 7., 0.], [2., 5., 8., 0.], [3., 6., 9., 0.]]
+    );
+    assert_eq!(
+        wgsl::mat3x3_from_row_major_flat(m).unwrap(),
+        [1., 4., 7., 0., 2., 5., 8., 0., 3., 6., 9., 0.]
+    );
+    for bad in [f64::NAN, f64::INFINITY, 1e300] {
+        let mut m = m;
+        m[1][2] = bad;
+        assert!(wgsl::mat3x3_from_row_major(m).is_err());
+    }
+    // WGSL `m * v` sums columns scaled by v's components; emulate it on the
+    // packed columns and compare with the f64 row-major product.
+    let m = ap1_to_p3();
+    let columns = wgsl::mat3x3_from_row_major(m).unwrap();
+    for v in MATRIX_PIXELS {
+        for row in 0..3 {
+            let gpu: f32 = (0..3).map(|c| columns[c][row] * v[c] as f32).sum();
+            let cpu: f64 = (0..3).map(|c| m[row][c] * v[c]).sum();
+            assert!((gpu as f64 - cpu).abs() < 1e-6, "{v:?} row {row}");
+        }
+    }
+}
+
+#[test]
+fn packed_matrices_match_the_wgsl_uniform_layout() {
+    let (module, _) = validated(&matrix_shader());
+    let mut layouter = naga::proc::Layouter::default();
+    layouter.update(module.to_ctx()).unwrap();
+    let (handle, _) = module
+        .types
+        .iter()
+        .find(|(_, ty)| matches!(ty.inner, naga::TypeInner::Matrix { .. }))
+        .expect("mat3x3 type");
+    assert_eq!(
+        layouter[handle].size as usize,
+        std::mem::size_of::<[[f32; 4]; 3]>()
+    );
+    assert_eq!(layouter[handle].alignment, naga::proc::Alignment::SIXTEEN);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn metal_applies_a_packed_matrix_like_the_cpu() {
+    use objc2_metal::*;
+    let m = ap1_to_p3();
+    let (module, info) = validated(&matrix_shader());
+    let mut options = naga::back::msl::Options::default();
+    let mut resources = naga::back::msl::EntryPointResources::default();
+    for binding in 0..3 {
+        resources.resources.insert(
+            naga::ResourceBinding { group: 0, binding },
+            naga::back::msl::BindTarget {
+                buffer: Some(binding as u8),
+                ..Default::default()
+            },
+        );
+    }
+    options.per_entry_point_map.insert("main".into(), resources);
+    let (msl, reflection) =
+        naga::back::msl::write_string(&module, &info, &options, &Default::default()).unwrap();
+    let device = MTLCreateSystemDefaultDevice().expect("Metal device");
+    let library = device
+        .newLibraryWithSource_options_error(
+            &objc2_foundation::NSString::from_str(&msl),
+            Some(&MTLCompileOptions::new()),
+        )
+        .unwrap();
+    let entry = reflection.entry_point_names[0].as_ref().unwrap();
+    let function = library
+        .newFunctionWithName(&objc2_foundation::NSString::from_str(entry))
+        .expect("Metal function missing");
+    let pipeline = device
+        .newComputePipelineStateWithFunction_error(&function)
+        .unwrap();
+    let buffer = |bytes: &[u8]| {
+        let buffer = device
+            .newBufferWithLength_options(bytes.len(), MTLResourceOptions::StorageModeShared)
+            .expect("Metal buffer");
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                bytes.as_ptr(),
+                buffer.contents().as_ptr() as *mut u8,
+                bytes.len(),
+            )
+        };
+        buffer
+    };
+    let to_bytes = |floats: &[f32]| {
+        floats
+            .iter()
+            .flat_map(|f| f.to_ne_bytes())
+            .collect::<Vec<_>>()
+    };
+    let uniform = buffer(&to_bytes(&wgsl::mat3x3_from_row_major_flat(m).unwrap()));
+    let pixels: Vec<f32> = MATRIX_PIXELS
+        .iter()
+        .flat_map(|p| [p[0] as f32, p[1] as f32, p[2] as f32, 0.])
+        .collect();
+    let input = buffer(&to_bytes(&pixels));
+    let output = buffer(&vec![0u8; MATRIX_PIXELS.len() * 16]);
+    let queue = device.newCommandQueue().expect("Metal queue");
+    let command = queue.commandBuffer().expect("Metal command buffer");
+    let encoder = command.computeCommandEncoder().expect("Metal encoder");
+    encoder.setComputePipelineState(&pipeline);
+    unsafe {
+        encoder.setBuffer_offset_atIndex(Some(&output), 0, 0);
+        encoder.setBuffer_offset_atIndex(Some(&uniform), 0, 1);
+        encoder.setBuffer_offset_atIndex(Some(&input), 0, 2);
+    }
+    encoder.dispatchThreads_threadsPerThreadgroup(
+        MTLSize {
+            width: MATRIX_PIXELS.len(),
+            height: 1,
+            depth: 1,
+        },
+        MTLSize {
+            width: 1,
+            height: 1,
+            depth: 1,
+        },
+    );
+    encoder.endEncoding();
+    command.commit();
+    command.waitUntilCompleted();
+    assert_eq!(command.status(), MTLCommandBufferStatus::Completed);
+    let actual = unsafe {
+        std::slice::from_raw_parts(
+            output.contents().as_ptr() as *const [f32; 4],
+            MATRIX_PIXELS.len(),
+        )
+    };
+    for (v, gpu) in MATRIX_PIXELS.iter().zip(actual) {
+        for row in 0..3 {
+            let cpu: f64 = (0..3).map(|c| m[row][c] * v[c]).sum();
+            assert!(
+                (gpu[row] as f64 - cpu).abs() <= 1e-6 * (1. + cpu.abs()),
+                "{v:?} row {row}: GPU {} vs CPU {cpu}",
+                gpu[row]
+            );
+        }
+    }
+}

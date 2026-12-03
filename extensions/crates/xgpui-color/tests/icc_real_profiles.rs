@@ -97,10 +97,10 @@ fn srgb2014_preserves_non_neutral_matrix_and_bounds_informational_tags() {
     assert!((actual[2] - xgpui_color::WhitePoint::D65.xyz()[2]).abs() > 1e-4);
     // Neutral analytic-space construction keeps its existing admission contract.
     assert!(
-        xgpui_color::RgbDefinition::new_with_xyz_white(
+        xgpui_color::RgbDefinition::new_with_white_point(
             profile.colorants(),
             profile.rgb_definition().curves().clone(),
-            profile.pcs_white()
+            xgpui_color::WhitePoint::from_xyz(profile.pcs_white()).unwrap()
         )
         .is_err()
     );
