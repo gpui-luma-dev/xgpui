@@ -94,6 +94,38 @@ assert!((Easing::EASE.eval(0.5) - 0.8024).abs() < 1e-4);
 # Ok::<(), xgpui_curve::CurveError>(())
 ```
 
+`to_lut_f32` samples the knot range and clamps to `[0, 1]`. For scene-referred
+values, sample a wider input range without clamping and continue the curve past
+its end knots along their tangents:
+
+```rust
+use xgpui_curve::func::{Extrapolation, FunctionalCurve, LutOptions};
+use xgpui_curve::geom::Point;
+
+// Black and white points dragged inward: the knots span 0.05..0.95.
+let curve = FunctionalCurve::monotone(&[Point::new(0.05, 0.), Point::new(0.5, 0.6), Point::new(0.95, 1.)])?;
+let mut lut = [0f32; 1024];
+curve.fill_lut_f32_with(&mut lut, LutOptions::unclamped((0., 4.)))?;
+assert!(lut[1023] > 1.); // highlights kept
+assert_eq!(lut[512], curve.eval_with(512. * 4. / 1023., Extrapolation::Linear) as f32);
+# Ok::<(), xgpui_curve::CurveError>(())
+```
+
+LUT entries are endpoint-inclusive: `lut[i] = f(lo + (hi - lo) * i / (n - 1))`.
+On the GPU, each entry is the centre of its texel, so look up `x` at
+`u = (0.5 + (n - 1) * (x - lo) / (hi - lo)) / n`:
+
+```wgsl
+fn lut_u(x: f32, lo: f32, hi: f32, n: f32) -> f32 {
+    return (0.5 + (n - 1.0) * (x - lo) / (hi - lo)) / n;
+}
+```
+
+Using `(x - lo) / (hi - lo)` directly is off by up to half a texel. Outside
+`[lo, hi]`, clamp-to-edge addressing holds the end entries.
+A Bézier end tangent that is vertical has no finite slope (`eval_derivative`
+returns 0 there), so linear extrapolation uses that end segment's secant.
+
 ## Geometry at a distance
 
 `MeasuredPath::geometry_at(s)` returns a `PathGeometry` with a `location`

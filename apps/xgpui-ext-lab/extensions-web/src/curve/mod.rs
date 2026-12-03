@@ -3,6 +3,7 @@
 //! plot series, functional curves, and shapes/strokes/fitting.
 use gpui::{prelude::*, *};
 
+mod aces_log;
 mod common;
 mod frames;
 mod func;
@@ -39,10 +40,12 @@ pub enum Panel {
     StrokePicking,
     /// Contour-aware tangent arrows and normal ticks.
     ContourFrames,
+    /// ACEScct and the ACES log2 shaper from xgpui-color.
+    AcesLog,
 }
 
 impl Panel {
-    const ALL: [Panel; 9] = [
+    const ALL: [Panel; 10] = [
         Panel::Mesh,
         Panel::Spine,
         Panel::Nodes,
@@ -52,6 +55,7 @@ impl Panel {
         Panel::Zeta,
         Panel::StrokePicking,
         Panel::ContourFrames,
+        Panel::AcesLog,
     ];
 
     /// Parse a `panel=` query value (the same names as the native `--panel`).
@@ -67,6 +71,7 @@ impl Panel {
             "zeta" => Panel::Zeta,
             "stroke-picking" => Panel::StrokePicking,
             "contour-frames" => Panel::ContourFrames,
+            "aces-log" => Panel::AcesLog,
             _ => return None,
         })
     }
@@ -82,11 +87,15 @@ impl Panel {
             Panel::Zeta => "Zeta mapping",
             Panel::StrokePicking => "Stroke picking",
             Panel::ContourFrames => "Contour frames",
+            Panel::AcesLog => "ACES log",
         }
     }
 
     fn about(self) -> &'static str {
         match self {
+            Panel::AcesLog => {
+                "ACEScct and the 48-nit log2 shaper from xgpui-color, as LUT inputs. Hover a plot to read encoded values and their round trip."
+            }
             Panel::ContourFrames => {
                 "Green arrows follow tangents. Gold ticks point along normals. Offsets and spacing are measured along the path in model units."
             }
@@ -130,6 +139,7 @@ pub struct CurveLab {
     zeta: zeta::ZetaPanel,
     stroke: stroke_pick::StrokePanel,
     frames: frames::FramesPanel,
+    aces_log: aces_log::AcesLogPanel,
 }
 
 impl CurveLab {
@@ -152,6 +162,7 @@ impl CurveLab {
             zeta: zeta::ZetaPanel::new(),
             stroke: stroke_pick::StrokePanel::default(),
             frames: frames::FramesPanel::default(),
+            aces_log: aces_log::AcesLogPanel::default(),
         }
     }
 }
@@ -170,6 +181,7 @@ impl Render for CurveLab {
             Panel::Zeta => zeta::render(self, window, cx),
             Panel::StrokePicking => stroke_pick::render(self, window, cx),
             Panel::ContourFrames => frames::render(self, cx),
+            Panel::AcesLog => aces_log::render(self, window, cx),
         };
         div()
             .id("curve-lab")
@@ -203,7 +215,11 @@ impl Render for CurveLab {
             .when(
                 !matches!(
                     panel,
-                    Panel::Series | Panel::Zeta | Panel::StrokePicking | Panel::ContourFrames
+                    Panel::Series
+                        | Panel::Zeta
+                        | Panel::StrokePicking
+                        | Panel::ContourFrames
+                        | Panel::AcesLog
                 ),
                 |el| {
                     el.child(

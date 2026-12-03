@@ -221,3 +221,216 @@ fn css_linear_resolves_inputs_like_the_spec() {
     assert_eq!(e.eval(1.5), 1.5);
     assert_eq!(e.eval(-0.5), -0.5);
 }
+
+fn tone_curves() -> Vec<FunctionalCurve> {
+    let knots = pts(&[(0.1, -0.2), (0.3, 0.6), (0.7, 0.65), (0.9, 1.3)]);
+    vec![
+        FunctionalCurve::monotone(&knots).unwrap(),
+        FunctionalCurve::linear(&knots).unwrap(),
+        FunctionalCurve::bezier(
+            &knots,
+            &[
+                (Point::new(0.15, 0.1), Point::new(0.2, 0.6)),
+                (Point::new(0.4, 0.6), Point::new(0.6, 0.7)),
+                (Point::new(0.8, 0.9), Point::new(0.85, 1.2)),
+            ],
+        )
+        .unwrap(),
+    ]
+}
+
+/// `fill_lut_f32` as it was before `LutOptions`: the oracle that the clamped
+/// behaviour is unchanged.
+fn clamped_lut_oracle(curve: &FunctionalCurve, n: usize) -> Vec<f32> {
+    let (lo, hi) = curve.domain();
+    (0..n)
+        .map(|i| {
+            let x = if n <= 1 {
+                lo
+            } else {
+                lo + (hi - lo) * i as f64 / (n - 1) as f64
+            };
+            let y = curve.eval(x);
+            if y.is_finite() {
+                y.clamp(0., 1.) as f32
+            } else {
+                0.
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn clamped_luts_are_unchanged() {
+    for curve in tone_curves() {
+        for n in [0, 1, 2, 5, 256] {
+            let expected = clamped_lut_oracle(&curve, n);
+            let mut lut = vec![f32::NAN; n];
+            curve.fill_lut_f32(&mut lut);
+            assert_eq!(lut, expected);
+            let mut with = vec![f32::NAN; n];
+            curve
+                .fill_lut_f32_with(&mut with, LutOptions::default())
+                .unwrap();
+            assert_eq!(with, expected);
+        }
+    }
+}
+
+#[test]
+fn unclamped_luts_match_eval_with() {
+    let (lo, hi, n) = (-0.5, 2., 64);
+    for curve in tone_curves() {
+        for extrapolation in [Extrapolation::Hold, Extrapolation::Linear] {
+            let mut lut = vec![0f32; n];
+            let options = LutOptions {
+                domain: Some((lo, hi)),
+                clamp: None,
+                extrapolation,
+            };
+            curve.fill_lut_f32_with(&mut lut, options).unwrap();
+            for (i, v) in lut.iter().enumerate() {
+                let x = lo + (hi - lo) * i as f64 / (n - 1) as f64;
+                assert_eq!(*v, curve.eval_with(x, extrapolation) as f32, "{i}");
+            }
+            // Highlights above 1 and values below 0 survive.
+            assert!(lut.iter().any(|v| *v > 1.) && lut.iter().any(|v| *v < 0.));
+        }
+    }
+    // A clamp range other than [0, 1] is honoured.
+    let curve = &tone_curves()[0];
+    let mut lut = [0f32; 32];
+    let options = LutOptions {
+        clamp: Some((-0.1, 1.1)),
+        ..LutOptions::unclamped((0., 1.))
+    };
+    curve.fill_lut_f32_with(&mut lut, options).unwrap();
+    assert!(lut.iter().all(|v| (-0.1..=1.1).contains(v)));
+    assert_eq!(lut[0], -0.1);
+    assert_eq!(lut[31], 1.1);
+}
+
+#[test]
+fn linear_extrapolation_continues_the_end_tangents() {
+    for curve in tone_curves() {
+        let (lo, hi) = curve.domain();
+        let (s0, s1) = curve.end_slopes();
+        // The extension is a line through the end value...
+        for d in [0.01, 0.5, 3.] {
+            let below = curve.eval_with(lo - d, Extrapolation::Linear);
+            let above = curve.eval_with(hi + d, Extrapolation::Linear);
+            assert!((below - (curve.eval(lo) - d * s0)).abs() < 1e-12);
+            assert!((above - (curve.eval(hi) + d * s1)).abs() < 1e-12);
+            assert_eq!(curve.eval_with(lo - d, Extrapolation::Hold), curve.eval(lo));
+            assert_eq!(curve.eval_with(hi + d, Extrapolation::Hold), curve.eval(hi));
+        }
+        // ...whose slope continues the curve's (C1 at both end knots).
+        let h = 1e-7;
+        let inside0 = (curve.eval(lo + h) - curve.eval(lo)) / h;
+        let inside1 = (curve.eval(hi) - curve.eval(hi - h)) / h;
+        assert!((inside0 - s0).abs() < 1e-4, "{inside0} {s0}");
+        assert!((inside1 - s1).abs() < 1e-4, "{inside1} {s1}");
+        // Inside the knots nothing changes.
+        for x in [lo, 0.5, hi] {
+            assert_eq!(curve.eval_with(x, Extrapolation::Linear), curve.eval(x));
+        }
+        assert_eq!(
+            curve.eval_with(f64::NAN, Extrapolation::Linear),
+            curve.eval(lo)
+        );
+    }
+}
+
+#[test]
+fn vertical_bezier_end_tangents_fall_back_to_the_secant() {
+    let knots = pts(&[(0., 0.2), (1., 0.8)]);
+    let secant = (0.8 - 0.2) / 1.;
+    let close = |(a, b): (f64, f64)| (a - secant).abs() < 1e-12 && (b - secant).abs() < 1e-12;
+    // Both handles straight up/down from their knots: vertical end tangents.
+    let vertical =
+        FunctionalCurve::bezier(&knots, &[(Point::new(0., 0.6), Point::new(1., 0.4))]).unwrap();
+    assert_eq!(
+        vertical.eval_derivative(0.),
+        0.,
+        "the documented derivative fallback"
+    );
+    assert!(close(vertical.end_slopes()));
+    assert!((vertical.eval_with(2., Extrapolation::Linear) - (0.8 + secant)).abs() < 1e-12);
+    // Handles pushed outside the segment are clamped to vertical too.
+    let clamped =
+        FunctionalCurve::bezier(&knots, &[(Point::new(-3., 0.6), Point::new(4., 0.4))]).unwrap();
+    assert!(close(clamped.end_slopes()));
+    // A zero-length handle defers to the next control point's direction.
+    let collapsed =
+        FunctionalCurve::bezier(&knots, &[(Point::new(0., 0.2), Point::new(0.5, 0.7))]).unwrap();
+    assert!((collapsed.end_slopes().0 - 1.).abs() < 1e-12);
+    // Both handles collapsed onto the ends: the curve is the chord.
+    let chord =
+        FunctionalCurve::bezier(&knots, &[(Point::new(0., 0.2), Point::new(1., 0.8))]).unwrap();
+    assert!(close(chord.end_slopes()));
+}
+
+#[test]
+fn lut_options_are_validated() {
+    let curve = &tone_curves()[0];
+    let mut lut = [0f32; 4];
+    for domain in [(f64::NAN, 1.), (0., f64::INFINITY), (1., 0.)] {
+        let options = LutOptions::unclamped(domain);
+        assert!(
+            curve.fill_lut_f32_with(&mut lut, options).is_err(),
+            "{domain:?}"
+        );
+    }
+    for clamp in [(1., 0.), (f32::NAN, 1.), (0., f32::INFINITY)] {
+        let options = LutOptions {
+            clamp: Some(clamp),
+            ..LutOptions::default()
+        };
+        assert!(
+            curve.fill_lut_f32_with(&mut lut, options).is_err(),
+            "{clamp:?}"
+        );
+    }
+    // A degenerate domain samples one point.
+    curve
+        .fill_lut_f32_with(&mut lut, LutOptions::unclamped((0.5, 0.5)))
+        .unwrap();
+    assert!(lut.iter().all(|v| *v == curve.eval(0.5) as f32));
+    // Unclamped values beyond f32 saturate instead of becoming infinite.
+    let steep = FunctionalCurve::linear(&pts(&[(0., 0.), (1., 1e300)])).unwrap();
+    steep
+        .fill_lut_f32_with(&mut lut, LutOptions::unclamped((0., 1.)))
+        .unwrap();
+    assert_eq!(lut[3], f32::MAX);
+}
+
+/// A linearly filtered, clamp-to-edge 1D texture lookup.
+fn texture_sample(lut: &[f32], u: f64) -> f64 {
+    let n = lut.len() as f64;
+    let p = (u * n - 0.5).clamp(0., n - 1.);
+    let i = (p.floor() as usize).min(lut.len() - 2);
+    let t = p - i as f64;
+    lut[i] as f64 * (1. - t) + lut[i + 1] as f64 * t
+}
+
+#[test]
+fn the_documented_texel_mapping_hits_every_entry() {
+    let curve = &tone_curves()[0];
+    let (lo, hi, n) = (0., 1.5, 33);
+    let mut lut = vec![0f32; n];
+    curve
+        .fill_lut_f32_with(&mut lut, LutOptions::unclamped((lo, hi)))
+        .unwrap();
+    let texel = |x: f64| (0.5 + (n - 1) as f64 * (x - lo) / (hi - lo)) / n as f64;
+    for (i, v) in lut.iter().enumerate() {
+        let x = lo + (hi - lo) * i as f64 / (n - 1) as f64;
+        assert!(
+            (texture_sample(&lut, texel(x)) - *v as f64).abs() < 1e-6,
+            "{i}"
+        );
+    }
+    // The naive mapping u = (x - lo) / (hi - lo) misses inside the range.
+    let x = lo + 0.25 * (hi - lo);
+    let miss = texture_sample(&lut, 0.25) - texture_sample(&lut, texel(x));
+    assert!(miss.abs() > 1e-4, "{miss}");
+}

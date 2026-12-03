@@ -126,7 +126,9 @@ final output association. These APIs describe color math; they do not draw a
 GPUI element or enable wide-gamut window presentation.</p>
 <p><code>WGSL_COLOR_MATH</code> supplies resource-free, prefixed f32 helpers for conversions,
 mapping and interpolation. Host code must validate input ranges and IDs. The
-crate README documents IDs, tolerances, hue handling and bounded search behavior.</p>
+crate README documents IDs, tolerances, hue handling and bounded search behavior.
+Chroma reduction (policy 1) costs about 20–23 conversions, at most 64, for each
+out-of-gamut pixel; in-gamut pixels and clipping cost one bounds check.</p>
 <h2 id="custom-rgb-definitions">Custom RGB definitions</h2>
 <p>Use <code>RgbDefinition</code> for caller-supplied primaries, transfer curves and a reference white. Neutral-space constructors validate a neutral ramp; <code>from_relative_xyz_matrix</code> preserves an explicit relative XYZ matrix whose column sum can differ from its declared reference white. Conversion adapts that reference white to D65 once. The <a href="icc-profiles.html">ICC guide</a> explains the supported profile path.</p>
 <h2 id="white-points-aces-matrix-export">White points, ACES and matrix export</h2>
@@ -196,6 +198,15 @@ negative channels, alpha, nested cached captures, blur, grayscale and mixed P3 /
 Rec.2020 blending. macOS wgpu tests verify sRGB previews and rejection of native
 wide output. HLSL translation is checked separately; Windows/Linux native runtime
 is unverified. Tiled FP16 canvas pages remain P3. Supplied RGB matrix/TRC profiles are supported by the optional <a href="icc-profiles.html">ICC adapter</a>; automatic file metadata inference is separate.</p>
+<h2 id="aces-log-encodings">ACES log encodings</h2>
+<p>The <code>log</code> module has <a target="_blank" rel="noopener noreferrer" href="https://en.wikipedia.org/wiki/Academy_Color_Encoding_System">ACEScct ↗</a> (<code>acescct_encode</code>, <code>acescct_decode</code>) and the ACES log2 shaper (<code>Log2Shaper</code>, with the 48-nit preset <code>ACES_48_NITS</code>: 0.18 middle grey, ±6.5 stops). They follow the ACES reference CTL and the OpenColorIO ACES configs. Use them to grade in ACEScct, or to fit a scene-linear HDR range into the 0–1 input of a LUT.</p>
+<pre><code class="language-rust">use xgpui_color::log::{Log2Shaper, acescct_decode, acescct_encode};
+
+let code = acescct_encode(0.18); // ≈ 0.4135884
+assert!((acescct_decode(code) - 0.18).abs() &lt; 1e-15);
+assert_eq!(Log2Shaper::ACES_48_NITS.encode(0.18), 0.5);</code></pre>
+<p>ACEScct's straight toe continues below zero, so negative values survive and decode exactly; neither direction clamps. The shaper clamps zero, negatives and values below its minimum exposure to 0, but not values above 1. Both ACEScct segments are evaluated relative to the 2⁻⁷ break, so they meet exactly and stay monotonic in f32 as well as f64. The published decimals, used as written, are a few f32 ulp apart there.</p>
+<p><code>WGSL_COLOR_MATH</code> has the same functions (<code>acescct_encode</code>, <code>acescct_decode</code>, <code>log2_shaper_encode</code>, <code>log2_shaper_decode</code>). A wgpu test runs them on the GPU and compares them with the f64 CPU results to 2e-6 relative. The curve lab's <code>aces-log</code> view plots both encodings over exposure and around zero.</p>
 <h2 id="color-temperature-and-duv">Color temperature and Duv</h2>
 <p>The <code>cct</code> module converts between CIE 1931 xy and <a target="_blank" rel="noopener noreferrer" href="https://en.wikipedia.org/wiki/Color_temperature#Correlated_color_temperature">correlated color temperature ↗</a> plus Duv, the signed distance from the Planckian locus in CIE 1960 uv (positive is greener). <code>Cct::new(kelvin, duv)</code> covers 1000–25000 K and |Duv| ≤ 0.05; <code>to_xy</code>, <code>from_xy</code>, <code>white_point</code> and <code>WhitePoint::cct</code> convert in both directions. <code>daylight_xy</code> is the separate CIE daylight locus, defined only from 4000 K to 25000 K.</p>
 <pre><code class="language-rust">use xgpui_color::{BradfordAdaptation, WhitePoint};

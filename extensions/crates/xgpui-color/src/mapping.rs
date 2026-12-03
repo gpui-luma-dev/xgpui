@@ -9,6 +9,8 @@ pub enum GamutMapping {
     Clip,
     /// Reduce OkLCh chroma at fixed lightness/hue using a bounded binary search.
     /// Lightness <=0 becomes black; >=1 becomes white. This is not CSS MINDE.
+    /// Out-of-gamut values cost about log2(chroma / 1e-7) conversions (20–23
+    /// typically, at most 64); in-gamut values return after one bounds check.
     ReduceChroma,
 }
 impl LinearRgb {
