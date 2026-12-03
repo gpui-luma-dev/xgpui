@@ -51,11 +51,25 @@ regression, put the probe in `apps/xgpui-ext-lab/tests/` and register it in
 `labs.toml`.
 
 Report what ran, which platforms CI covered, and what remains unverified. Rely
-on CI for Windows and Linux branch validation. The maintainer does manual
-Windows and Linux testing after changes reach `main`. Do not ask the maintainer
-to test PRs or branches on those platforms, or create or suggest
-`.remote-test.sh` or other remote-run scripts. Agents can reproduce and fix
-bugs on an available Windows or Linux machine.
+on CI for branch validation. Agents can reproduce and fix bugs on an available
+Windows, Linux or macOS machine.
+
+End every PR description with a `## How to test` section that the maintainer
+can paste on any of Windows, Linux or macOS. Each has Bash and Git (Git for
+Windows Bash on Windows). Give one `bash` command, run from the repository
+root, that:
+
+1. fetches `origin` and detaches at `origin/<PR head branch>`,
+2. runs the focused tests for the changed crates,
+3. opens each changed lab view with `just <lab> <view>`, one after another
+   (closing one opens the next), and
+4. ends with `; git switch -` so it returns to the previous branch even if a
+   step fails.
+
+Follow it with a checklist of what to look for in each view, and note any step
+that only applies on some platforms. Omit the lab steps when nothing visible
+changed. Keep the section in the PR description, never in a script file, and
+update it when later commits change what to test.
 
 ## Core GPUI public API review
 
