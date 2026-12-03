@@ -280,7 +280,7 @@ views = [
   { name = "spine", title = "Spine inspector (GPU field)", args = ["--panel", "spine"] },
   { name = "nodes", title = "Node editor", args = ["--panel", "nodes"] },
   { name = "series", title = "Series curve gallery", args = ["--panel", "series"] },
-  { name = "functions", title = "Tone curves and easing", args = ["--panel", "functions"] },
+  { name = "functions", title = "Tone curves, unclamped LUTs and easing", args = ["--panel", "functions"] },
   { name = "shapes", title = "Squircles, arcs and strokes", args = ["--panel", "shapes"] },
 ]
 

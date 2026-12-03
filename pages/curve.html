@@ -134,6 +134,8 @@ let steps = Easing::steps(4, StepPosition::JumpEnd)?;
 let overshoot = Easing::cubic_bezier(0.5, -0.5, 0.5, 1.5)?;
 </code></pre>
 <p><code>FunctionalCurve</code> holds y = f(x) over strictly increasing knots, as PCHIP (no overshoot), linear, or Bézier segments whose handle x is clamped so every x has one y. <code>Easing</code> follows CSS Easing Level 2, including extrapolation outside 0..1 and <code>linear()</code> stops with missing inputs.</p>
+<p>For scene-referred values, <code>fill_lut_f32_with(&amp;mut lut, LutOptions::unclamped((0., 4.)))</code> samples an explicit input range without clamping, and <code>Extrapolation::Linear</code> continues the curve past its end knots along their tangents (a vertical Bézier end tangent uses its segment's secant). <code>eval_with</code> evaluates the same function on the CPU. The default <code>LutOptions</code> reproduce <code>to_lut_f32</code>.</p>
+<p>LUT entries are endpoint-inclusive, <code>lut[i] = f(lo + (hi - lo) * i / (n - 1))</code>, so on the GPU each entry sits at its texel centre: look up <code>x</code> at <code>u = (0.5 + (n - 1) * (x - lo) / (hi - lo)) / n</code>. Using <code>(x - lo) / (hi - lo)</code> is off by up to half a texel.</p>
 <h2 id="shapes-strokes-fitting">Shapes, strokes and freehand fitting</h2>
 <pre><code class="language-rust">use xgpui_curve::fit::{FitOptions, fit_cubic_path};
 use xgpui_curve::geom::{Point, Rect};
