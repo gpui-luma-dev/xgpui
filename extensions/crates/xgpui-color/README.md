@@ -100,7 +100,8 @@ imaginary blues can map all the way to the neutral.
 
 ## Gamut mapping and gradients
 
-`LinearRgb::map_gamut` explicitly chooses clipping or chroma reduction.
+`LinearRgb::map_gamut` explicitly chooses a policy: `Clip`, `ReduceChroma`, or
+`CssLocalMinde`, the CSS Color 4 algorithm browsers use for CSS colors.
 `LinearGradient` samples two stops in linear RGB, OkLab or OkLCh, with explicit
 hue interpolation. Map the sampled color before associating alpha for output.
 
@@ -122,8 +123,15 @@ let output = midpoint
 # Ok::<(), xgpui_color::ColorError>(())
 ```
 
-This is a deterministic mapping policy, not ICC relative colorimetric or CSS
-local MINDE. Invalid or nonfinite values return `ColorError`.
+Neither chroma policy is an ICC rendering intent. Invalid or nonfinite values
+return `ColorError`.
+
+`CssLocalMinde` follows CSS Color 4 §14.2.2: it also searches OkLCh chroma at
+fixed lightness and hue, but returns the first clipped color within deltaEOK 0.02
+(a just-noticeable difference) of the reduced one. Results keep more chroma than
+`ReduceChroma`, at the cost of small hue and lightness shifts. Use it where
+results should match browsers and CSS tooling, such as UI colors. It is CPU-only;
+the WGSL `gamut_map` offers clipping and `ReduceChroma`.
 
 **Cost.** `Clip`, and any value already in gamut, costs one bounds check.
 `ReduceChroma` on an out-of-gamut value runs a binary search on chroma down to an
@@ -132,6 +140,34 @@ absolute width of 1e-7: about log2(C / 1e-7) steps, so 20–23 for OkLCh chroma
 (two 3×3 matrices and a cube). The WGSL `gamut_map` uses the same search, so in a
 shader the cost scales with the share of out-of-gamut pixels; a frame of mostly
 saturated wide-gamut content costs roughly twenty conversions per pixel.
+`CssLocalMinde` stops at a chroma width of 1e-4, about 12 steps; each step adds
+an RGB → OkLab conversion for the deltaEOK test.
+
+## HSL and HSV
+
+`EncodedRgb::to_hsl` and `to_hsv` give the cylindrical forms of encoded RGB in
+any `RgbSpace`, and `Hsl::to_rgb` and `Hsv::to_rgb` invert them. HSL follows the
+CSS Color 4 sample code. Neither clips: a color outside the RGB cube has
+saturation above 1, or lightness outside 0..1, and converts back exactly.
+
+```rust
+use xgpui_color::{EncodedRgb, Hsl, RgbSpace};
+
+let green = Hsl::new(RgbSpace::Srgb, 120., 1., 0.25)?.to_rgb()?;
+assert_eq!(green.components(), [0., 0.5, 0.]);
+// Display P3 red in sRGB coordinates: saturation above 100%.
+let p3_red = EncodedRgb::new(RgbSpace::Srgb, [1.0931, -0.2267, -0.1501])?;
+assert!(p3_red.to_hsl()?.components()[1] > 1.);
+# Ok::<(), xgpui_color::ColorError>(())
+```
+
+Hue is powerless at saturation 0. Converting a gray from RGB gives hue 0, while
+`Hsl::new` and `Hsv::new` keep the hue they are given, so an editor can carry its
+hue across grays. HSL saturation is never negative: like CSS, a negative result
+becomes positive with the hue turned half a turn. HSV is derived from HSL, so it
+inverts wherever HSL does; its saturation is negative only for colors brighter
+than white (HSL lightness above 1). At HSL lightness exactly 0 or 1, an
+out-of-cube color keeps only its lightness, as in CSS.
 
 ## CIELAB and LCh
 

@@ -11,6 +11,8 @@ pub mod cct;
 mod cie1931;
 mod cielab;
 pub use cielab::{Lab, Lch};
+mod cylindrical;
+pub use cylindrical::{Hsl, Hsv};
 #[cfg(feature = "icc")]
 pub mod icc;
 pub use adaptation::{BradfordAdaptation, WhitePoint};
