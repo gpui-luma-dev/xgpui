@@ -311,6 +311,7 @@ views = [
   { name = "uv", title = "CIE u-prime/v-prime", args = ["--uv"] },
   { name = "photo", title = "Italy photo comparison", args = ["--photo"] },
   { name = "flowers", title = "Flowers ProPhoto RGB comparison", args = ["--flowers"] },
+  { name = "white-balance", title = "White balance: CCT, Duv and the ACES gamuts", args = ["--white-balance"] },
 ]
 
 [[lab.task]]

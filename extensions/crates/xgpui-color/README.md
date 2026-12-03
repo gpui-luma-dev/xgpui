@@ -332,6 +332,58 @@ let uniform: [[f32; 4]; 3] = wgsl::mat3x3_from_row_major(to_display)?;
 # Ok::<(), xgpui_color::ColorError>(())
 ```
 
+## Color temperature and Duv
+
+The `cct` module converts between CIE 1931 xy and correlated color temperature
+(CCT) plus Duv, the signed distance from the Planckian locus in CIE 1960 uv.
+Positive Duv is greener and negative Duv is pinker. A photo editor's Tint slider
+is usually a scaled −Duv.
+
+```rust
+use xgpui_color::{BradfordAdaptation, WhitePoint};
+use xgpui_color::cct::{Cct, daylight_xy};
+
+// White balance: adapt from a 3200 K, slightly magenta light to D65.
+let light = Cct::new(3200., -0.003)?.white_point()?;
+let to_d65 = BradfordAdaptation::new(light, WhitePoint::D65);
+// Measure a white: D65 is about 6504 K, Duv +0.0032.
+let d65 = WhitePoint::D65.cct()?;
+assert!((d65.kelvin() - 6504.).abs() < 1.);
+// The CIE daylight locus is separate, and only exists from 4000 K.
+assert!(daylight_xy(3200.).is_err());
+# let _ = (to_d65, daylight_xy(5003.)?);
+# Ok::<(), xgpui_color::ColorError>(())
+```
+
+- **Range.** `Cct` covers 1000–25000 K and |Duv| ≤ 0.05, the range Ohno (2013)
+  validates. `Cct::new` and `Cct::from_xy` reject anything outside it.
+- **Locus.** The Planckian locus integrates Planck's law (c2 = 1.4388e-2 m·K,
+  CIE 015) against the CIE 1931 2° observer from 360 to 780 nm at 1 nm.
+- **`to_xy`** follows Ohno (2013) and ANSI C78.377: it offsets along the locus
+  normal. It uses the analytic derivative where colour-science takes a 0.01 K
+  finite difference.
+- **`from_xy`** finds the nearest locus point exactly, by bisecting where the
+  offset is normal to the locus. It isn't Ohno's table cascade, so it inverts
+  `to_xy` to rounding error.
+- **Imaginary whites.** At low temperatures, a positive Duv can leave the
+  spectral locus. Such a point has a CCT but no `WhitePoint`.
+
+`tests/cct_numeric.rs` compares against colour-science 0.4.7 fixtures in
+`tests/reference/cct.rs`:
+
+| Check | Agreement |
+| --- | --- |
+| Planckian uv | 5e-16 |
+| CCT/Duv → xy | 1e-7 in uv, the size of colour-science's finite-difference normal |
+| xy → CCT/Duv, against colour-science's Ohno 2013 cascade | 3e-6 relative CCT and 5e-8 Duv |
+| CIE daylight locus | 1e-15 |
+| `from_xy(to_xy(…))` round trip | 2e-13 relative CCT |
+
+`scripts/generate_cct_references.py` regenerates the fixtures and the
+colour-matching table in `src/cie1931.rs`. Run it with `--check` to verify them.
+The color lab's `white-balance` view (`just color white-balance`) plots both loci
+with the AP0 and AP1 gamuts.
+
 ## Sampled and parametric decoding
 
 `SampledCurve::new(Vec<u16>)` accepts 2–65,536 nondecreasing samples. Decoding

@@ -207,6 +207,21 @@ assert!((acescct_decode(code) - 0.18).abs() &lt; 1e-15);
 assert_eq!(Log2Shaper::ACES_48_NITS.encode(0.18), 0.5);</code></pre>
 <p>ACEScct's straight toe continues below zero, so negative values survive and decode exactly; neither direction clamps. The shaper clamps zero, negatives and values below its minimum exposure to 0, but not values above 1. Both ACEScct segments are evaluated relative to the 2⁻⁷ break, so they meet exactly and stay monotonic in f32 as well as f64. The published decimals, used as written, are a few f32 ulp apart there.</p>
 <p><code>WGSL_COLOR_MATH</code> has the same functions (<code>acescct_encode</code>, <code>acescct_decode</code>, <code>log2_shaper_encode</code>, <code>log2_shaper_decode</code>). A wgpu test runs them on the GPU and compares them with the f64 CPU results to 2e-6 relative. The curve lab's <code>aces-log</code> view plots both encodings over exposure and around zero.</p>
+<h2 id="color-temperature-and-duv">Color temperature and Duv</h2>
+<p>The <code>cct</code> module converts between CIE 1931 xy and <a target="_blank" rel="noopener noreferrer" href="https://en.wikipedia.org/wiki/Color_temperature#Correlated_color_temperature">correlated color temperature ↗</a> plus Duv, the signed distance from the Planckian locus in CIE 1960 uv (positive is greener). <code>Cct::new(kelvin, duv)</code> covers 1000–25000 K and |Duv| ≤ 0.05; <code>to_xy</code>, <code>from_xy</code>, <code>white_point</code> and <code>WhitePoint::cct</code> convert in both directions. <code>daylight_xy</code> is the separate CIE daylight locus, defined only from 4000 K to 25000 K.</p>
+<pre><code class="language-rust">use xgpui_color::{BradfordAdaptation, WhitePoint};
+use xgpui_color::cct::Cct;
+
+let light = Cct::new(3200., -0.003)?.white_point()?;
+let to_d65 = BradfordAdaptation::new(light, WhitePoint::D65);</code></pre>
+<p>The locus integrates Planck's law against the CIE 1931 2° observer (360–780 nm at 1 nm), and the conventions follow Ohno (2013), as colour-science does. <code>from_xy</code> finds the nearest locus point exactly rather than with Ohno's table search. Against colour-science 0.4.7 fixtures:</p>
+<ul>
+<li>Planckian uv agrees to 5e-16.</li>
+<li>CCT/Duv → xy agrees to 1e-7. colour-science takes the locus normal from a finite difference.</li>
+<li>xy → CCT/Duv agrees to 3e-6 relative CCT.</li>
+<li><code>from_xy</code> inverts <code>to_xy</code> to rounding error.</li>
+</ul>
+<p>The color lab's <code>white-balance</code> view plots both loci with the ACES AP0 and AP1 gamuts.</p>
 <h2 id="dependency-boundaries">Dependency boundaries</h2>
 <ul>
 <li><code>xgpui-color</code>: standalone CPU math and WGSL source, zero runtime dependencies by default; optional <code>icc</code> parsing uses moxcms.</li>
