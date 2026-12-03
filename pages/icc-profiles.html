@@ -68,6 +68,11 @@ round trip is within 1/65536 rather than bit-identical. ICC curves cover 0–1, 
 signed sRGB and gamma extensions are not written. The colorants match the
 published ICC sRGB v4 and Apple Display P3 profiles to 4.6e-5. The color lab's
 white-balance tab exports profiles at a space's own white or at a picked one.</p>
+<p><code>RgbDefinition</code> keeps only D65-relative colorants, so <code>chad</code>
+always records the D65 to D50 adaptation, even for a space defined at another white
+(ACEScg, ProPhoto, a picked white). Relative colorimetric and perceptual transforms
+are exact; an absolute colorimetric CMM that undoes <code>chad</code> sees D65 as the
+unadapted white.</p>
 <h2 id="supported-subset">Supported subset</h2>
 <table><thead><tr><th>Item</th><th>Current contract</th></tr></thead><tbody>
 <tr><td>Profiles</td><td>ICC v2/v4 RGB input/display matrix/TRC, XYZ PCS with standard encoded D50 header illuminant</td></tr>

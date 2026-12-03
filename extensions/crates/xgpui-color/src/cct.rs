@@ -13,6 +13,8 @@
 //!   colour-science's finite difference differs by up to about 1e-7 in uv.
 //! - [`Cct::from_xy`] finds the nearest locus point exactly, rather than with
 //!   Ohno's table search, so it inverts [`Cct::to_xy`] to rounding error.
+//!   That costs about 300 locus evaluations of 421 wavelengths each: call it
+//!   per interaction (an eyedropper, a slider), not per pixel.
 //!
 //! [`daylight_xy`] is the separate CIE daylight (D-series) locus, defined from
 //! 4000 K to 25000 K; D65 is daylight at about 6504 K.

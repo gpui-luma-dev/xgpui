@@ -1,0 +1,61 @@
+name: Color and curve math (#534)
+
+# Runs the xgpui-color tests (default features and `icc`) and the xgpui-curve
+# tests without the gpui feature on Linux and macOS. Windows runs them through
+# `just test` locally. None of these need system libraries, so there is no
+# apt step. The WGSL readback test in xgpui-color/tests/log_shapers.rs runs on
+# macOS (Metal) and prints "skipped: no wgpu adapter" on a Linux runner with
+# no Vulkan driver.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/color-curve.yml'
+      - 'extensions/crates/xgpui-color/**'
+      - 'extensions/crates/xgpui-curve/**'
+      - 'Cargo.lock'
+      - 'rust-toolchain*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: color-curve-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  RUST_BACKTRACE: '1'
+
+jobs:
+  tests:
+    name: Color and curve tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: color-curve-${{ matrix.os }}-v1
+      - name: Record toolchain
+        run: rustc --version && cargo --version
+      - name: xgpui-color, default features
+        run: cargo test --locked -p xgpui-color -- --nocapture
+      - name: xgpui-color with icc
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p xgpui-color --features icc
+      - name: xgpui-curve without gpui
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p xgpui-curve --no-default-features --features measure,series,func,mesh,spine,node,shape,stroke,fit,svg-path

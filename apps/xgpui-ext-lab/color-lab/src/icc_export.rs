@@ -36,14 +36,14 @@ impl ExportSpace {
     fn curve(self) -> RgbCurve {
         match self {
             Self::Srgb | Self::DisplayP3 => RgbCurve::Srgb,
-            // BT.709/BT.2020 inverse OETF.
+            // BT.2020 inverse OETF, with the 12-bit constants RgbSpace::Rec2020 uses.
             Self::Rec2020 => RgbCurve::Parametric(
                 ParametricCurve::new([
                     1. / 0.45,
-                    1. / 1.099,
-                    0.099 / 1.099,
+                    1. / 1.09929682680944,
+                    0.09929682680944 / 1.09929682680944,
                     1. / 4.5,
-                    0.081,
+                    0.018053968510807 * 4.5,
                     0.,
                     0.,
                 ])

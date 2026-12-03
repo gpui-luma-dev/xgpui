@@ -211,6 +211,39 @@ fn white_points_validate_and_round_trip() {
     }
 }
 
+/// Whites at the edge of positive cone responses still give finite
+/// adaptation matrices in both directions.
+#[test]
+fn boundary_whites_give_finite_matrices() {
+    // Step X across the zero of the second (rho) cone response at Y = Z = 1,
+    // and Z across the zero of the first at X = 1e-300.
+    let mut boundary = Vec::new();
+    let x0: f64 = (1.7135 + 0.0367) / 0.7502;
+    let z0: f64 = (0.8951e-300 + 0.2664) / 0.1614;
+    for k in -64i64..64 {
+        let x = f64::from_bits(x0.to_bits().wrapping_add_signed(k));
+        let z = f64::from_bits(z0.to_bits().wrapping_add_signed(k));
+        boundary.extend(WhitePoint::from_xyz([x, 1., 1.]));
+        boundary.extend(WhitePoint::from_xyz([1e-300, 1., z]));
+    }
+    assert!(boundary.len() > 64, "expected whites on the valid side");
+    for white in boundary {
+        for adaptation in [
+            BradfordAdaptation::new(white, WhitePoint::D65),
+            BradfordAdaptation::new(WhitePoint::D65, white),
+        ] {
+            assert!(
+                adaptation
+                    .matrix()
+                    .as_flattened()
+                    .iter()
+                    .all(|v| v.is_finite()),
+                "{white:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn custom_whites_adapt_like_named_ones() {
     // D50 given as xy behaves exactly like the named constant.

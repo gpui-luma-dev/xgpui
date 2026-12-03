@@ -124,8 +124,8 @@ linear RGB/OkLab/OkLCh interpolation, alpha-aware components and four hue paths.
 Sampling does not map gamut automatically. Map the interpolated result before
 final output association. These APIs describe color math; they do not draw a
 GPUI element or enable wide-gamut window presentation.</p>
-<p><code>WGSL_COLOR_MATH</code> supplies resource-free, prefixed f32 helpers for conversions,
-mapping and interpolation. Host code must validate input ranges and IDs. The
+<p><code>WGSL_COLOR_MATH</code> supplies resource-free f32 helpers: <code>gamut_</code>-prefixed conversion,
+mapping and interpolation, and the <code>acescct_*</code> and <code>log2_shaper_*</code> log encodings. Host code must validate input ranges and IDs. The
 crate README documents IDs, tolerances, hue handling and bounded search behavior.
 Chroma reduction (policy 1) costs about 20–23 conversions, at most 64, for each
 out-of-gamut pixel; in-gamut pixels and clipping cost one bounds check.</p>
@@ -214,7 +214,7 @@ use xgpui_color::cct::Cct;
 
 let light = Cct::new(3200., -0.003)?.white_point()?;
 let to_d65 = BradfordAdaptation::new(light, WhitePoint::D65);</code></pre>
-<p>The locus integrates Planck's law against the CIE 1931 2° observer (360–780 nm at 1 nm), and the conventions follow Ohno (2013), as colour-science does. <code>from_xy</code> finds the nearest locus point exactly rather than with Ohno's table search. Against colour-science 0.4.7 fixtures:</p>
+<p>The locus integrates Planck's law against the CIE 1931 2° observer (360–780 nm at 1 nm), and the conventions follow Ohno (2013), as colour-science does. <code>from_xy</code> finds the nearest locus point exactly rather than with Ohno's table search; that takes about 300 locus evaluations, so use it per interaction, not per pixel. Against colour-science 0.4.7 fixtures:</p>
 <ul>
 <li>Planckian uv agrees to 5e-16.</li>
 <li>CCT/Duv → xy agrees to 1e-7. colour-science takes the locus normal from a finite difference.</li>

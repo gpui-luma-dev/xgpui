@@ -26,15 +26,16 @@ fn named(space: RgbSpace, curve: RgbCurve) -> RgbDefinition {
     .unwrap()
 }
 
-/// BT.709/BT.2020 inverse OETF as `para` function 3.
+/// BT.2020 inverse OETF as `para` function 3, with the 12-bit constants
+/// `RgbSpace::Rec2020` uses.
 fn bt709_curve() -> RgbCurve {
     RgbCurve::Parametric(
         ParametricCurve::new([
             1. / 0.45,
-            1. / 1.099,
-            0.099 / 1.099,
+            1. / 1.09929682680944,
+            0.09929682680944 / 1.09929682680944,
             1. / 4.5,
-            0.081,
+            0.018053968510807 * 4.5,
             0.,
             0.,
         ])
@@ -410,12 +411,17 @@ fn profiles_match_published_v4_profiles() {
 #[test]
 fn unencodable_input_is_rejected() {
     let srgb = named(RgbSpace::Srgb, RgbCurve::Srgb);
-    // The parser's coefficient bound.
+    // The parser's `para` coefficient bound.
     let steep = named(RgbSpace::Srgb, RgbCurve::Gamma(200.3));
     assert_eq!(
         IccRgbProfile::encode_v4(&steep, INFO).unwrap_err(),
         IccError::Unsupported
     );
+    // A multiple of 1/256 is a u8Fixed8 `curv` entry, which goes to 255.
+    let steep_curv = named(RgbSpace::Srgb, RgbCurve::Gamma(200.));
+    let parsed =
+        IccRgbProfile::parse(&IccRgbProfile::encode_v4(&steep_curv, INFO).unwrap()).unwrap();
+    assert_eq!(parsed.rgb_definition().curves()[0], RgbCurve::Gamma(200.));
     let wide = RgbCurve::Parametric(ParametricCurve::new([2.2, 130., 0., 0., 0., 0., 0.]).unwrap());
     assert_eq!(
         IccRgbProfile::encode_v4(&named(RgbSpace::Srgb, wide), INFO).unwrap_err(),
@@ -453,11 +459,23 @@ fn unencodable_input_is_rejected() {
         [2026, 1, 0, 0, 0, 0],
         [2026, 1, 1, 24, 0, 0],
         [2026, 1, 1, 0, 60, 0],
+        [2026, 1, 1, 0, 0, 60],
+        [2026, 2, 29, 0, 0, 0],
+        [2100, 2, 29, 0, 0, 0],
+        [2026, 4, 31, 0, 0, 0],
+        [2026, 11, 31, 0, 0, 0],
     ] {
         assert_eq!(
             IccRgbProfile::encode_v4(&srgb, IccProfileInfo { created, ..INFO }).unwrap_err(),
             IccError::Unsupported,
             "{created:?}"
         );
+    }
+    for created in [
+        [2028, 2, 29, 0, 0, 0],
+        [2000, 2, 29, 23, 59, 59],
+        [2026, 12, 31, 0, 0, 0],
+    ] {
+        IccRgbProfile::encode_v4(&srgb, IccProfileInfo { created, ..INFO }).unwrap();
     }
 }
