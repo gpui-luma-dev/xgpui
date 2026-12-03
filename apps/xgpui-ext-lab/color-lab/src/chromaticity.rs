@@ -172,7 +172,7 @@ impl Lab {
         s.reload_fill();
         s
     }
-    pub(crate) fn new(window: &mut Window, options: &super::Options) -> Self {
+    pub(crate) fn new(window: &Window, options: &super::Options) -> Self {
         let mut s = Self::initial();
         s.standalone_navigation = true;
         {
@@ -199,7 +199,9 @@ impl Lab {
                 s.set_photo();
             }
             s.effects = cfg!(target_os = "macos") && options.effects;
-            s.error = xgpui_ext_lab::negotiate_wide(window);
+            // The workspace negotiated the color mode when it opened the window
+            // and shows any fallback notice. This view is created during
+            // drawing, when the mode can't change, so it only reads the result.
             s.wide = window.color_status().effective() == WindowColorMode::WideGamutSdr;
         }
         if let Err(error) = metadata::fixtures() {
@@ -901,5 +903,38 @@ mod tests {
         assert_eq!(half(1), 2f64.powi(-24));
         assert_eq!(half(0x8001), -2f64.powi(-24));
         assert_eq!(half(0x3c00), 1.);
+    }
+}
+
+#[cfg(test)]
+mod workspace_tests {
+    use crate::{Mode, Options, Workspace};
+    use clap::Parser;
+    use gpui::{TestAppContext, VisualTestContext};
+
+    /// Opening the view happens while the workspace draws, when the window's
+    /// color mode can't change. The view must read the mode the window
+    /// negotiated at creation instead of negotiating again.
+    #[gpui::test]
+    fn opening_the_view_does_not_renegotiate_color_mode_while_drawing(cx: &mut TestAppContext) {
+        let workspace = cx.add_window(|_, _| Workspace {
+            mode: Mode::Chromaticity,
+            notice: None,
+            options: Options::parse_from(["color-lab", "--chromaticity"]),
+            swatches: None,
+            chromaticity: None,
+            white_balance: None,
+        });
+        let mut visual = VisualTestContext::from_window(workspace.into(), cx);
+        visual.update(|window, app| window.draw(app).clear(app));
+        let view = workspace
+            .read_with(&visual, |workspace, _| workspace.chromaticity.clone())
+            .unwrap()
+            .expect("chromaticity view created during draw");
+        visual.read(|app| {
+            let error = view.read(app).error.clone().unwrap_or_default();
+            assert!(!error.contains("during drawing"), "{error}");
+            assert!(!error.contains("Wide-gamut"), "{error}");
+        });
     }
 }
