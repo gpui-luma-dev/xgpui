@@ -11,10 +11,11 @@ mod adaptation;
 pub mod icc;
 pub use adaptation::{BradfordAdaptation, WhitePoint};
 mod definition;
-pub use definition::{ParametricCurve, RgbCurve, RgbDefinition, SampledCurve};
+pub use definition::{ACES_AP0, ACES_AP1, ParametricCurve, RgbCurve, RgbDefinition, SampledCurve};
 mod gradient;
 pub mod log;
 mod mapping;
+pub mod wgsl;
 pub use gradient::{ColorInterpolation, HueInterpolation, LinearGradient, LinearRgba};
 pub use mapping::GamutMapping;
 

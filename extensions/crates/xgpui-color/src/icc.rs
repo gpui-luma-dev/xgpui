@@ -1,5 +1,7 @@
 //! Optional bounded RGB matrix/TRC parsing. moxcms parses; this crate evaluates.
-use crate::{ColorError, ParametricCurve, RgbCurve, RgbDefinition, SampledCurve, finite, mul};
+use crate::{
+    ColorError, ParametricCurve, RgbCurve, RgbDefinition, SampledCurve, WhitePoint, finite, mul,
+};
 use moxcms::{ColorProfile, DataColorSpace, ParsingOptions, ToneReprCurve};
 use std::fmt;
 
@@ -107,7 +109,12 @@ impl IccRgbProfile {
         // applying it again would double-adapt. Use the header PCS illuminant,
         // not the media-white tag or matrix sum, as the adaptation reference.
         // Real profiles need not map RGB(1,1,1) exactly to that reference white.
-        let definition = RgbDefinition::from_relative_xyz_matrix(colorants, curves, pcs_white)?;
+        // The header illuminant is encoded with Y = 1; reject any other.
+        if pcs_white[1] != 1. {
+            return Err(ColorError.into());
+        }
+        let white = WhitePoint::from_xyz(pcs_white)?;
+        let definition = RgbDefinition::from_relative_xyz_matrix(colorants, curves, white)?;
         Ok(Self {
             definition,
             colorants,

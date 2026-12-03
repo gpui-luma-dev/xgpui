@@ -279,23 +279,58 @@ conditioned and normalized to D65 white (Y=1); white admission permits at most
 admission bound is not the numerical accuracy promised by conversions.
 
 `new_d65` accepts already-adapted colorants. Alternatively,
-`RgbDefinition::new_with_white_point(matrix, curves, WhitePoint::D50)` explicitly
-Bradford-adapts D50 colorants to D65 once. The matrix must sum to the declared
-white within the colorant quantization bound. That bound is propagated through
-the adaptation matrix; colorants are never silently renormalized.
+`RgbDefinition::new_with_white_point(matrix, curves, white)` explicitly
+Bradford-adapts colorants in any `WhitePoint` to D65 once. The matrix must sum to
+the declared white within the colorant quantization bound. That bound is
+propagated through the adaptation matrix; colorants are never silently
+renormalized. `RgbDefinition::from_primaries(xy_primaries, white, curves)` derives
+that matrix from xy primaries first (SMPTE RP 177).
 
-`BradfordAdaptation::new(source, destination)` also adapts relative XYZ or colorant
-matrices directly between `WhitePoint::D50` and `WhitePoint::D65`. Same-white
-adaptation preserves finite input exactly, including signed zero. Other routes
-retain finite extended coordinates and reject overflow. The white chromaticities
-and Bradford convention follow [CSS Color 4](https://www.w3.org/TR/css-color-4/#color-conversion-code):
-D50 xy=(0.3457,0.3585), D65 xy=(0.3127,0.3290), both normalized to Y=1.
+`WhitePoint` is a validated white normalized to Y=1. `WhitePoint::D50` and
+`WhitePoint::D65` use the [CSS Color 4](https://www.w3.org/TR/css-color-4/#color-conversion-code)
+chromaticities, D50 xy=(0.3457,0.3585) and D65 xy=(0.3127,0.3290);
+`WhitePoint::ACES` is xy=(0.32168,0.33767). `WhitePoint::from_xy(x, y)` and
+`WhitePoint::from_xyz(xyz)` (any positive Y, for example an ICC PCS illuminant)
+accept any other white with positive XYZ and positive Bradford cone responses,
+and reject the rest.
 
-This is not ICC rendering-intent handling. A future adapter must resolve profile
+`BradfordAdaptation::new(source, destination)` adapts relative XYZ or colorant
+matrices directly between any two whites. Same-white adaptation preserves finite
+input exactly, including signed zero. Other routes retain finite extended
+coordinates and reject overflow. D50/D65 follow the CSS Color 4 Bradford
+convention.
+
+This is not ICC rendering-intent handling. A profile adapter must resolve profile
 PCS normalization, encoded illuminant values and existing adaptation tags before
-using this API; a profile's media-white label alone is insufficient. These two
-reference whites do not represent every custom or encoded ICC white. Sampled and parametric curves and optional ICC parsing are described below.
+using this API; a profile's media-white label alone is insufficient. Sampled and
+parametric curves and optional ICC parsing are described below.
 Alpha and file decoding stay outside this color API.
+
+## ACES and matrix export
+
+`RgbDefinition::aces2065_1()` (linear AP0) and `RgbDefinition::acescg()` (linear
+AP1) use the ACES primaries (`ACES_AP0`, `ACES_AP1`) and the ACES white. Like
+every `RgbDefinition`, they are stored relative to D65, adapted with one Bradford
+step. This matches the ACES 1.x CTL (`D60_2_D65_CAT`); ACES 2.0 adapts with CAT02,
+so its D65 values differ slightly. Between AP0 and AP1 the adaptation cancels and
+`linear_to_linear_matrix` reproduces the CTL's `AP0_2_AP1_MAT`.
+
+These spaces have no WGSL space ID. Upload a matrix instead: compose it on the CPU
+with `linear_to_linear_matrix` (or `linear_to_xyz_d65_matrix` /
+`xyz_d65_to_linear_matrix`), then pack it with `wgsl::mat3x3_from_row_major`, which
+transposes the crate's row-major matrix into the three 16-byte columns of a WGSL
+`mat3x3<f32>` (48 bytes). `RgbDefinition::linear_space(RgbSpace::DisplayP3)` gives a
+named space's matrix with linear curves for such compositions.
+
+```rust
+use xgpui_color::{RgbDefinition, RgbSpace, wgsl};
+
+let to_display = RgbDefinition::acescg()
+    .linear_to_linear_matrix(&RgbDefinition::linear_space(RgbSpace::DisplayP3));
+let uniform: [[f32; 4]; 3] = wgsl::mat3x3_from_row_major(to_display)?;
+// WGSL: struct Params { working_to_display: mat3x3<f32> }; ... params.working_to_display * rgb
+# Ok::<(), xgpui_color::ColorError>(())
+```
 
 ## Sampled and parametric decoding
 
