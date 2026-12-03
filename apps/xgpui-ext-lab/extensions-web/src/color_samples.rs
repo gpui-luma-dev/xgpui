@@ -2,6 +2,17 @@
 use xgpui_color::*;
 pub const SAMPLE_COUNT: usize = 32;
 pub const PRESETS: [&str; 3] = ["P3 blue → yellow", "P3 red → green", "P3 orange → violet"];
+/// Mapping policies offered by the demos, in button order, with their labels.
+pub const MAPPINGS: [(GamutMapping, &str); 3] = [
+    (GamutMapping::Clip, "Clip"),
+    (GamutMapping::ReduceChroma, "Reduce chroma"),
+    (GamutMapping::CssLocalMinde, "CSS (local MINDE)"),
+];
+/// The label of `policy` and the policy after it, for a cycling button.
+pub fn mapping_label_and_next(policy: GamutMapping) -> (&'static str, GamutMapping) {
+    let i = MAPPINGS.iter().position(|(m, _)| *m == policy).unwrap_or(0);
+    (MAPPINGS[i].1, MAPPINGS[(i + 1) % MAPPINGS.len()].0)
+}
 pub struct SampleRow {
     pub label: &'static str,
     pub rgba: Vec<[f32; 4]>,
@@ -85,7 +96,7 @@ mod tests {
     #[test]
     fn all_presets_produce_bounded_samples_with_shared_endpoints() {
         for preset in 0..PRESETS.len() {
-            for policy in [GamutMapping::Clip, GamutMapping::ReduceChroma] {
+            for (policy, _) in MAPPINGS {
                 for translucent in [false, true] {
                     let rows = rows(preset, policy, translucent).unwrap();
                     assert_eq!(rows.len(), 4);
@@ -133,6 +144,10 @@ mod tests {
     fn mapping_changes_preview_without_changing_outside_diagnostics() {
         let clip = rows(1, GamutMapping::Clip, false).unwrap();
         let reduce = rows(1, GamutMapping::ReduceChroma, false).unwrap();
+        let css = rows(1, GamutMapping::CssLocalMinde, false).unwrap();
+        for (a, b) in clip.iter().zip(&css) {
+            assert_eq!(a.outside, b.outside);
+        }
         let mut changes = 0;
         for (a, b) in clip.iter().zip(&reduce) {
             assert_eq!(a.outside, b.outside);

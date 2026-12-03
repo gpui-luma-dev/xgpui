@@ -1,4 +1,4 @@
-use crate::color_samples::{self, PRESETS};
+use crate::color_samples::{self, PRESETS, mapping_label_and_next};
 use gpui::{prelude::*, *};
 use std::sync::Arc;
 use xgpui_color::GamutMapping;
@@ -65,7 +65,7 @@ impl Render for ColorDemo {
             .child(div().text_sm().text_color(rgb(0x94a3b8)).child("Mapped sRGB preview · native wide-gamut presentation is not enabled."))
             .child(div().flex().flex_wrap().gap_3()
                 .child(button("color-preset",format!("Colors: {}",PRESETS[self.preset])).on_click(cx.listener(|this,_,_,cx| {this.preset=(this.preset+1)%PRESETS.len();this.rebuild();cx.notify();})))
-                .child(button("color-mapping",format!("Mapping: {}",if self.policy==GamutMapping::Clip {"Clip"} else {"Reduce chroma"})).on_click(cx.listener(|this,_,_,cx| {this.policy=if this.policy==GamutMapping::Clip {GamutMapping::ReduceChroma} else {GamutMapping::Clip};this.rebuild();cx.notify();})))
+                .child(button("color-mapping",format!("Mapping: {}",mapping_label_and_next(self.policy).0)).on_click(cx.listener(|this,_,_,cx| {this.policy=mapping_label_and_next(this.policy).1;this.rebuild();cx.notify();})))
                 .child(button("color-alpha",if self.translucent {"End alpha: 25%"} else {"End alpha: 100%"}).on_click(cx.listener(|this,_,_,cx| {this.translucent = !this.translucent;this.rebuild();cx.notify();}))))
             .children(self.rows.iter().map(|row| {
                 let outside=row.outside.iter().filter(|v|**v).count();
