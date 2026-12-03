@@ -201,6 +201,13 @@ negative channels, alpha, nested cached captures, blur, grayscale and mixed P3 /
 Rec.2020 blending. macOS wgpu tests verify sRGB previews and rejection of native
 wide output. HLSL translation is checked separately; Windows/Linux native runtime
 is unverified. Tiled FP16 canvas pages remain P3. Supplied RGB matrix/TRC profiles are supported by the optional <a href="icc-profiles.html">ICC adapter</a>; automatic file metadata inference is separate.</p>
+<h2 id="hsl-and-hsv">HSL and HSV</h2>
+<p><code>EncodedRgb::to_hsl</code> and <code>to_hsv</code> give the cylindrical forms of encoded RGB in any <code>RgbSpace</code>, and <code>Hsl::to_rgb</code> and <code>Hsv::to_rgb</code> invert them. HSL follows the <a target="_blank" rel="noopener noreferrer" href="https://www.w3.org/TR/css-color-4/#hsl-to-rgb">CSS Color 4 sample code ↗</a>. Neither clips: a color outside the RGB cube has saturation above 1, or lightness outside 0..1, and converts back exactly. For example, Display P3 red in sRGB coordinates has HSL saturation above 100%.</p>
+<pre><code class="language-rust">use xgpui_color::{Hsl, RgbSpace};
+
+let green = Hsl::new(RgbSpace::Srgb, 120.0, 1.0, 0.25)?.to_rgb()?;
+assert_eq!(green.components(), [0.0, 0.5, 0.0]);</code></pre>
+<p>Hue is powerless at saturation 0: converting a gray from RGB gives hue 0, while <code>Hsl::new</code> and <code>Hsv::new</code> keep the hue they are given, so an editor can carry its hue across grays. HSV is derived from HSL, so it inverts wherever HSL does; its saturation is negative only for colors brighter than white.</p>
 <h2 id="aces-log-encodings">ACES log encodings</h2>
 <p>The <code>log</code> module has <a target="_blank" rel="noopener noreferrer" href="https://en.wikipedia.org/wiki/Academy_Color_Encoding_System">ACEScct ↗</a> (<code>acescct_encode</code>, <code>acescct_decode</code>) and the ACES log2 shaper (<code>Log2Shaper</code>, with the 48-nit preset <code>ACES_48_NITS</code>: 0.18 middle grey, ±6.5 stops). They follow the ACES reference CTL and the OpenColorIO ACES configs. Use them to grade in ACEScct, or to fit a scene-linear HDR range into the 0–1 input of a LUT.</p>
 <pre><code class="language-rust">use xgpui_color::log::{Log2Shaper, acescct_decode, acescct_encode};
