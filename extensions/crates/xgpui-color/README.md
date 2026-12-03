@@ -100,7 +100,8 @@ imaginary blues can map all the way to the neutral.
 
 ## Gamut mapping and gradients
 
-`LinearRgb::map_gamut` explicitly chooses clipping or chroma reduction.
+`LinearRgb::map_gamut` explicitly chooses a policy: `Clip`, `ReduceChroma`, or
+`CssLocalMinde`, the CSS Color 4 algorithm browsers use for CSS colors.
 `LinearGradient` samples two stops in linear RGB, OkLab or OkLCh, with explicit
 hue interpolation. Map the sampled color before associating alpha for output.
 
@@ -122,8 +123,15 @@ let output = midpoint
 # Ok::<(), xgpui_color::ColorError>(())
 ```
 
-This is a deterministic mapping policy, not ICC relative colorimetric or CSS
-local MINDE. Invalid or nonfinite values return `ColorError`.
+Neither chroma policy is an ICC rendering intent. Invalid or nonfinite values
+return `ColorError`.
+
+`CssLocalMinde` follows CSS Color 4 §14.2.2: it also searches OkLCh chroma at
+fixed lightness and hue, but returns the first clipped color within deltaEOK 0.02
+(a just-noticeable difference) of the reduced one. Results keep more chroma than
+`ReduceChroma`, at the cost of small hue and lightness shifts. Use it where
+results should match browsers and CSS tooling, such as UI colors. It is CPU-only;
+the WGSL `gamut_map` offers clipping and `ReduceChroma`.
 
 **Cost.** `Clip`, and any value already in gamut, costs one bounds check.
 `ReduceChroma` on an out-of-gamut value runs a binary search on chroma down to an
@@ -132,6 +140,8 @@ absolute width of 1e-7: about log2(C / 1e-7) steps, so 20–23 for OkLCh chroma
 (two 3×3 matrices and a cube). The WGSL `gamut_map` uses the same search, so in a
 shader the cost scales with the share of out-of-gamut pixels; a frame of mostly
 saturated wide-gamut content costs roughly twenty conversions per pixel.
+`CssLocalMinde` stops at a chroma width of 1e-4, about 12 steps; each step adds
+an RGB → OkLab conversion for the deltaEOK test.
 
 ## WGSL helpers
 
