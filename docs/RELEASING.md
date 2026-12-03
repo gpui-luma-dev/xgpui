@@ -44,6 +44,15 @@ repository in this step.
   bisected, and fixed in #495 before tagging. Record the host and result in the
   issue. A failure is a release blocker: fix it on `main` (or under the release
   epic) first, then re-run the review on the new candidate.
+
+  Run these checks one at a time, with no other Cargo build running. On #551 the
+  first `just test` failed in the shared build with `LNK1104: cannot open file
+  'msvcrt.lib'` while `release-check` was linking at the same time; the rerun on
+  its own passed. The real-window suites also need an unlocked, interactive
+  desktop: on a locked Windows desktop every clipboard call fails, so
+  `windows-backend`'s `test_clipboard` fails. Before treating a failure as a
+  regression, rerun the suite (`just test --only <suite>`) in the right conditions
+  and compare with `main`.
 - **Changes:** list every merged PR since the baseline and group the packaged
   changes by crate. Distinguish source changes from README, manifest and test-only
   changes; only packaged content needs a version.
@@ -60,11 +69,30 @@ repository in this step.
 - **Packaged READMEs:** compare every crate README's install snippet with the new
   versions. READMEs ship in the package and drift; #338 found four snippets naming
   versions from earlier releases.
-- **Downstream check (recommended):** build xgpui-luma against the candidate with
-  a local, uncommitted `.cargo/config.toml` that patches every XGPUI crate to this
-  checkout, then run its lab tests. Record what breaks and what had to change. On
-  #338 this found two native paragraph bugs (fixed in #336) and eight API breaks
-  before anything was published.
+- **Downstream check (recommended):** build xgpui-luma against the candidate and
+  run its lab tests. Record what breaks and what had to change. On #338 this found
+  two native paragraph bugs (fixed in #336) and eight API breaks before anything
+  was published. Don't edit the xgpui-luma checkout itself: `AGENTS.md` forbids
+  trial edits in other repositories during a release. Build a disposable snapshot
+  of its committed state outside both checkouts instead, and put the patches in
+  the snapshot:
+
+  ```sh
+  snapshot=/path/to/scratch/luma-downstream   # outside both checkouts
+  mkdir -p "$snapshot/.cargo"
+  git -C ../xgpui-luma archive HEAD | tar -x -C "$snapshot"
+  # $snapshot/.cargo/config.toml: one [patch.crates-io] entry per XGPUI crate,
+  # for example  xgpui-color = { path = "/abs/path/to/xgpui/extensions/crates/xgpui-color" }
+  cd "$snapshot"
+  cargo check --workspace --all-targets
+  cargo test -p xgpui-lab
+  cargo tree -p xgpui-lab -i xgpui-color --depth 0   # shows the local path if the patch applied
+  ```
+
+  List the crates from `cargo metadata --no-deps` in this checkout, excluding
+  `xgpui-build` and `xgpui-ext-lab`. Check that xgpui-luma has no `.cargo`
+  directory of its own before adding one to the snapshot. Record the xgpui-luma
+  commit in the issue.
 - **Release notes (draft):** highlights, migration notes per breaking crate, the
   core public API changes with the PRs that approved them, and verification so far.
 - **Publish order:** every crate to publish, in dependency order with its new version,
@@ -96,8 +124,12 @@ deletes the epic branch when it merges, so a follow-up after that recreates
 - **Website docs:** `pages/` updated for the coming versions: What's new, crate
   pages, guides for new APIs, and the homepage's Start here subtitles. Leave the
   changes uncommitted until the owner has hosted them locally (`just pages-serve`)
-  and approved them. What's new can't name the release tag, which is created on
-  the commit that contains it; link the release issue and the
+  and approved them. Before the preview, make sure nothing else is listening on
+  port 8000: on Windows a second `http.server` can bind the same port, and on #551
+  a server left over from the previous release answered with stale pages. Stop the
+  preview servers you started once the owner approves. What's new can't name the
+  release tag, which is created on the commit that contains it; link the release
+  issue and the
   [GitHub releases](https://github.com/gpui-luma-dev/xgpui/releases) list instead.
   Merged, **not deployed**.
 - **Records:** a review file in `docs/release-reviews/` when the release needs
@@ -161,6 +193,46 @@ Each stage requires the previous stage's report for the same tag. The workflow
 uploads JSON reports as the `crates-io-release-<run>-<attempt>` artifact. Publication skips versions already
 on crates.io with identical contents, verifies each upload before its dependents
 proceed, and stops on an unknown upload outcome.
+
+The job runs on a macOS runner, which can take a while to start: on #551 it
+waited about 10 minutes. A job that is queued with no steps run hasn't failed and
+hasn't uploaded anything. Apply the queue-timeout rule from step 3 only if it
+times out.
+
+### Publishing from a local checkout — owner fallback
+
+If the workflow can't publish (no runner becomes available, or the Actions secret
+is unavailable), the owner can run the same three stages locally. They are the
+stages the workflow runs, with the same reports and the same skip-and-verify
+behavior, so a later workflow run or local retry on the same tag picks up where
+this one stopped.
+
+- **Host:** use macOS. The packaging check builds every crate on the host, and
+  only macOS compiles the Apple backends and the macOS paths in the extensions.
+  Windows and Linux skip that code, so packaging problems like the one #529
+  repaired would pass unnoticed.
+- **Source:** any clean, up-to-date checkout that has the release tag. Each stage
+  builds from a `git archive` of the tag, not from the working tree.
+- **Token:** `release-publish` reads `CARGO_REGISTRY_TOKEN` from its environment.
+  Give it to that one command only, from the owner's secret store, and don't
+  leave it in the shell, its history or any file. The agent never handles the
+  token; the owner runs `release-publish`.
+
+```sh
+git fetch origin --tags
+just release-preflight --tag release-YYYY-MM-DD-COMMIT
+just release-check --tag release-YYYY-MM-DD-COMMIT
+just release-publish --tag release-YYYY-MM-DD-COMMIT   # needs CARGO_REGISTRY_TOKEN
+```
+
+`release-publish` supplies the `publish FULL_COMMIT_SHA` confirmation from the
+tag. Each stage refuses to run without the previous stage's successful report for
+the same commit. Reports are written next to the repository, in
+`../xgpui-release-artifacts/FULL_COMMIT_SHA/` (`preflight.json`, `check.json`,
+`publish.json`, plus a timestamped folder per run). Attach or summarize
+`publish.json` on the issue in place of the workflow artifact; step 6 reads it the
+same way. Never run a local publish while a Publish crates run for the same tag
+is in progress.
 
 **On failure:** keep the tag and draft. Retry the same tag where it's safe; verified
 uploads are skipped. Never change an uploaded version's contents or move its tag.
@@ -285,7 +357,10 @@ verification table above, and a missed baseline can falsely flag unchanged crate
 
 The local tooling commands (`just release-preflight`, `release-check`,
 `release-publish`) wrap `registry-release` in its `plan`, `dry-run` and `publish`
-modes:
+modes. With `--tag` they are the stages the Publish crates workflow runs; see
+[Publishing from a local checkout](#publishing-from-a-local-checkout--owner-fallback).
+`just release-check --tag` is the packaging stage, not the read-only
+`release-check --epoch` comparison above:
 
 - **plan** inspects candidate archives and registry versions, reporting
   `publish-needed`, `already-published` or `version-conflict`. Changed packaged
@@ -312,6 +387,11 @@ These are known holes in the tooling. Cover them by hand until they're fixed:
 - `just pages-check` doesn't check relative links in `docs/*.md`.
 - `scripts/fixtures/native-package-consumer` pins old exact versions. Step 6's
   fresh consumer replaces it for now.
+- `just pages-serve` doesn't detect a server already listening on its port. On
+  Windows both bind, and the older one can answer.
+- `windows-backend`'s `test_clipboard` reports a locked desktop or a
+  non-interactive session as an ordinary assertion failure, not a missing
+  prerequisite.
 
 ## Validation
 
