@@ -20,6 +20,8 @@
 </aside>
 <main id="content" tabindex="-1">
 <p><a href="index.html">← Overview</a></p><article class="extension-document"><h1 id="whats-new">What's new</h1>
+<h2 id="xgpui-color-0-5-1">Color 0.5.1 — hashable mapping policies and RGB spaces</h2>
+<p>A compatible patch: <code>GamutMapping</code>, <code>RgbSpace</code> and <code>HueInterpolation</code> now implement <code>Hash</code>, so a conversion cache can key on the destination space and mapping policy directly. Gamut 0.8 and Media 0.10 re-export the same types and need no new version; run <code>cargo update -p xgpui-color</code> to pick it up. See <a href="https://github.com/gpui-luma-dev/xgpui/issues/561">release issue #561</a> and the <a href="https://github.com/gpui-luma-dev/xgpui/releases">GitHub releases</a>.</p>
 <h2 id="xgpui-color-0-5-0">Color 0.5.0 — CSS gamut mapping, HSL/HSV, CIELAB, white balance and ACES</h2>
 <p>An extensions-only release: the core GPUI crates stay at XGPUI 6.0.0. Track publication in <a href="https://github.com/gpui-luma-dev/xgpui/issues/551">release issue #551</a> and the <a href="https://github.com/gpui-luma-dev/xgpui/releases">GitHub releases</a> for verified packages.</p>
 <ul>
