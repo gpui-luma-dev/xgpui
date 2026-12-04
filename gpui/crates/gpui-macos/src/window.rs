@@ -716,6 +716,9 @@ struct MacWindowState {
     frame_source: FrameSource,
     renderer: renderer::Renderer,
     request_frame_callback: Option<Box<dyn FnMut(RequestFrameOptions)>>,
+    /// The next display-link frame must present, because a synchronous
+    /// `displayLayer:` draw does not reliably update everything on screen.
+    present_on_next_frame: bool,
     event_callback: Option<Box<dyn FnMut(PlatformInput) -> gpui::DispatchEventResult>>,
     activate_callback: Option<Box<dyn FnMut(bool)>>,
     visibility_callback: Option<Box<dyn FnMut(WindowVisibility)>>,
@@ -1232,6 +1235,7 @@ impl MacWindow {
                 },
                 renderer,
                 request_frame_callback: None,
+                present_on_next_frame: false,
                 event_callback: None,
                 activate_callback: None,
                 visibility_callback: None,
@@ -3748,6 +3752,15 @@ extern "C" fn display_layer(this: &AnyObject, _: Sel, _: *mut AnyObject) {
         lock.request_frame_callback = Some(callback);
         lock.renderer.set_presents_with_transaction(false);
         lock.start_display_link(&window_state);
+        // AppKit asks for this draw when the window's appearance changes, in the
+        // same transaction that reconfigures the title bar. Its title-bar backdrop
+        // can keep sampling the previous contents, so the traffic-light gutter and
+        // right inset stay in the old appearance. A regular present on the next
+        // display-link frame updates them (#565).
+        lock.present_on_next_frame = true;
+        if let FrameSource::Metal(metal_frames) = &lock.frame_source {
+            metal_frames.wake();
+        }
     }
 }
 
@@ -3765,8 +3778,10 @@ extern "C" fn step(view: *mut c_void) {
             (None, FrameRequestSource::NativeCallback),
             |(at, source)| (Some(at), source),
         );
+        let require_presentation = mem::take(&mut lock.present_on_next_frame);
         drop(lock);
         callback(RequestFrameOptions {
+            require_presentation,
             signal_at,
             signal_source,
             ..Default::default()
@@ -3789,9 +3804,11 @@ fn metal_frame(
         return;
     };
     lock.renderer.set_frame_drawable(Some(update.drawable()));
+    let require_presentation = mem::take(&mut lock.present_on_next_frame);
     drop(lock);
     metal_frames.begin_frame();
     callback(RequestFrameOptions {
+        require_presentation,
         signal_at,
         signal_source: FrameRequestSource::NativeCallback,
         ..Default::default()
