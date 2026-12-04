@@ -26,6 +26,9 @@ is the first release made this way. Use it as the reference for the next one: it
 description shows the expected layout, and its **Lessons learned** section is
 folded into the rules below.
 
+A small compatible release can take the shorter
+[express release](#express-release) path when the owner approves it.
+
 ## 1. Release issue — agent
 
 When the owner asks for a release, open an issue titled
@@ -275,12 +278,69 @@ writes the issue's **Lessons learned** section: what worked, what caused frictio
 and suggested changes for the owner to decide. Anything durable goes back into
 this guide in a docs PR. Close the issue.
 
+## Express release
+
+A shorter path for a small compatible release, used for the first time on
+[#561](https://github.com/gpui-luma-dev/xgpui/issues/561) (xgpui-color 0.5.1). It
+went from the merged change to a verified publish in about an hour. The owner
+approves the express path on the request; the agent proposes it only when all of
+these hold:
+
+- one crate, or a few, changes its packaged content;
+- nothing breaks, so every new version is compatible with the one it replaces;
+- no internal dependency requirement has to rise, and no dependent crate needs a
+  new version;
+- the website update can wait for a later
+  [documentation-only deployment](#documentation-only-publishing).
+
+What stays the same, because the tools and the next release depend on it:
+
+- **Local tests:** `just test` on the candidate, as in
+  [step 1](#1-release-issue--agent). CI doesn't run the GPU pixel and real-window
+  suites.
+- **`release-check`:** against the baseline, before the bump (the changed crates
+  report `version-bump-required`) and after it (`ready-for-new-version`, every
+  other crate `unchanged`, no pin problems), with `build-manifests --check`.
+- **One bump PR:** commit the version bump on `issue-<N>/epic` and open one PR
+  into `main`, covering the crate manifest, `scripts/release-packages.json`,
+  packaged README install snippets and `Cargo.lock`. Write "Part of #N", not
+  "Closes #N": on #561 a closing keyword would have closed the release issue
+  when the bump merged, before anything was published. The owner merges once CI
+  is green.
+- **Steps 4 to 6:** the tag, draft release, Publish crates run, registry-only
+  consumer check and verification table, unchanged. Without the table the
+  release isn't a baseline, and the next `release-check` compares against the
+  previous one. Check it by running `release-check --epoch` against the new tag,
+  which should report every crate `unchanged`.
+
+What changes:
+
+- **Short release issue:** baseline and candidate commits, the local test and
+  `release-check` results, the changes since the baseline, the version table
+  with reasons, recorded owner decisions, draft notes and a checklist. Skip the
+  migration, core API and publish-order sections when they would be empty.
+- **No website PR and no deployment:** the site keeps describing the previous
+  versions until a documentation-only deployment. Say so in the issue and in the
+  release notes, and leave the What's new item unchecked in the issue.
+- **No downstream check:** the xgpui-luma build stays optional, as in
+  [step 1](#1-release-issue--agent), and needs the owner's OK.
+- **Lessons learned:** keep it to a few lines in the issue, then close it.
+
+If the review turns up a breaking change, a pin that has to rise or a dependent
+that needs a release, stop and switch to the full flow.
+
 ## Versioning policy
 
 - **Patch:** compatible fixes, internal backend changes, packaged documentation and compatible dependency updates.
 - **Minor:** new capabilities that preserve supported public APIs.
 - **Major:** deliberate breaking changes to supported public APIs.
 - **Before 1.0:** use a minor bump for breaking changes or new capabilities; use a patch for compatible fixes, internal changes and packaged docs. State whether a minor release contains breaking changes.
+  Cargo treats a pre-1.0 minor bump as incompatible, so a crate that re-exports
+  the bumped crate needs its own release before its users see the change. When a
+  new capability is compatible, such as an added derive, the owner may choose a
+  patch instead. On #561, xgpui-color took 0.5.1 rather than 0.6.0, which would
+  have forced new versions of xgpui-gamut and xgpui-media. Record the decision as
+  an exception.
 - **Dependent crates:** bump only when packaged content or dependency requirements change. Do not automatically propagate a major bump; review whether changed dependency types affect the crate's public API. A crate that re-exports a dependency inherits that dependency's breaking changes.
 - **Internal requirements:** use full stable compatible requirements (for example,
   `3.0.0` or `0.4.0`) for XGPUI libraries. Preserve an existing minimum when it
