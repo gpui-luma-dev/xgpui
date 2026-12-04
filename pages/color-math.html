@@ -129,6 +129,7 @@ CSS interpolation spaces, with <code>Lab</code> taking a white: D50 for CSS
 Sampling does not map gamut automatically. Map the interpolated result before
 final output association. These APIs describe color math; they do not draw a
 GPUI element or enable wide-gamut window presentation.</p>
+<p><code>RgbSpace</code>, <code>GamutMapping</code> and <code>HueInterpolation</code> implement <code>Eq</code> and <code>Hash</code> (since 0.5.1), so they can key a conversion cache. <code>ColorInterpolation</code> implements <code>Eq</code> but not <code>Hash</code>, because <code>Lab</code> carries a <code>WhitePoint</code> of f64 values.</p>
 <p><code>WGSL_COLOR_MATH</code> supplies resource-free f32 helpers: <code>gamut_</code>-prefixed conversion,
 mapping and interpolation, and the <code>acescct_*</code> and <code>log2_shaper_*</code> log encodings. Host code must validate input ranges and IDs. The
 crate README documents IDs, tolerances, hue handling and bounded search behavior.
