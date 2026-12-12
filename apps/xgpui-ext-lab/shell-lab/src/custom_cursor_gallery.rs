@@ -27,43 +27,57 @@ const BADGE_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="32"
 <path d="M9 16.5 L14 21 L23 11" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>"##;
 
-/// (name, what it shows, SVG, logical size, hotspot)
-const CURSORS: [(&str, &str, &[u8], (f32, f32), (f32, f32)); 4] = [
-    (
-        "Scrub",
-        "16×10 pt, hotspot at the centre",
-        SCRUB_SVG,
-        (16., 10.),
-        (8., 5.),
-    ),
-    (
-        "Pick",
-        "13×13 pt, hotspot at the centre dot",
-        PICK_SVG,
-        (13., 13.),
-        (6.5, 6.5),
-    ),
-    (
-        "Arrow",
-        "14×20 pt, hotspot at the tip",
-        ARROW_SVG,
-        (14., 20.),
-        (1., 1.),
-    ),
-    (
-        "Badge",
-        "32×32 pt, to check sharpness",
-        BADGE_SVG,
-        (32., 32.),
-        (16., 16.),
-    ),
+/// One cursor in the gallery.
+struct CursorSpec {
+    name: &'static str,
+    /// What the tile says about the cursor.
+    about: &'static str,
+    svg: &'static [u8],
+    /// Logical size in points.
+    size: (f32, f32),
+    /// Hotspot in points from the top left.
+    hotspot: (f32, f32),
+}
+
+const CURSORS: [CursorSpec; 4] = [
+    CursorSpec {
+        name: "Scrub",
+        about: "16×10 pt, hotspot at the centre",
+        svg: SCRUB_SVG,
+        size: (16., 10.),
+        hotspot: (8., 5.),
+    },
+    CursorSpec {
+        name: "Pick",
+        about: "13×13 pt, hotspot at the centre dot",
+        svg: PICK_SVG,
+        size: (13., 13.),
+        hotspot: (6.5, 6.5),
+    },
+    CursorSpec {
+        name: "Arrow",
+        about: "14×20 pt, hotspot at the tip",
+        svg: ARROW_SVG,
+        size: (14., 20.),
+        hotspot: (1., 1.),
+    },
+    CursorSpec {
+        name: "Badge",
+        about: "32×32 pt, to check sharpness",
+        svg: BADGE_SVG,
+        size: (32., 32.),
+        hotspot: (16., 16.),
+    },
 ];
 
 pub(super) fn open(cx: &mut App) -> anyhow::Result<()> {
     let mut cursors = Vec::with_capacity(CURSORS.len());
-    for (name, about, svg, (width, height), (x, y)) in CURSORS {
-        let image = CursorImage::from_svg(svg, size(px(width), px(height)), point(px(x), px(y)))?;
-        cursors.push((name, about, cx.register_cursor(image)));
+    for spec in CURSORS {
+        let (width, height) = spec.size;
+        let (x, y) = spec.hotspot;
+        let image =
+            CursorImage::from_svg(spec.svg, size(px(width), px(height)), point(px(x), px(y)))?;
+        cursors.push((spec.name, spec.about, cx.register_cursor(image)));
     }
     let bounds = Bounds::centered(None, size(px(720.), px(440.)), cx);
     cx.open_window(
