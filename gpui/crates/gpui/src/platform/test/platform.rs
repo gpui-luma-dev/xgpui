@@ -41,6 +41,7 @@ pub(crate) struct TestPlatform {
     desktop_preferences: RefCell<crate::DesktopPreferences>,
     desktop_preferences_callback: RefCell<Option<Box<dyn FnMut()>>>,
     active_cursor: Mutex<CursorStyle>,
+    registered_cursors: Mutex<Vec<(crate::CustomCursor, crate::CursorImage)>>,
     current_clipboard_item: Mutex<Option<ClipboardItem>>,
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     current_primary_item: Mutex<Option<ClipboardItem>>,
@@ -136,6 +137,19 @@ impl TestPlatform {
     #[cfg(test)]
     pub(crate) fn cursor_style(&self) -> CursorStyle {
         *self.active_cursor.lock()
+    }
+
+    /// The image registered for `cursor`, if any.
+    #[cfg(test)]
+    pub(crate) fn registered_cursor(
+        &self,
+        cursor: crate::CustomCursor,
+    ) -> Option<crate::CursorImage> {
+        self.registered_cursors
+            .lock()
+            .iter()
+            .find(|(registered, _)| *registered == cursor)
+            .map(|(_, image)| image.clone())
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -274,6 +288,7 @@ impl TestPlatform {
             prompts: Default::default(),
             screen_capture_sources: Default::default(),
             active_cursor: Default::default(),
+            registered_cursors: Default::default(),
             displays: RefCell::new(vec![TestDisplay::new()]),
             displays_changed_callback: Default::default(),
             desktop_preferences: Default::default(),
@@ -825,6 +840,10 @@ impl Platform for TestPlatform {
 
     fn set_cursor_style(&self, style: crate::CursorStyle) {
         *self.active_cursor.lock() = style;
+    }
+
+    fn register_cursor(&self, cursor: crate::CustomCursor, image: &crate::CursorImage) {
+        self.registered_cursors.lock().push((cursor, image.clone()));
     }
 
     fn hide_cursor_until_mouse_moves(&self) {}

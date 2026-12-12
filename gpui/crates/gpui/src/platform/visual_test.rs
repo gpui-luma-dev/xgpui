@@ -214,6 +214,10 @@ impl Platform for VisualTestPlatform {
         self.platform.set_cursor_style(style)
     }
 
+    fn register_cursor(&self, cursor: crate::CustomCursor, image: &crate::CursorImage) {
+        self.platform.register_cursor(cursor, image)
+    }
+
     fn hide_cursor_until_mouse_moves(&self) {
         self.platform.hide_cursor_until_mouse_moves();
     }
