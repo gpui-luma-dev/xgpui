@@ -10,6 +10,8 @@ pub use canvas_fallback::CanvasFontFallback;
 #[cfg(target_family = "wasm")]
 mod canvas_text;
 #[cfg(target_family = "wasm")]
+mod custom_cursor;
+#[cfg(target_family = "wasm")]
 mod dispatcher;
 #[cfg(target_family = "wasm")]
 mod display;

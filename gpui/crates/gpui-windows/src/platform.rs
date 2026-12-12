@@ -1044,6 +1044,10 @@ impl Platform for WindowsPlatform {
         }
     }
 
+    fn register_cursor(&self, cursor: CustomCursor, image: &CursorImage) {
+        crate::custom_cursor::register(cursor, image);
+    }
+
     fn hide_cursor_until_mouse_moves(&self) {
         if !self
             .inner

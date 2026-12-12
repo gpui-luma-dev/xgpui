@@ -7,6 +7,7 @@ mod desktop_preferences;
 pub use desktop_preferences::{DesktopPreferences, TitlebarAction};
 
 mod app_menu;
+mod custom_cursor;
 mod keyboard;
 mod keystroke;
 mod platform_info;
@@ -93,6 +94,7 @@ use strum::EnumIter;
 use uuid::Uuid;
 
 pub use app_menu::*;
+pub use custom_cursor::{CursorBitmap, CursorImage, CustomCursor};
 pub use keyboard::*;
 pub use keystroke::*;
 
@@ -636,6 +638,10 @@ pub trait Platform: 'static {
     fn path_for_auxiliary_executable(&self, name: &str) -> Result<PathBuf>;
 
     fn set_cursor_style(&self, style: CursorStyle);
+
+    /// Makes `image` the picture of `cursor`, for [`CursorStyle::Custom`]. A platform that
+    /// can't show custom cursors ignores this and shows the arrow for them.
+    fn register_cursor(&self, _cursor: CustomCursor, _image: &CursorImage) {}
 
     /// Hides the mouse cursor until the user moves the mouse over one of
     /// this application's windows.
@@ -3356,6 +3362,14 @@ pub enum CursorStyle {
     /// A cursor indicating that the operation will result in a context menu
     /// corresponds to the CSS cursor value `context-menu`
     ContextualMenu,
+
+    /// An application's own cursor, registered with
+    /// [`App::register_cursor`](crate::App::register_cursor). Platforms that can't show it
+    /// show the arrow instead. It is a handle for this run of the app, so it isn't
+    /// serialized.
+    #[serde(skip)]
+    #[schemars(skip)]
+    Custom(CustomCursor),
 }
 
 /// A clipboard item that should be copied to the clipboard

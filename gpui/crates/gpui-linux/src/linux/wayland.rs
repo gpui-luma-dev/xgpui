@@ -39,5 +39,7 @@ pub(super) fn to_shape(style: CursorStyle) -> Shape {
         CursorStyle::DragLink => Shape::Alias,
         CursorStyle::DragCopy => Shape::Copy,
         CursorStyle::ContextualMenu => Shape::ContextMenu,
+        // Shown on the pointer's surface instead; the arrow if it wasn't registered.
+        CursorStyle::Custom(_) => Shape::Default,
     }
 }

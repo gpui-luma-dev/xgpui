@@ -91,6 +91,11 @@ pub(crate) fn windows_credentials_target_name(url: &str) -> String {
 }
 
 pub(crate) fn load_cursor(style: CursorStyle) -> Option<HCURSOR> {
+    if let CursorStyle::Custom(cursor) = style
+        && let Some(native) = crate::custom_cursor::native(cursor)
+    {
+        return Some(native);
+    }
     static ARROW: OnceLock<SafeCursor> = OnceLock::new();
     static IBEAM: OnceLock<SafeCursor> = OnceLock::new();
     static CROSS: OnceLock<SafeCursor> = OnceLock::new();

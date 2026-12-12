@@ -158,6 +158,10 @@ impl DisplayConnection {
         dispatch!(self, connection => connection.set_cursor_style(style), headless => ())
     }
 
+    pub(crate) fn register_cursor(&self, cursor: gpui::CustomCursor, image: &gpui::CursorImage) {
+        dispatch!(self, connection => connection.register_cursor(cursor, image), headless => ())
+    }
+
     pub(crate) fn hide_cursor_until_mouse_moves(&self) {
         dispatch!(self, connection => connection.hide_cursor_until_mouse_moves(), headless => ())
     }

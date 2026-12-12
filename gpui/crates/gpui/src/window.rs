@@ -11574,6 +11574,52 @@ mod tests {
         );
     }
 
+    #[gpui::test]
+    fn test_custom_cursor_is_registered_and_shown_on_hover(cx: &mut TestAppContext) {
+        struct Scrubber(crate::CustomCursor);
+
+        impl Render for Scrubber {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    div()
+                        .w(px(40.))
+                        .h(px(20.))
+                        .cursor(CursorStyle::Custom(self.0)),
+                )
+            }
+        }
+
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8"><path d="M0 4h12" stroke="#000"/></svg>"##;
+        let image = crate::CursorImage::from_svg(svg, size(px(12.), px(8.)), point(px(6.), px(4.)))
+            .expect("a valid SVG");
+        let cursor = cx.update(|cx| cx.register_cursor(image.clone()));
+        assert_eq!(cx.test_platform().registered_cursor(cursor), Some(image));
+
+        let window = cx.add_window(|_, _| Scrubber(cursor));
+        let cursor_observer = cx.clone();
+        let update_result = cx.update_window(window.into(), |_, window, cx| {
+            window.hovered.set(true);
+            window.active.set(true);
+            window.draw(cx).clear(cx);
+            for (position, expected) in [
+                (point(px(10.), px(10.)), CursorStyle::Custom(cursor)),
+                (point(px(60.), px(10.)), CursorStyle::Arrow),
+            ] {
+                window.dispatch_event(
+                    MouseMoveEvent {
+                        position,
+                        ..Default::default()
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.draw(cx).clear(cx);
+                assert_eq!(cursor_observer.test_platform().cursor_style(), expected);
+            }
+        });
+        assert!(update_result.is_ok(), "{update_result:?}");
+    }
+
     /// Regression test for #439: on Windows/Linux/FreeBSD hover comes from the
     /// platform hover callback, which test windows never fired, so
     /// `is_window_hovered` was always false there while macOS (which follows

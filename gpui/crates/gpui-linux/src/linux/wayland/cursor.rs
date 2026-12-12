@@ -3,10 +3,19 @@ use crate::linux::{DEFAULT_CURSOR_ICON_NAME, log_cursor_icon_warning};
 use anyhow::{Context as _, anyhow};
 use gpui_util::ResultExt;
 
-use wayland_client::Connection;
+use gpui::{CursorImage, CustomCursor};
+use std::io::Write as _;
+use std::os::fd::AsFd as _;
 use wayland_client::protocol::wl_surface::WlSurface;
-use wayland_client::protocol::{wl_pointer::WlPointer, wl_shm::WlShm};
+use wayland_client::protocol::{
+    wl_buffer::WlBuffer,
+    wl_pointer::WlPointer,
+    wl_shm::{Format, WlShm},
+};
+use wayland_client::{Connection, QueueHandle};
 use wayland_cursor::{CursorImageBuffer, CursorTheme};
+
+use super::client::WaylandClientStatePtr;
 
 pub(crate) struct Cursor {
     loaded_theme: Option<LoadedTheme>,
@@ -15,6 +24,24 @@ pub(crate) struct Cursor {
     surface: WlSurface,
     shm: WlShm,
     connection: Connection,
+    qh: QueueHandle<WaylandClientStatePtr>,
+    /// The buffer of the custom cursor last shown, kept while it may still be on screen.
+    custom: Option<CustomBuffer>,
+}
+
+/// A custom cursor drawn into shared memory for one buffer scale.
+struct CustomBuffer {
+    cursor: CustomCursor,
+    scale: i32,
+    buffer: WlBuffer,
+    size: (i32, i32),
+    hotspot: (i32, i32),
+}
+
+impl Drop for CustomBuffer {
+    fn drop(&mut self) {
+        self.buffer.destroy();
+    }
 }
 
 pub(crate) struct LoadedTheme {
@@ -39,6 +66,8 @@ impl Cursor {
             surface: globals.compositor.create_surface(&globals.qh, ()),
             shm: globals.shm.clone(),
             connection: connection.clone(),
+            qh: globals.qh.clone(),
+            custom: None,
         };
         this.set_theme_internal(None);
         this
@@ -156,5 +185,106 @@ impl Cursor {
         self.surface.attach(Some(buffer), 0, 0);
         self.surface.damage(0, 0, width as i32, height as i32);
         self.surface.commit();
+    }
+
+    /// Shows `image` as the pointer's cursor at `scale`, drawing it into shared memory the
+    /// first time it is shown at that scale.
+    pub fn set_image(
+        &mut self,
+        wl_pointer: &WlPointer,
+        serial_id: u32,
+        cursor: CustomCursor,
+        image: &CursorImage,
+        scale: i32,
+    ) {
+        let scale = scale.max(1);
+        if self
+            .custom
+            .as_ref()
+            .is_none_or(|custom| custom.cursor != cursor || custom.scale != scale)
+        {
+            match self.draw(cursor, image, scale) {
+                Ok(custom) => self.custom = Some(custom),
+                Err(error) => {
+                    log::warn!(
+                        "wayland: custom cursor {} could not be drawn: {error:#}",
+                        cursor.id()
+                    );
+                    self.set_icon(wl_pointer, serial_id, &[DEFAULT_CURSOR_ICON_NAME], scale);
+                    return;
+                }
+            }
+        }
+        let Some(custom) = &self.custom else { return };
+        self.surface.set_buffer_scale(scale);
+        wl_pointer.set_cursor(
+            serial_id,
+            Some(&self.surface),
+            custom.hotspot.0 / scale,
+            custom.hotspot.1 / scale,
+        );
+        self.surface.attach(Some(&custom.buffer), 0, 0);
+        self.surface.damage(0, 0, custom.size.0, custom.size.1);
+        self.surface.commit();
+    }
+
+    /// A buffer of `image` at `scale`, padded with clear pixels to a multiple of the scale as
+    /// a scaled buffer must be, in a file unlinked as soon as it is shared.
+    fn draw(
+        &self,
+        cursor: CustomCursor,
+        image: &CursorImage,
+        scale: i32,
+    ) -> anyhow::Result<CustomBuffer> {
+        let (bitmap, hotspot) = image.for_scale(scale as f32);
+        let (width, height) = (bitmap.size().width.0, bitmap.size().height.0);
+        let pad = |length: i32| (length + scale - 1) / scale * scale;
+        let (padded_width, padded_height) = (pad(width), pad(height));
+        let stride = padded_width * 4;
+        let bgra = bitmap.premultiplied_bgra();
+        let mut pixels = vec![0u8; (stride * padded_height) as usize];
+        for (row, source) in bgra.chunks_exact(width as usize * 4).enumerate() {
+            let start = row * stride as usize;
+            pixels[start..start + source.len()].copy_from_slice(source);
+        }
+
+        let directory = std::env::var_os("XDG_RUNTIME_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let path = directory.join(format!(
+            "gpui-cursor-{}-{}-{scale}",
+            std::process::id(),
+            cursor.id()
+        ));
+        let mut file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .with_context(|| format!("can't create {}", path.display()))?;
+        std::fs::remove_file(&path).ok();
+        file.write_all(&pixels)
+            .context("can't write the cursor's pixels")?;
+
+        let pool = self
+            .shm
+            .create_pool(file.as_fd(), pixels.len() as i32, &self.qh, ());
+        let buffer = pool.create_buffer(
+            0,
+            padded_width,
+            padded_height,
+            stride,
+            Format::Argb8888,
+            &self.qh,
+            (),
+        );
+        pool.destroy();
+        Ok(CustomBuffer {
+            cursor,
+            scale,
+            buffer,
+            size: (padded_width, padded_height),
+            hotspot: (hotspot.x.0, hotspot.y.0),
+        })
     }
 }
