@@ -1769,6 +1769,25 @@ impl X11Client {
         Ok(Box::new(window))
     }
 
+    /// Builds an X cursor from `image` at the display's scale. It joins the cursor cache, where
+    /// `get_cursor_icon` finds it for `CursorStyle::Custom(cursor)`.
+    pub(crate) fn register_cursor(&self, cursor: gpui::CustomCursor, image: &gpui::CursorImage) {
+        let mut state = self.0.borrow_mut();
+        let (bitmap, hotspot) = image.for_scale(state.scale_factor);
+        let root = state.xcb_connection.setup().roots[state.x_root_index].root;
+        match create_image_cursor(&state.xcb_connection, root, &bitmap, hotspot) {
+            Ok(native) => {
+                state
+                    .cursor_cache
+                    .insert(CursorStyle::Custom(cursor), Some(native));
+            }
+            Err(error) => log::warn!(
+                "X11: custom cursor {} could not be built; the arrow is shown instead: {error:#}",
+                cursor.id()
+            ),
+        }
+    }
+
     pub(crate) fn set_cursor_style(&self, style: CursorStyle) {
         let mut state = self.0.borrow_mut();
         let Some(focused_window) = state.mouse_focused_window else {
@@ -3323,4 +3342,63 @@ mod tests {
         // Assert pressing space while on the Czech layout still types a space.
         assert_eq!(key_event_state.key_get_utf8(space), " ");
     }
+}
+
+/// An X cursor drawn from `bitmap` through the Render extension: a 32-bit pixmap of its
+/// premultiplied pixels, a picture of that pixmap in the standard ARGB32 format, and a cursor
+/// of the picture pointing at `hotspot`. The server keeps its own copy, so the pixmap and
+/// picture are freed straight away.
+fn create_image_cursor(
+    connection: &XCBConnection,
+    root: xproto::Window,
+    bitmap: &gpui::CursorBitmap,
+    hotspot: gpui::Point<gpui::DevicePixels>,
+) -> anyhow::Result<xproto::Cursor> {
+    use x11rb::protocol::render::ConnectionExt as _;
+
+    let formats = connection.render_query_pict_formats()?.reply()?;
+    let format = formats
+        .formats
+        .iter()
+        .find(|format| {
+            format.depth == 32
+                && format.type_ == render::PictType::DIRECT
+                && format.direct.alpha_mask == 0xff
+                && format.direct.alpha_shift == 24
+                && format.direct.red_shift == 16
+                && format.direct.green_shift == 8
+                && format.direct.blue_shift == 0
+        })
+        .context("the X server has no ARGB32 picture format")?
+        .id;
+    let (width, height) = (
+        u16::try_from(bitmap.size().width.0)?,
+        u16::try_from(bitmap.size().height.0)?,
+    );
+
+    let pixmap = connection.generate_id()?;
+    connection.create_pixmap(32, pixmap, root, width, height)?;
+    let gc = connection.generate_id()?;
+    connection.create_gc(gc, pixmap, &xproto::CreateGCAux::new())?;
+    connection.put_image(
+        xproto::ImageFormat::Z_PIXMAP,
+        pixmap,
+        gc,
+        width,
+        height,
+        0,
+        0,
+        0,
+        32,
+        &bitmap.premultiplied_bgra(),
+    )?;
+    let picture = connection.generate_id()?;
+    connection.render_create_picture(picture, pixmap, format, &render::CreatePictureAux::new())?;
+    let cursor = connection.generate_id()?;
+    connection.render_create_cursor(cursor, picture, hotspot.x.0 as u16, hotspot.y.0 as u16)?;
+    connection.render_free_picture(picture)?;
+    connection.free_gc(gc)?;
+    connection.free_pixmap(pixmap)?;
+    connection.flush()?;
+    Ok(cursor)
 }

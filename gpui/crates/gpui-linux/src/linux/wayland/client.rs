@@ -409,6 +409,8 @@ pub(crate) struct WaylandClientState {
     loop_handle: LoopHandle<'static, ()>,
     cursor_style: Option<CursorStyle>,
     system_cursors: HashMap<AnyWindowHandle, LinuxSystemCursor>,
+    /// Registered custom cursors, drawn into shared memory when shown.
+    custom_cursors: HashMap<gpui::CustomCursor, gpui::CursorImage>,
     cursor_hidden_window: Option<WaylandWindowStatePtr>,
     clipboard: Clipboard,
     data_offers: Vec<DataOffer<WlDataOffer>>,
@@ -865,6 +867,18 @@ impl WaylandClientState {
             .get(&window.handle())
             .copied()
             .filter(|_| !window.is_blocked());
+        // The cursor-shape protocol has no images, so a custom cursor goes on the pointer's
+        // own surface even when the compositor offers shapes.
+        if system_cursor.is_none()
+            && let CursorStyle::Custom(cursor) = style
+            && let Some(image) = self.custom_cursors.get(&cursor)
+            && let Some(wl_pointer) = self.wl_pointer.clone()
+        {
+            let scale = window.primary_output_scale();
+            self.cursor
+                .set_image(&wl_pointer, serial.as_raw(), cursor, image, scale);
+            return;
+        }
         if let Some(cursor_shape_device) = &self.cursor_shape_device {
             let shape = system_cursor
                 .map(LinuxSystemCursor::wayland_shape)
@@ -1158,6 +1172,7 @@ impl WaylandConnection {
             enter_token: None,
             cursor_style: None,
             system_cursors: HashMap::default(),
+            custom_cursors: HashMap::default(),
             cursor_hidden_window: None,
             clipboard: Clipboard::new(conn.clone(), handle.clone()),
             data_offers: Vec::new(),
@@ -1388,6 +1403,13 @@ impl WaylandConnection {
         state.windows.insert(surface_id, window.0.clone());
 
         Ok(Box::new(window))
+    }
+
+    pub(crate) fn register_cursor(&self, cursor: gpui::CustomCursor, image: &gpui::CursorImage) {
+        self.0
+            .borrow_mut()
+            .custom_cursors
+            .insert(cursor, image.clone());
     }
 
     pub(crate) fn set_cursor_style(&self, style: CursorStyle) {

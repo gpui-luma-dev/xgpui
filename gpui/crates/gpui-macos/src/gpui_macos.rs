@@ -24,6 +24,7 @@ pub mod metal_renderer {
     pub use gpui_apple::metal_renderer::MetalHeadlessRenderer;
 }
 
+mod custom_cursor;
 mod platform;
 pub mod system_cursor;
 mod window;

@@ -10,15 +10,17 @@ use anyhow::Result;
 use futures::channel::oneshot;
 use gpui::{
     Action, ActivityGuard, AnyWindowHandle, BackgroundExecutor, ClipboardEntry, ClipboardItem,
-    ClipboardReadError, ClipboardString, CursorStyle, DummyKeyboardMapper, ForegroundExecutor,
-    GestureTuning, Image, ImageFormat, Keymap, Menu, MenuItem, PathPromptOptions, Platform,
-    PlatformDisplay, PlatformGestures, PlatformKeyboardLayout, PlatformKeyboardMapper,
-    PlatformTextSystem, PlatformWindow, ScrollPhysics, Task, ThermalState, WindowAppearance,
-    WindowKind, WindowParams, popup::PopupNotSupportedError,
+    ClipboardReadError, ClipboardString, CursorImage, CursorStyle, CustomCursor,
+    DummyKeyboardMapper, ForegroundExecutor, GestureTuning, Image, ImageFormat, Keymap, Menu,
+    MenuItem, PathPromptOptions, Platform, PlatformDisplay, PlatformGestures,
+    PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow,
+    ScrollPhysics, Task, ThermalState, WindowAppearance, WindowKind, WindowParams,
+    popup::PopupNotSupportedError,
 };
 use gpui_wgpu::{PreparedWebGraphics, WebBackendPreference, WgpuContext, wgpu};
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -43,7 +45,9 @@ pub struct WebPlatform {
     prepared_window: Rc<RefCell<Option<PreparedWebWindow>>>,
     window_lifecycle: Rc<Cell<WebWindowLifecycle>>,
     cursor_visible: Rc<Cell<bool>>,
-    last_cursor_css: Rc<Cell<&'static str>>,
+    last_cursor_css: Rc<RefCell<Rc<str>>>,
+    /// The CSS of each registered custom cursor.
+    custom_cursors: RefCell<HashMap<CustomCursor, Rc<str>>>,
     gestures: Rc<WebGestures>,
     _cursor_restore_listeners: Vec<EventListenerHandle>,
 }
@@ -183,7 +187,7 @@ impl WebPlatform {
             Rc::new(WebDisplay::new(browser_window.clone()));
 
         let cursor_visible = Rc::new(Cell::new(true));
-        let last_cursor_css = Rc::new(Cell::new("default"));
+        let last_cursor_css: Rc<RefCell<Rc<str>>> = Rc::new(RefCell::new(Rc::from("default")));
         let cursor_restore_listeners = cursor_restore_listeners(
             &browser_window,
             cursor_visible.clone(),
@@ -208,6 +212,7 @@ impl WebPlatform {
             window_lifecycle: Rc::new(Cell::new(WebWindowLifecycle::Available)),
             cursor_visible,
             last_cursor_css,
+            custom_cursors: RefCell::default(),
             gestures,
             _cursor_restore_listeners: cursor_restore_listeners,
         }
@@ -567,7 +572,30 @@ impl Platform for WebPlatform {
         ))
     }
 
+    fn register_cursor(&self, cursor: CustomCursor, image: &CursorImage) {
+        match crate::custom_cursor::css(image, &self.browser_window) {
+            Some(css) => {
+                self.custom_cursors
+                    .borrow_mut()
+                    .insert(cursor, Rc::from(css));
+            }
+            None => log::warn!(
+                "custom cursor {} isn't supported by this browser; the arrow is shown instead",
+                cursor.id()
+            ),
+        }
+    }
+
     fn set_cursor_style(&self, style: CursorStyle) {
+        if let CursorStyle::Custom(cursor) = style
+            && let Some(css) = self.custom_cursors.borrow().get(&cursor).cloned()
+        {
+            if self.cursor_visible.get() {
+                set_body_cursor(&self.browser_window, &css);
+            }
+            *self.last_cursor_css.borrow_mut() = css;
+            return;
+        }
         let css_cursor = match style {
             CursorStyle::Arrow => "default",
             CursorStyle::IBeam => "text",
@@ -590,9 +618,11 @@ impl Platform for WebPlatform {
             CursorStyle::DragLink => "alias",
             CursorStyle::DragCopy => "copy",
             CursorStyle::ContextualMenu => "context-menu",
+            // A custom cursor the browser couldn't show.
+            CursorStyle::Custom(_) => "default",
         };
 
-        self.last_cursor_css.set(css_cursor);
+        *self.last_cursor_css.borrow_mut() = Rc::from(css_cursor);
         if self.cursor_visible.get() {
             set_body_cursor(&self.browser_window, css_cursor);
         }
@@ -787,7 +817,7 @@ fn log_clipboard_entry_error(mime_type: &str, error: &JsValue) {
 fn cursor_restore_listeners(
     browser_window: &web_sys::Window,
     cursor_visible: Rc<Cell<bool>>,
-    last_cursor_css: Rc<Cell<&'static str>>,
+    last_cursor_css: Rc<RefCell<Rc<str>>>,
 ) -> Vec<EventListenerHandle> {
     let mut handles = Vec::new();
     let Some(document) = browser_window.document() else {
@@ -803,7 +833,7 @@ fn cursor_restore_listeners(
             event_name,
             move |_event: JsValue| {
                 if !cursor_visible.replace(true) {
-                    set_body_cursor(&browser_window, last_cursor_css.get());
+                    set_body_cursor(&browser_window, &last_cursor_css.borrow());
                 }
             },
         ));

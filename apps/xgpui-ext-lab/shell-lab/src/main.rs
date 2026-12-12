@@ -1,5 +1,6 @@
 //! Interactive diagnostics for the shared shell; no desktop settings are written.
 mod cursor_gallery;
+mod custom_cursor_gallery;
 mod linux_cursor_gallery;
 mod macos_cursor_gallery;
 mod titlebar;
@@ -63,6 +64,9 @@ struct Options {
     /// Open default and 48-logical-pixel Windows caption rows side by side.
     #[arg(long)]
     compare_caption_heights: bool,
+    /// Open the gallery of custom SVG cursors.
+    #[arg(long, conflicts_with_all = ["client_decorations", "fixed_size", "compare_caption_heights", "linux_cursor_gallery", "macos_cursor_gallery", "windows_cursor_gallery"])]
+    custom_cursor_gallery: bool,
     /// Open the Windows hover gallery for GPUI cursor styles.
     #[arg(long, alias = "cursor-gallery", conflicts_with_all = ["client_decorations", "fixed_size", "compare_caption_heights"])]
     windows_cursor_gallery: bool,
@@ -1466,7 +1470,9 @@ fn main() {
                 } else {
                     WindowDecorations::Server
                 };
-            let result = if options.macos_cursor_gallery {
+            let result = if options.custom_cursor_gallery {
+                custom_cursor_gallery::open(cx)
+            } else if options.macos_cursor_gallery {
                 macos_cursor_gallery::open(cx)
             } else if options.windows_cursor_gallery {
                 cursor_gallery::open(cx)

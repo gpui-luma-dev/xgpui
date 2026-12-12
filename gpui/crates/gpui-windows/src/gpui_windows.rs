@@ -1,6 +1,7 @@
 #![cfg(target_os = "windows")]
 
 mod clipboard;
+mod custom_cursor;
 pub mod custom_draw;
 mod destination_list;
 mod dialog;

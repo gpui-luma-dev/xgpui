@@ -2839,6 +2839,12 @@ extern "C" fn reset_cursor_rects(this: &AnyObject, _: Sel) {
             let _: () = msg_send![this, addCursorRect: bounds, cursor: cursor];
             return;
         }
+        if let CursorStyle::Custom(custom) = cursor_style
+            && let Some(cursor) = crate::custom_cursor::native(custom)
+        {
+            let _: () = msg_send![this, addCursorRect: bounds, cursor: &*cursor];
+            return;
+        }
 
         let cursor: *mut AnyObject = match cursor_style {
             CursorStyle::Arrow => msg_send![class!(NSCursor), arrowCursor],
@@ -2874,6 +2880,8 @@ extern "C" fn reset_cursor_rects(this: &AnyObject, _: Sel) {
             CursorStyle::DragLink => msg_send![class!(NSCursor), dragLinkCursor],
             CursorStyle::DragCopy => msg_send![class!(NSCursor), dragCopyCursor],
             CursorStyle::ContextualMenu => msg_send![class!(NSCursor), contextualMenuCursor],
+            // A custom cursor that couldn't be built.
+            CursorStyle::Custom(_) => msg_send![class!(NSCursor), arrowCursor],
         };
 
         let _: () = msg_send![this, addCursorRect: bounds, cursor: cursor];

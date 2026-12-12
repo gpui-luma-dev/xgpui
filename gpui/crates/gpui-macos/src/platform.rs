@@ -1222,6 +1222,10 @@ impl Platform for MacPlatform {
         }
     }
 
+    fn register_cursor(&self, cursor: gpui::CustomCursor, image: &gpui::CursorImage) {
+        crate::custom_cursor::register(cursor, image);
+    }
+
     fn hide_cursor_until_mouse_moves(&self) {
         let cursor_visible = self.0.lock().cursor_visible.clone();
         if !cursor_visible.swap(false, Ordering::Relaxed) {
