@@ -20,6 +20,31 @@
 </aside>
 <main id="content" tabindex="-1">
 <p><a href="index.html">← Overview</a></p><article class="extension-document"><h1 id="whats-new">What's new</h1>
+<h2 id="xgpui-7-0-0">XGPUI 7.0.0 — custom cursors from images</h2>
+<p>Apps can show their own cursor images, built as real OS cursors on macOS, Windows, Linux (X11 and Wayland) and the web. Draw one from an SVG, register it once, and use it with <code>CursorStyle::Custom</code> like any built-in cursor. Each platform picks or resamples the bitmap for the display’s scale, so cursors stay sharp on high-DPI screens. See <a href="shell.html#custom-cursors">custom cursors</a> for an example, and try the shell lab’s <code>custom-cursors</code> task.</p>
+<p><strong>Breaking:</strong> <code>CursorStyle</code> gains a variant, so an exhaustive <code>match</code> on it needs a new arm; see the <a href="gpui-public-api.html#core-7-custom-cursors">core 7 migration</a>. Every other crate in the family takes a new version because it exchanges core types with your code, so upgrade them together; their own APIs don’t change. Track publication in <a href="https://github.com/gpui-luma-dev/xgpui/issues/577">release issue #577</a> and the <a href="https://github.com/gpui-luma-dev/xgpui/releases">GitHub releases</a>.</p>
+<details><summary>Crate versions for XGPUI 7</summary><table><thead><tr><th>Crate</th><th>Previous</th><th>This release</th></tr></thead><tbody>
+<tr><td><code>xgpui</code></td><td>6.0.0</td><td>7.0.0</td></tr>
+<tr><td><code>xgpui-apple</code></td><td>7.0.0</td><td>8.0.0</td></tr>
+<tr><td><code>xgpui-canvas</code></td><td>0.7.0</td><td>0.8.0</td></tr>
+<tr><td><code>xgpui-color</code></td><td>0.5.1</td><td>0.5.1</td></tr>
+<tr><td><code>xgpui-curve</code></td><td>0.6.0</td><td>0.7.0</td></tr>
+<tr><td><code>xgpui-gamut</code></td><td>0.8.0</td><td>0.9.0</td></tr>
+<tr><td><code>xgpui-gpu-interop</code></td><td>0.6.0</td><td>0.7.0</td></tr>
+<tr><td><code>xgpui-ios</code></td><td>4.0.0</td><td>5.0.0</td></tr>
+<tr><td><code>xgpui-linux</code></td><td>5.0.0</td><td>6.0.0</td></tr>
+<tr><td><code>xgpui-macos</code></td><td>7.0.1</td><td>8.0.0</td></tr>
+<tr><td><code>xgpui-macros</code></td><td>1.0.6</td><td>1.0.7</td></tr>
+<tr><td><code>xgpui-media</code></td><td>0.10.0</td><td>0.11.0</td></tr>
+<tr><td><code>xgpui-parley</code></td><td>0.11.0</td><td>0.12.0</td></tr>
+<tr><td><code>xgpui-platform</code></td><td>5.0.0</td><td>6.0.0</td></tr>
+<tr><td><code>xgpui-shader</code></td><td>0.7.0</td><td>0.8.0</td></tr>
+<tr><td><code>xgpui-shell</code></td><td>0.6.0</td><td>0.7.0</td></tr>
+<tr><td><code>xgpui-svg</code></td><td>0.6.1</td><td>0.7.0</td></tr>
+<tr><td><code>xgpui-web</code></td><td>5.0.0</td><td>6.0.0</td></tr>
+<tr><td><code>xgpui-wgpu</code></td><td>5.0.0</td><td>6.0.0</td></tr>
+<tr><td><code>xgpui-windows</code></td><td>5.0.0</td><td>6.0.0</td></tr>
+</tbody></table></details>
 <h2 id="xgpui-color-0-5-1">Color 0.5.1 — hashable mapping policies and RGB spaces</h2>
 <p>A compatible patch: <code>GamutMapping</code>, <code>RgbSpace</code> and <code>HueInterpolation</code> now implement <code>Hash</code>, so a conversion cache can key on the destination space and mapping policy directly. Gamut 0.8 and Media 0.10 re-export the same types and need no new version; run <code>cargo update -p xgpui-color</code> to pick it up. See <a href="https://github.com/gpui-luma-dev/xgpui/issues/561">release issue #561</a> and the <a href="https://github.com/gpui-luma-dev/xgpui/releases">GitHub releases</a>.</p>
 <h2 id="xgpui-color-0-5-0">Color 0.5.0 — CSS gamut mapping, HSL/HSV, CIELAB, white balance and ACES</h2>
