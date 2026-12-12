@@ -40,11 +40,11 @@ repository in this step.
 - **Candidate:** current `main`, recorded by commit. If anything merges to `main`
   before the tag is created, re-run the review and update the issue.
 - **Local tests first:** run the full local suite on the candidate before writing
-  the rest of the issue: `just test`, `just pages-check` and `git diff --check`.
-  CI doesn't run the GPU pixel and real-window suites, so a regression already on
-  `main` can surface only here. On #492 the shader brush test had been failing on
-  `main` since the 1.30.2 port; it was found only after the release PRs were open,
-  bisected, and fixed in #495 before tagging. Record the host and result in the
+  the rest of the issue: `just test`, `just clippy`, `just pages-check` and
+  `git diff --check`. CI doesn't run the GPU pixel and real-window suites, so a
+  regression already on `main` can surface only here. On #492 the shader brush
+  test had been failing on `main` since the 1.30.2 port; it was found only after
+  the release PRs were open, bisected, and fixed in #495 before tagging. Record the host and result in the
   issue. A failure is a release blocker: fix it on `main` (or under the release
   epic) first, then re-run the review on the new candidate.
 
@@ -295,7 +295,7 @@ these hold:
 
 What stays the same, because the tools and the next release depend on it:
 
-- **Local tests:** `just test` on the candidate, as in
+- **Local tests:** `just test` and `just clippy` on the candidate, as in
   [step 1](#1-release-issue--agent). CI doesn't run the GPU pixel and real-window
   suites.
 - **`release-check`:** against the baseline, before the bump (the changed crates
@@ -461,9 +461,18 @@ merge:
 
 ```sh
 just test
+just clippy
 just pages-check
 git diff --check
 ```
+
+`just clippy` runs the same Clippy policy as CI's Build warnings workflow, which
+fails on any warning; `just test` doesn't run it. PRs into an epic get no CI, so
+without it a lint first shows up on the epic's PR into `main`. On #574 a
+`clippy::type_complexity` error in the shell lab failed that PR's first run,
+after all the local tests had passed. Run it before opening any epic's PR into
+`main`, not only for a release. It checks the current host's code paths;
+Windows- and Linux-only code is still covered by CI.
 
 `just test` runs the current host's suites. Use `just test --list` to inspect
 coverage, or `just test --only native-libraries` to isolate a failure. CI covers
