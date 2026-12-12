@@ -8,8 +8,8 @@ frames.
 
 ```toml
 [dependencies]
-gpui = { package = "xgpui", version = "6.0.0" }
-xgpui-media = "0.10.0"
+gpui = { package = "xgpui", version = "7.0.0" }
+xgpui-media = "0.11.0"
 ```
 
 ## Pixels and color metadata
