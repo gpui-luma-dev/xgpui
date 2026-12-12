@@ -1,6 +1,6 @@
 # #574: custom cursors from images
 
-Status: **awaiting review.** Nothing here is approved yet.
+Status: **approved by the user on 2026-12-12** following review of PR #575.
 
 Core GPUI public API changes, presented individually. All are additive except
 (4), which adds a variant to a public enum.
@@ -24,7 +24,7 @@ Core GPUI public API changes, presented individually. All are additive except
 - Migration: none.
 - Extension alternative: no. Backends need the type to build native cursors,
   so it lives beside `CursorStyle`.
-- [ ] Approved: `CursorImage`, `CursorBitmap`.
+- [x] Approved: `CursorImage`, `CursorBitmap`.
 
 ## 2. `CustomCursor` (new)
 
@@ -34,7 +34,7 @@ Core GPUI public API changes, presented individually. All are additive except
   by it.
 - Source/serialization compatibility: additive.
 - Migration: none.
-- [ ] Approved: `CustomCursor`.
+- [x] Approved: `CustomCursor`.
 
 ## 3. `App::register_cursor(&self, image: CursorImage) -> CustomCursor` (new)
 
@@ -43,7 +43,7 @@ Core GPUI public API changes, presented individually. All are additive except
 - Lifetime: registered cursors last for the life of the app. There is no
   unregister, which matches how an app uses a fixed set of cursors. One could
   be added later without breaking this API.
-- [ ] Approved: `App::register_cursor`.
+- [x] Approved: `App::register_cursor`.
 
 ## 4. `CursorStyle::Custom(CustomCursor)` (new variant)
 
@@ -60,7 +60,7 @@ Core GPUI public API changes, presented individually. All are additive except
   (`apps/xgpui-lab/src/shell_lab/cursor_gallery.rs`) matches exhaustively and
   needs the arm when it upgrades. Release as a major version.
 - Migration: add `CursorStyle::Custom(_) => …` to exhaustive matches.
-- [ ] Approved: `CursorStyle::Custom`.
+- [x] Approved: `CursorStyle::Custom`.
 
 ## 5. `Platform::register_cursor(&self, cursor, image)` (new trait method, default no-op)
 
@@ -68,7 +68,7 @@ Core GPUI public API changes, presented individually. All are additive except
   that doesn't implement it shows the arrow for custom cursors.
 - Source compatibility: additive for `Platform` implementors, because of the
   default.
-- [ ] Approved: `Platform::register_cursor`.
+- [x] Approved: `Platform::register_cursor`.
 
 ## Backends
 
