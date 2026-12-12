@@ -38,6 +38,16 @@ existing APIs. That integration is awaiting final public API approval. Its
 links the original GPUI commits and pull requests.</p>
 <p>The maintained XGPUI feature changes below are compared with pre-feature main
 <code>9b64657</code>.</p>
+<h2 id="core-7-custom-cursors">Custom cursors in core 7 (#574)</h2>
+<p>Approved by the owner on 2026-12-12 after review of <a href="https://github.com/gpui-luma-dev/xgpui/pull/575">#575</a>. The <a href="https://github.com/gpui-luma-dev/xgpui/blob/main/docs/api-reviews/574-custom-cursors.md">API review</a> gives each change’s purpose and compatibility. Ships in <code>xgpui</code> 7.0.0. How-to: <a href="shell.html#custom-cursors">custom cursors</a>.</p>
+<ul>
+<li><strong>Added:</strong> <code>CursorImage</code> and <code>CursorBitmap</code>. A cursor image has a logical size, a hotspot measured from its top left, and one or more straight-alpha RGBA8 bitmaps at different scales. Build one with <code>CursorImage::new</code> and <code>with_bitmap</code>, or draw 1x, 2x and 3x from SVG with <code>CursorImage::from_svg</code>; text in the SVG isn’t drawn. An empty bitmap, a wrong byte count, an empty size or a hotspot outside the image is an error. Backends use <code>for_scale</code> and <code>premultiplied_bgra</code>.</li>
+<li><strong>Added:</strong> <code>App::register_cursor</code>, which returns a <code>CustomCursor</code>, a <code>Copy</code> handle. Registered cursors last for the life of the app.</li>
+<li><strong>Added:</strong> <code>CursorStyle::Custom(CustomCursor)</code>. It’s skipped by serde and schemars, so existing serialized cursor styles load unchanged.</li>
+<li><strong>Added:</strong> <code>Platform::register_cursor</code>, with a default that does nothing. A platform that doesn’t implement it shows the arrow for custom cursors.</li>
+</ul>
+<p><strong>Migration:</strong> <code>CursorStyle</code> isn’t <code>#[non_exhaustive]</code>, so an exhaustive <code>match</code> on it needs a <code>CursorStyle::Custom(_) =&gt; …</code> arm. <code>Platform</code> implementors outside XGPUI compile unchanged. Upgrade core, platform, backends and extensions together so types passed between crates come from the same major version.</p>
+<p>These can’t live in an extension: each backend builds the native cursor from the image, and the style it’s selected with is core’s <code>CursorStyle</code>.</p>
 <h2 id="core-5-2-text-and-color">Text layout and display color in core 5.2</h2>
 <p>These additions are approved on <a href="https://github.com/gpui-luma-dev/xgpui/issues/492">release issue #492</a>. None changes a serialized format.</p>
 <ul>

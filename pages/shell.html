@@ -24,8 +24,8 @@
 <h2 id="add-to-an-application">Add to an application</h2>
 <p>Add both crates:</p>
 <pre><code class="language-toml">[dependencies]
-xgpui = "6.0.0"
-xgpui-shell = "0.6.0"
+xgpui = "7.0.0"
+xgpui-shell = "0.7.0"
 </code></pre>
 <pre><code class="language-rust">use xgpui_shell::{ShellApp, ShellOptions, ShellWindowTitle};
 
@@ -115,6 +115,21 @@ let themed = ShellOptions {
 <p>The Linux backend reads accent, contrast, reduced motion, logical text scale, font descriptions and supported title-bar actions. Settings portal values take precedence over optional GNOME/KDE native fallbacks. Missing tools or settings leave fields unset. Existing appearance and button-layout APIs remain separate.</p>
 <p>Desktop font descriptions style the shell title; logical text scale is clamped to 0.5–4 and stays separate from display DPI. Reduced motion is exposed as policy; the static frame has no animations. Application content retains its own styling.</p>
 <p>Core <code>App::desktop_preferences()</code> reads the snapshot, and <code>App::observe_desktop_preferences(...)</code> subscribes to changes. Keep the returned subscription alive. Other platforms currently return an empty optional snapshot.</p>
+<h2 id="custom-cursors">Custom cursors</h2>
+<p>Core GPUI 7.0.0 can show your own cursor images as real OS cursors on macOS, Windows, Linux (X11 and Wayland) and the web. Draw the image from an SVG, register it once when the app starts, and pass the handle to <code>cursor</code> like any built-in style:</p>
+<pre><code class="language-rust">use gpui::{CursorImage, CursorStyle, point, px, size};
+
+const SCRUB_SVG: &amp;[u8] = include_bytes!("scrub.svg");
+
+// Once, inside an App callback.
+let image = CursorImage::from_svg(SCRUB_SVG, size(px(16.), px(10.)), point(px(8.), px(5.)))?;
+let scrub = cx.register_cursor(image);
+
+// In any element, like a built-in cursor.
+div().cursor(CursorStyle::Custom(scrub))
+</code></pre>
+<p>The size is in logical points, and the hotspot is measured from the image’s top left. <code>from_svg</code> draws the image at 1x, 2x and 3x, and each platform picks or resamples the sharpest bitmap for the display’s scale. To supply your own pixels, build a <code>CursorBitmap</code> per scale from straight-alpha RGBA8 data and add it with <code>CursorImage::with_bitmap</code>. Text in an SVG isn’t drawn, because no font database is loaded. Registered cursors last for the life of the app, so register each one once and keep the returned <code>CustomCursor</code>.</p>
+<p>To try them, run <code>just shell custom-cursors</code>. The lab shows four SVG cursors on hover tiles and compares a custom scrub cursor with the platform’s resize cursor. Upgrading from core 6? See the <a href="gpui-public-api.html#core-7-custom-cursors">core 7 migration</a>.</p>
 <h2 id="try-the-lab">Try the lab</h2>
 <pre><code class="language-sh">just labs --profile dev shell
 # Linux: request a client frame {#linux-request-a-client-frame}
