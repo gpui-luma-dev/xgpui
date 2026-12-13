@@ -88,7 +88,9 @@ pub struct Scene {
     pub(crate) retry_preview_upload: bool,
     pub(crate) blocked_preview_pages: gpui_util::collections::FxHashSet<AtlasTextureId>,
     pub(crate) paint_operations: Vec<PaintOperation>,
-    primitive_bounds: BoundsTree<ScaledPixels>,
+    /// Kind-free by design (#583 decision D2): insert only with
+    /// `BoundsTree::insert_kind_free`, so fences keep consecutive orders.
+    primitive_bounds: BoundsTree,
     layer_stack: Vec<DrawOrder>,
     sort_keys: Vec<(u64, usize)>,
     sprite_animations: gpui_util::collections::FxHashMap<u64, SpriteAnimation>,
@@ -139,7 +141,7 @@ impl Scene {
     }
 
     pub fn push_layer(&mut self, bounds: Bounds<ScaledPixels>) {
-        let order = self.primitive_bounds.insert(bounds);
+        let order = self.primitive_bounds.insert_kind_free(bounds);
         self.layer_stack.push(order);
         self.paint_operations
             .push(PaintOperation::StartLayer(bounds));
@@ -174,21 +176,23 @@ impl Scene {
         }
 
         // A backdrop is a global pass barrier, including inside a native layer
-        // whose children would otherwise share a draw order.
+        // whose children would otherwise share a draw order. Inserting the
+        // fence twice gives two consecutive orders, because the scene's tree
+        // never shares an order between intersecting bounds.
         let order = if matches!(
             primitive,
             Primitive::Backdrop(_) | Primitive::LayerBoundary(_)
         ) {
             let fence = primitive.content_mask().bounds;
-            let order = self.primitive_bounds.insert(fence);
-            let after = self.primitive_bounds.insert(fence);
+            let order = self.primitive_bounds.insert_kind_free(fence);
+            let after = self.primitive_bounds.insert_kind_free(fence);
             self.layer_stack.fill(after);
             order
         } else {
             self.layer_stack
                 .last()
                 .copied()
-                .unwrap_or_else(|| self.primitive_bounds.insert(clipped_bounds))
+                .unwrap_or_else(|| self.primitive_bounds.insert_kind_free(clipped_bounds))
         };
         match &mut primitive {
             Primitive::LayerBoundary(draw) => {
@@ -707,6 +711,8 @@ pub enum Primitive {
 impl Primitive {
     pub fn bounds(&self) -> &Bounds<ScaledPixels> {
         match self {
+            // An inset shadow paints its element's box around the hole in `bounds`.
+            Primitive::Shadow(shadow) if shadow.inset != 0 => &shadow.element_bounds,
             Primitive::Shadow(shadow) => &shadow.bounds,
             Primitive::Quad(quad) => &quad.bounds,
             Primitive::Path(path) => &path.bounds,
@@ -2099,12 +2105,12 @@ mod preview_atlas_tests {
 
 /// Pin tests for the GPUI 1.32.0 port (gpui-luma-dev/xgpui#583).
 ///
-/// Upstream 1.32.0 replaces `BoundsTree` with a kind-aware tree whose `insert`
-/// can return the same order twice. xgpui's backdrop and layer-capture fences
-/// insert their fence bounds twice to get two consecutive orders, and layers
-/// share one order across their children. These tests pin the exact draw
-/// orders and batch sequence the current scene produces so the port cannot
-/// silently drop a pass barrier or reorder batches.
+/// Upstream 1.32.0's kind-aware `BoundsTree` can return the same order twice;
+/// the scene uses it only through `insert_kind_free` (D2). xgpui's backdrop and
+/// layer-capture fences insert their fence bounds twice to get two consecutive
+/// orders, and layers share one order across their children. These tests pin
+/// the exact draw orders and batch sequence the scene produces, so a later
+/// change cannot silently drop a pass barrier or reorder batches.
 #[cfg(test)]
 mod draw_order_tests {
     use super::*;
