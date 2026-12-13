@@ -167,6 +167,9 @@ struct DirectWriteState {
     fonts: Vec<FontInfo>,
     font_to_font_id: FxHashMap<Font, FontId>,
     font_info_cache: FxHashMap<(usize, FontId), FontId>,
+    /// Four space advances of each first-run font, or `None` when the font has
+    /// no usable space glyph and DirectWrite's default interval applies.
+    tab_intervals: FxHashMap<(FontId, Pixels), Option<Pixels>>,
     layout_line_scratch: Vec<u16>,
     // The in-memory loader borrows these buffers. Drop them after every face.
     font_data: Vec<Cow<'static, [u8]>>,
@@ -203,7 +206,7 @@ impl DirectWriteTextSystem {
             let mut result = None;
             components
                 .factory
-                .GetSystemFontCollection(false, &mut result, true)?;
+                .GetSystemFontCollection(false, &mut result, false)?;
             result.context("Failed to get system font collection")?
         };
         let custom_font_set = unsafe { components.builder.CreateFontSet()? };
@@ -244,6 +247,7 @@ impl DirectWriteTextSystem {
                 fonts: Vec::new(),
                 font_to_font_id: FxHashMap::default(),
                 font_info_cache: FxHashMap::default(),
+                tab_intervals: FxHashMap::default(),
                 layout_line_scratch: Vec::new(),
                 font_data: Vec::new(),
             }),
@@ -592,8 +596,28 @@ impl DirectWriteState {
         font_size: Pixels,
         font_runs: &[FontRun],
     ) -> Result<LineLayout> {
+        let tab_interval = match font_runs.first() {
+            Some(first_run) => {
+                let key = (first_run.font_id, font_size);
+                match self.tab_intervals.get(&key).copied() {
+                    Some(interval) => interval,
+                    None => {
+                        let interval = self.space_tab_interval(first_run.font_id, font_size);
+                        self.tab_intervals.insert(key, interval);
+                        interval
+                    }
+                }
+            }
+            None => None,
+        };
         if !text.contains(is_line_separator) {
-            return self.layout_line_without_separators(components, text, font_size, font_runs);
+            return self.layout_line_without_separators(
+                components,
+                text,
+                font_size,
+                font_runs,
+                tab_interval,
+            );
         }
 
         // DirectWrite honors mandatory breaks even without wrapping. Keep each
@@ -629,8 +653,13 @@ impl DirectWriteState {
                 }
             }
 
-            let segment_layout =
-                self.layout_line_without_separators(components, segment, font_size, &segment_runs)?;
+            let segment_layout = self.layout_line_without_separators(
+                components,
+                segment,
+                font_size,
+                &segment_runs,
+                tab_interval,
+            )?;
             for mut run in segment_layout.runs {
                 for glyph in &mut run.glyphs {
                     glyph.index += text_offset;
@@ -652,12 +681,25 @@ impl DirectWriteState {
         Ok(layout)
     }
 
+    /// Four space advances of `font_id`, from the (possibly varied) face the id
+    /// resolved to. A font with no space glyph maps it to glyph 0; that and a
+    /// non-positive advance keep DirectWrite's default interval instead of
+    /// failing the whole line.
+    fn space_tab_interval(&self, font_id: FontId, font_size: Pixels) -> Option<Pixels> {
+        let space = self.glyph_for_char(font_id, ' ').filter(|id| id.0 != 0)?;
+        let advance = self.get_advance(font_id, space).log_err()?.width;
+        let units_per_em = self.font_metrics(font_id).units_per_em;
+        let interval = font_size * (4.0 * advance / units_per_em as f32);
+        (interval.as_f32().is_finite() && interval > px(0.)).then_some(interval)
+    }
+
     fn layout_line_without_separators(
         &mut self,
         components: &DirectWriteComponents,
         text: &str,
         font_size: Pixels,
         font_runs: &[FontRun],
+        tab_interval: Option<Pixels>,
     ) -> Result<LineLayout> {
         if font_runs.is_empty() {
             return Ok(LineLayout {
@@ -691,6 +733,9 @@ impl DirectWriteState {
                     .cast()?;
                 if let Some(ref fallbacks) = font_info.fallbacks {
                     format.SetFontFallback(fallbacks)?;
+                }
+                if let Some(tab_interval) = tab_interval {
+                    format.SetIncrementalTabStop(tab_interval.as_f32())?;
                 }
 
                 let layout = components.factory.CreateTextLayout(
@@ -2052,9 +2097,121 @@ mod tests {
     use super::DirectWriteTextSystem;
     use crate::direct_write::ClusterAnalyzer;
     use anyhow::Result;
-    use gpui::{Font, FontWeight, PlatformTextSystem, TextRun, TextSystem, WindowTextSystem, px};
-    use std::sync::Arc;
+    use gpui::{
+        Font, FontRun, FontWeight, GlyphId, PlatformTextSystem, TextRun, TextSystem,
+        WindowTextSystem, px,
+    };
+    use std::{borrow::Cow, sync::Arc};
     use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_STRETCH_NORMAL, DWRITE_TEXT_METRICS};
+
+    const GPUI_TEST_COLOR: &[u8] = include_bytes!("../../gpui/test_fonts/GpuiTestColor.ttf");
+
+    /// `GpuiTestColor` with a zero `.notdef` advance, so four "space" advances
+    /// read through glyph 0 would make a zero tab interval.
+    fn with_zero_notdef_advance(data: &[u8]) -> Vec<u8> {
+        let mut data = data.to_vec();
+        let tables = u16::from_be_bytes([data[4], data[5]]) as usize;
+        let record = (0..tables)
+            .map(|index| 12 + index * 16)
+            .find(|&at| &data[at..at + 4] == b"hmtx")
+            .expect("hmtx table");
+        let offset = u32::from_be_bytes(data[record + 8..record + 12].try_into().unwrap()) as usize;
+        data[offset..offset + 2].copy_from_slice(&0u16.to_be_bytes());
+        data
+    }
+
+    // #583: a first run in a font with no space glyph must still shape.
+    // DirectWrite maps the missing space to glyph 0, whose advance says nothing
+    // about tabs (and may be zero), so the line keeps DirectWrite's default
+    // interval instead of failing or using `.notdef`.
+    #[test]
+    fn tab_interval_without_a_space_glyph_still_shapes() -> Result<()> {
+        for data in [
+            Cow::Borrowed(GPUI_TEST_COLOR),
+            Cow::Owned(with_zero_notdef_advance(GPUI_TEST_COLOR)),
+        ] {
+            let fonts = DirectWriteTextSystem::new()?;
+            fonts.add_fonts(vec![data])?;
+            let font_id = fonts.font_id(&Font {
+                family: "GpuiTestColor".into(),
+                ..Default::default()
+            })?;
+            assert_eq!(fonts.glyph_for_char(font_id, ' '), Some(GlyphId(0)));
+            let font_size = px(16.0);
+            let text = "A\tm";
+            let layout = fonts.layout_line(
+                text,
+                font_size,
+                &[FontRun {
+                    font_id,
+                    len: text.len(),
+                }],
+            );
+            assert_eq!(
+                fonts.state.read().tab_intervals.get(&(font_id, font_size)),
+                Some(&None)
+            );
+            let indices = layout
+                .runs
+                .iter()
+                .flat_map(|run| &run.glyphs)
+                .map(|glyph| glyph.index)
+                .collect::<Vec<_>>();
+            assert!(indices.contains(&0) && indices.contains(&2), "{indices:?}");
+            assert!(layout.width > px(0.0));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn tab_intervals_are_cached_by_font_and_size() -> Result<()> {
+        let fonts = DirectWriteTextSystem::new()?;
+        let mut entry_count = 0;
+        for family in ["Consolas", "Segoe UI"] {
+            let font_id = fonts.font_id(&Font {
+                family: family.into(),
+                ..Default::default()
+            })?;
+            for font_size in [px(12.0), px(24.0)] {
+                fonts.layout_line("abc", font_size, &[FontRun { font_id, len: 3 }]);
+                entry_count += 1;
+                let interval = {
+                    let state = fonts.state.read();
+                    assert_eq!(state.tab_intervals.len(), entry_count);
+                    state
+                        .tab_intervals
+                        .get(&(font_id, font_size))
+                        .copied()
+                        .flatten()
+                };
+                assert!(interval.is_some());
+                for text in ["def", "\t", "a\tb"] {
+                    let layout = fonts.layout_line(
+                        text,
+                        font_size,
+                        &[FontRun {
+                            font_id,
+                            len: text.len(),
+                        }],
+                    );
+                    let state = fonts.state.read();
+                    assert_eq!(state.tab_intervals.len(), entry_count);
+                    assert_eq!(
+                        state
+                            .tab_intervals
+                            .get(&(font_id, font_size))
+                            .copied()
+                            .flatten(),
+                        interval
+                    );
+                    if text == "\t" {
+                        assert_eq!(Some(layout.width), interval);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn tabs_preserve_native_advances_and_cursor() -> Result<()> {
@@ -2083,7 +2240,21 @@ mod tests {
                         )?
                     }
                 };
-                let tab_interval = px(unsafe { format.GetIncrementalTabStop() });
+                let tab_interval = text_system
+                    .shape_line(
+                        "    ".into(),
+                        font_size,
+                        &[TextRun {
+                            len: 4,
+                            font: font.clone(),
+                            ..Default::default()
+                        }],
+                        None,
+                    )
+                    .width;
+                unsafe {
+                    format.SetIncrementalTabStop(tab_interval.as_f32())?;
+                }
                 for text in [
                     "ab",
                     "\t",
@@ -2176,6 +2347,79 @@ mod tests {
                         );
                         assert_eq!(shaped.x_for_index(text.len()), shaped.width);
                     }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn tab_stops_use_the_initial_font() -> Result<()> {
+        let platform_text_system = Arc::new(DirectWriteTextSystem::new()?);
+        let text_system = WindowTextSystem::new(Arc::new(TextSystem::new(platform_text_system)));
+        for (initial_family, other_family) in [("Consolas", "Segoe UI"), ("Segoe UI", "Consolas")] {
+            let initial_font = Font {
+                family: initial_family.into(),
+                ..Default::default()
+            };
+            let other_font = Font {
+                family: other_family.into(),
+                ..Default::default()
+            };
+            for font_size in [px(12.0), px(24.0)] {
+                let tab_interval = text_system
+                    .shape_line(
+                        "    ".into(),
+                        font_size,
+                        &[TextRun {
+                            len: 4,
+                            font: initial_font.clone(),
+                            ..Default::default()
+                        }],
+                        None,
+                    )
+                    .width;
+                let letter_width = text_system
+                    .shape_line(
+                        "b".into(),
+                        font_size,
+                        &[TextRun {
+                            len: 1,
+                            font: other_font.clone(),
+                            ..Default::default()
+                        }],
+                        None,
+                    )
+                    .width;
+                for text in ["\t\tb\t", "\t\u{2028}\tb\t", "\t\u{2029}\tb\t"] {
+                    let shaped = text_system.shape_line(
+                        text.into(),
+                        font_size,
+                        &[
+                            TextRun {
+                                len: 1,
+                                font: initial_font.clone(),
+                                ..Default::default()
+                            },
+                            TextRun {
+                                len: text.len() - 1,
+                                font: other_font.clone(),
+                                ..Default::default()
+                            },
+                        ],
+                        None,
+                    );
+                    let second_tab = text.len() - 3;
+                    assert!((shaped.x_for_index(second_tab) - tab_interval).abs() < px(0.001));
+                    assert!(
+                        (shaped.x_for_index(second_tab + 1) - tab_interval * 2.0).abs() < px(0.001)
+                    );
+                    assert!(
+                        (shaped.x_for_index(second_tab + 2) - (tab_interval * 2.0 + letter_width))
+                            .abs()
+                            < px(0.001)
+                    );
+                    assert!((shaped.width - tab_interval * 3.0).abs() < px(0.001));
                 }
             }
         }
@@ -2333,7 +2577,7 @@ mod font_variation_tests {
     use anyhow::{Context, Result};
     use gpui::{
         FontFallbacks, FontFeatures, FontId, FontQuery, FontRun, FontVariations, FontWeight,
-        GlyphId, LineLayout, PlatformTextSystem, RenderGlyphParams, font, point, px,
+        GlyphId, LineLayout, Pixels, PlatformTextSystem, RenderGlyphParams, font, point, px,
     };
     use std::{borrow::Cow, sync::Arc};
     use windows::{
@@ -2597,6 +2841,63 @@ mod font_variation_tests {
             fonts.font_axes(ordinary.runs[0].font_id)?,
             FontQuery::Supported(Vec::new())
         );
+        Ok(())
+    }
+
+    // #583 (zed#66470): the tab interval comes from the face the first run's
+    // id resolved to, so a frozen instance tabs by its own space advance.
+    // Roboto Flex's space doesn't vary with `wdth` (500 units at 25 and 151),
+    // so the `wdth` cases pin placement; Inter's space narrows at `opsz` 32
+    // (576 -> 512 units), which proves the instance face is used.
+    #[test]
+    fn font_variation_tab_interval_follows_a_frozen_instance() -> Result<()> {
+        const INTER: &[u8] = include_bytes!(
+            "../../../../extensions/crates/xgpui-parley/tests/fonts/InterVariable.ttf"
+        );
+        let fonts = backend()?;
+        fonts.add_fonts(vec![Cow::Borrowed(INTER)])?;
+        let size = 24.0;
+        let interval_for = |family: &str, axis: Option<(&str, f32)>| -> Result<Pixels> {
+            let mut descriptor = font(family);
+            if let Some(axis) = axis {
+                descriptor.variations = axes(&[axis]);
+            }
+            let id = fonts.font_id(&descriptor)?;
+            let spaces = line(&fonts, id, "    ", size)?.width;
+            let tabbed = line(&fonts, id, "\tX", size)?;
+            let interval = fonts
+                .state
+                .read()
+                .tab_intervals
+                .get(&(id, px(size)))
+                .copied()
+                .flatten()
+                .context("no cached tab interval")?;
+            assert!(
+                (interval - spaces).abs() < px(0.01),
+                "{family} {axis:?}: interval {interval:?}, four spaces {spaces:?}"
+            );
+            let x = tabbed
+                .runs
+                .iter()
+                .flat_map(|run| &run.glyphs)
+                .find(|glyph| glyph.index == 1)
+                .context("no glyph for X")?
+                .position
+                .x;
+            assert!(
+                (x - interval).abs() < px(0.01),
+                "{family} {axis:?}: X at {x:?}"
+            );
+            Ok(interval)
+        };
+        let flex = interval_for("Roboto Flex", None)?;
+        assert_eq!(interval_for("Roboto Flex", Some(("wdth", 25.0)))?, flex);
+        assert_eq!(interval_for("Roboto Flex", Some(("wdth", 151.0)))?, flex);
+        let inter = interval_for("Inter Variable", None)?;
+        let inter_display = interval_for("Inter Variable", Some(("opsz", 32.0)))?;
+        assert!((inter - px(size * 4.0 * 576.0 / 2048.0)).abs() < px(0.01));
+        assert!((inter_display - px(size * 4.0 * 512.0 / 2048.0)).abs() < px(0.01));
         Ok(())
     }
 }
