@@ -82,7 +82,7 @@ gpui-linux = { package = "xgpui-linux", path = "../../gpui/crates/gpui-linux", v
 
 [target.'cfg(target_os = "windows")'.dependencies]
 gpui-windows = { package = "xgpui-windows", path = "../../gpui/crates/gpui-windows", version = "6.0.0" }
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dwm", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
 raw-window-handle = { version = "0.6" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -258,6 +258,12 @@ required-features = ["native-window-tests"]
 [[test]]
 name = "windows_close"
 path = "tests/windows_close.rs"
+harness = false
+required-features = ["windows-window-tests"]
+
+[[test]]
+name = "windows_presentability"
+path = "tests/windows_presentability.rs"
 harness = false
 required-features = ["windows-window-tests"]
 

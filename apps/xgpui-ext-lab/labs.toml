@@ -606,6 +606,13 @@ profile = "dev"
 cargo = ["test", "--features", "windows-window-tests", "--test", "windows_close"]
 
 [[lab.task]]
+name = "presentability"
+about = "A cloaked window reports Hidden, then Visible, and resumes drawing (#583)"
+platforms = ["windows"]
+profile = "dev"
+cargo = ["test", "--features", "windows-window-tests", "--test", "windows_presentability"]
+
+[[lab.task]]
 name = "shader"
 about = "xgpui-shader custom paint read back from a live window"
 platforms = ["windows", "macos"]

@@ -1009,6 +1009,9 @@ pub struct App {
     pub(crate) keystroke_observers: SingleSubscriberSet<KeystrokeObserver>,
     pub(crate) keystroke_interceptors: SingleSubscriberSet<KeystrokeObserver>,
     pub(crate) keyboard_layout_observers: SingleSubscriberSet<Handler>,
+    pub(crate) text_scale_factor_observers: SingleSubscriberSet<Handler>,
+    /// The text scale factor as of the last notification, to notify only on a change.
+    text_scale_factor: f32,
     missing_glyph_callback: Rc<MissingGlyphCallbackSlot>,
     pub(crate) thermal_state_observers: SingleSubscriberSet<Handler>,
     desktop_preferences_observers: SingleSubscriberSet<Handler>,
@@ -1178,6 +1181,8 @@ impl App {
                 keystroke_observers: SingleSubscriberSet::new(),
                 keystroke_interceptors: SingleSubscriberSet::new(),
                 keyboard_layout_observers: SingleSubscriberSet::new(),
+                text_scale_factor_observers: SingleSubscriberSet::new(),
+                text_scale_factor: platform.text_scale_factor(),
                 missing_glyph_callback: Rc::default(),
                 thermal_state_observers: SingleSubscriberSet::new(),
                 desktop_preferences_observers: SingleSubscriberSet::new(),
@@ -1258,7 +1263,18 @@ impl App {
                         cx.desktop_preferences_observers
                             .clone()
                             .retain(|callback| callback(cx));
+                        // The text scale factor derives from the desktop preferences.
+                        cx.text_scale_factor_changed();
                     });
+                }
+            }
+        }));
+
+        platform.on_text_scale_factor_change(Box::new({
+            let app = Rc::downgrade(&app);
+            move || {
+                if let Some(app) = app.upgrade() {
+                    app.borrow_mut().update(|cx| cx.text_scale_factor_changed());
                 }
             }
         }));
@@ -2141,6 +2157,42 @@ impl App {
             }))
     }
 
+    /// Returns the factor by which text should be scaled, on top of the window's scale factor.
+    ///
+    /// xgpui: derived from [`Self::desktop_preferences`]' `text_scale`, clamped to 0.5–3.0, so
+    /// both report the same desktop setting. It's `1.0` on X11, where the desktop folds the text
+    /// scale into `Xft.dpi` and so into the window's scale factor.
+    pub fn text_scale_factor(&self) -> f32 {
+        self.platform.text_scale_factor()
+    }
+
+    /// Invokes a handler when the text scale factor changes
+    ///
+    /// xgpui: runs once per change, after the [`Self::observe_desktop_preferences`]
+    /// observers when a desktop preference change caused it.
+    pub fn on_text_scale_factor_change<F>(&self, mut callback: F) -> Subscription
+    where
+        F: 'static + FnMut(&mut App),
+    {
+        self.text_scale_factor_observers.insert(Box::new(move |cx| {
+            callback(cx);
+            true
+        }))
+    }
+
+    /// Notifies the text scale factor observers if the factor changed since their last
+    /// notification.
+    fn text_scale_factor_changed(&mut self) {
+        let text_scale_factor = self.platform.text_scale_factor();
+        if text_scale_factor == self.text_scale_factor {
+            return;
+        }
+        self.text_scale_factor = text_scale_factor;
+        self.text_scale_factor_observers
+            .clone()
+            .retain(|callback| callback(self));
+    }
+
     /// Reads data from the platform clipboard.
     pub fn read_from_clipboard(&self) -> Option<ClipboardItem> {
         self.platform.read_from_clipboard()
@@ -2291,8 +2343,11 @@ impl App {
     ///
     /// Best-effort: some platforms cannot retract a notification once shown,
     /// in which case it ages out of the notification center on its own.
-    pub fn dismiss_system_notification(&self, tag: &str) {
-        self.platform.dismiss_system_notification(tag);
+    /// The task completes after the platform calls return, not after any
+    /// asynchronous work inside the operating system. Dropping it does not
+    /// cancel dismissal.
+    pub fn dismiss_system_notification(&self, tag: &str) -> Task<()> {
+        self.platform.dismiss_system_notification(tag)
     }
 
     /// Registers the handler invoked when the user activates a system
@@ -4527,10 +4582,9 @@ mod test {
 
     /// Pins behaviour for the #583 port (GPUI 1.32.0, decision D7): dismissing
     /// a system notification by tag removes only that notification, and
-    /// dismissing an unknown tag changes nothing that was delivered. D7 adopts
-    /// upstream's `Task<()>` return for `dismiss_system_notification`, so the
-    /// port is expected to change each dismiss call below (one line each) to
-    /// `.detach()` or `.await`; the assertions must keep passing unchanged.
+    /// dismissing an unknown tag changes nothing that was delivered. D7 adopted
+    /// upstream's `Task<()>` return for `dismiss_system_notification`; the
+    /// dismissal happens before the task is awaited or dropped.
     #[crate::test]
     async fn dismissing_system_notification_removes_only_its_tag(cx: &mut TestAppContext) {
         fn notification(tag: &str) -> crate::SystemNotification {
@@ -4556,15 +4610,17 @@ mod test {
         assert_eq!(delivered_tags(cx), ["a", "b"]);
 
         // An unknown tag is a no-op for delivered notifications.
-        cx.update(|cx| cx.dismiss_system_notification("missing"));
+        cx.update(|cx| cx.dismiss_system_notification("missing"))
+            .await;
         assert_eq!(delivered_tags(cx), ["a", "b"]);
 
         // A known tag removes that notification and leaves the others.
-        cx.update(|cx| cx.dismiss_system_notification("a"));
+        cx.update(|cx| cx.dismiss_system_notification("a")).await;
         assert_eq!(delivered_tags(cx), ["b"]);
 
-        // Dismissing it again is also a no-op.
-        cx.update(|cx| cx.dismiss_system_notification("a"));
+        // Dismissing it again is also a no-op, and dropping the task
+        // doesn't cancel the dismissal.
+        drop(cx.update(|cx| cx.dismiss_system_notification("a")));
         assert_eq!(delivered_tags(cx), ["b"]);
 
         // The test platform records every dismiss request, known or not.

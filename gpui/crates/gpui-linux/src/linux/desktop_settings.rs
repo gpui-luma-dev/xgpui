@@ -149,8 +149,8 @@ fn gnome(values: &HashMap<String, String>) -> Snapshot {
     let mut s = Snapshot::default();
     s.preferences.font = get("interface", "font-name").and_then(string);
     s.preferences.text_scale = get("interface", "text-scaling-factor")
-        .and_then(|s| s.parse::<f32>().ok())
-        .filter(|v| v.is_finite() && *v > 0.0);
+        .and_then(|s| s.parse::<f64>().ok())
+        .and_then(super::text_scale_factor);
     s.preferences.reduced_motion = get("interface", "enable-animations")
         .and_then(|s| s.parse::<bool>().ok())
         .map(|v| !v);
@@ -264,6 +264,25 @@ mod tests {
         assert_eq!(gnome(&HashMap::new()), Snapshot::default());
         for invalid in ["unquoted", "'broken", "'bad\\q'", "''"] {
             assert_eq!(string(invalid), None);
+        }
+    }
+
+    #[test]
+    fn gnome_text_scale_is_clamped_like_the_portal() {
+        for (value, expected) in [
+            ("1.25", Some(1.25)),
+            ("10", Some(3.0)),
+            ("0.1", Some(0.5)),
+            ("0", None),
+            ("-1", None),
+            ("nan", None),
+            ("inf", None),
+        ] {
+            let values = HashMap::from([(
+                "org.gnome.desktop.interface/text-scaling-factor".into(),
+                value.into(),
+            )]);
+            assert_eq!(gnome(&values).preferences.text_scale, expected, "{value}");
         }
     }
 

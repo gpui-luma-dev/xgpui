@@ -1045,7 +1045,6 @@ impl WaylandConnection {
         let mut in_progress_outputs = FxHashMap::default();
         #[allow(clippy::mutable_key_type)]
         let mut wl_outputs: FxHashMap<ObjectId, wl_output::WlOutput> = FxHashMap::default();
-        #[allow(clippy::mutable_key_type)]
         let mut output_globals: FxHashMap<u32, ObjectId> = FxHashMap::default();
         globals.contents().with_list(|list| -> anyhow::Result<()> {
             for global in list {
@@ -2485,9 +2484,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 if let Some(window) = get_window(&mut state, &surface.id()) {
                     state.mouse_focused_window = Some(window.clone());
 
-                    if state.enter_token.is_some() {
-                        state.enter_token = None;
-                    }
+                    state.enter_token = None;
                     state.cursor_hidden_window = None;
                     state.apply_focused_cursor();
                     let modifiers = state.modifiers;
