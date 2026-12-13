@@ -4158,4 +4158,52 @@ mod test {
     fn missing_glyph(grapheme: &'static str) -> MissingGlyph {
         MissingGlyph::new(grapheme.into(), FallbackFontClass::Proportional)
     }
+
+    /// Pins behaviour for the #583 port (GPUI 1.32.0, decision D7): dismissing
+    /// a system notification by tag removes only that notification, and
+    /// dismissing an unknown tag changes nothing that was delivered. D7 adopts
+    /// upstream's `Task<()>` return for `dismiss_system_notification`, so the
+    /// port is expected to change each dismiss call below (one line each) to
+    /// `.detach()` or `.await`; the assertions must keep passing unchanged.
+    #[crate::test]
+    async fn dismissing_system_notification_removes_only_its_tag(cx: &mut TestAppContext) {
+        fn notification(tag: &str) -> crate::SystemNotification {
+            crate::SystemNotification {
+                tag: tag.to_string().into(),
+                title: "Title".into(),
+                body: "Body".into(),
+                actions: Vec::new(),
+            }
+        }
+        let delivered_tags = |cx: &TestAppContext| -> Vec<String> {
+            cx.delivered_system_notifications()
+                .into_iter()
+                .map(|notification| notification.tag.to_string())
+                .collect()
+        };
+
+        cx.update(|cx| {
+            cx.set_app_identity("com.example.tasks", "Tasks");
+            cx.show_system_notification(notification("a"));
+            cx.show_system_notification(notification("b"));
+        });
+        assert_eq!(delivered_tags(cx), ["a", "b"]);
+
+        // An unknown tag is a no-op for delivered notifications.
+        cx.update(|cx| cx.dismiss_system_notification("missing"));
+        assert_eq!(delivered_tags(cx), ["a", "b"]);
+
+        // A known tag removes that notification and leaves the others.
+        cx.update(|cx| cx.dismiss_system_notification("a"));
+        assert_eq!(delivered_tags(cx), ["b"]);
+
+        // Dismissing it again is also a no-op.
+        cx.update(|cx| cx.dismiss_system_notification("a"));
+        assert_eq!(delivered_tags(cx), ["b"]);
+
+        // The test platform records every dismiss request, known or not.
+        assert_eq!(cx.dismissed_system_notifications(), ["missing", "a", "a"]);
+        // Showing and dismissing never rewrites the shown history.
+        assert_eq!(cx.shown_system_notifications().len(), 2);
+    }
 }

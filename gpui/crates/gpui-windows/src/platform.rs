@@ -2070,6 +2070,42 @@ mod tests {
 
     use super::{encode_restart_arguments, username_and_password};
 
+    /// Pins behaviour for the #583 port (GPUI 1.32.0): every private
+    /// `WM_GPUI_*` message that the platform's message-only window procedure
+    /// (`handle_msg`) matches must have its own value, so a renumbered or new
+    /// upstream message cannot silently take over another's handler.
+    /// `WM_GPUI_DESKTOP_PREFERENCES_CHANGED` shares `WM_USER + 11` with the
+    /// per-window `WM_GPUI_REFRESH_SYSTEM_CURSOR`; that is fine because they
+    /// go to different HWNDs (events.rs pins the window procedure's set).
+    #[test]
+    fn platform_procedure_gpui_messages_are_distinct() {
+        use crate::*;
+        let messages = [
+            ("WM_GPUI_CLOSE_ONE_WINDOW", WM_GPUI_CLOSE_ONE_WINDOW),
+            (
+                "WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD",
+                WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD,
+            ),
+            ("WM_GPUI_DOCK_MENU_ACTION", WM_GPUI_DOCK_MENU_ACTION),
+            (
+                "WM_GPUI_KEYBOARD_LAYOUT_CHANGED",
+                WM_GPUI_KEYBOARD_LAYOUT_CHANGED,
+            ),
+            ("WM_GPUI_DISPLAYS_CHANGED", WM_GPUI_DISPLAYS_CHANGED),
+            (
+                "WM_GPUI_DESKTOP_PREFERENCES_CHANGED",
+                super::WM_GPUI_DESKTOP_PREFERENCES_CHANGED,
+            ),
+            ("WM_GPUI_GPU_DEVICE_LOST", WM_GPUI_GPU_DEVICE_LOST),
+            ("WM_GPUI_GPU_DEVICE_FAILED", WM_GPUI_GPU_DEVICE_FAILED),
+        ];
+        for (index, (name, value)) in messages.iter().enumerate() {
+            for (other_name, other_value) in &messages[index + 1..] {
+                assert_ne!(value, other_value, "{name} collides with {other_name}");
+            }
+        }
+    }
+
     #[test]
     fn test_read_credential_with_username() {
         assert_eq!(

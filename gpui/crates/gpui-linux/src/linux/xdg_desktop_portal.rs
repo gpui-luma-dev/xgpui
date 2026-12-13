@@ -503,6 +503,50 @@ mod tests {
         assert_eq!(action(Some("unsupported".into())), None);
     }
 
+    /// Pins behaviour for the #583 port (GPUI 1.32.0): today the portal's
+    /// `text-scaling-factor` is passed through unclamped when it is finite,
+    /// positive and representable as a positive `f32`; anything else is
+    /// ignored so the native fallback can supply a value. Package 09
+    /// (decision D6) will clamp to 0.5..=3.0 and must change these
+    /// expectations deliberately, not as a side effect of the port.
+    #[test]
+    fn text_scaling_factor_is_unclamped_today() {
+        fn text_scale(scale: f64) -> Option<f32> {
+            let values = HashMap::from([(
+                NAMESPACES[1].into(),
+                HashMap::from([("text-scaling-factor".into(), owned(scale))]),
+            )]);
+            Snapshot::from_values(&values).preferences.text_scale
+        }
+        assert_eq!(text_scale(1.25), Some(1.25));
+        // Not clamped to 3.0 or 0.5 today.
+        assert_eq!(text_scale(10.0), Some(10.0));
+        assert_eq!(text_scale(0.1), Some(0.1));
+        // Rejected rather than clamped today.
+        assert_eq!(text_scale(f64::NAN), None);
+        assert_eq!(text_scale(f64::INFINITY), None);
+        assert_eq!(text_scale(0.0), None);
+        assert_eq!(text_scale(-1.25), None);
+        // Above f32::MAX, or so small it rounds to 0.0 as f32.
+        assert_eq!(text_scale(1e300), None);
+        assert_eq!(text_scale(1e-50), None);
+
+        // A rejected portal value reveals the native fallback's value.
+        let fallback = Snapshot {
+            preferences: gpui::DesktopPreferences {
+                text_scale: Some(1.5),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let values = HashMap::from([(
+            NAMESPACES[1].into(),
+            HashMap::from([("text-scaling-factor".into(), owned(f64::NAN))]),
+        )]);
+        let snapshot = Snapshot::from_values(&values).with_fallback(&fallback);
+        assert_eq!(snapshot.preferences.text_scale, Some(1.5));
+    }
+
     #[test]
     fn unchanged_snapshots_do_not_notify_and_removal_clears_preferences() {
         let (sender, receiver) = calloop::channel::channel();

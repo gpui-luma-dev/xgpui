@@ -374,7 +374,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Bounds, Point, Size};
+    use crate::{Bounds, Point, ScaledPixels, Size};
     use rand::{Rng, SeedableRng};
 
     #[test]
@@ -468,5 +468,411 @@ mod tests {
                 assert_eq!(actual_ordering, expected_ordering);
             }
         }
+    }
+
+    // ---------------------------------------------------------------------
+    // Pin tests for the GPUI 1.32.0 port (gpui-luma-dev/xgpui#583).
+    //
+    // Upstream 1.32.0 replaces this tree with a kind-aware paged tree whose
+    // `insert` may return the same order for consecutive inserts. xgpui's
+    // backdrop and layer-capture barriers rely on today's kind-free contract:
+    // `insert` returns 1 + the highest order of any previously inserted bounds
+    // that intersect (strictly, per `Bounds::intersects`), or 1 if none do.
+    // These tests are kind-free ports of the upstream `test_oracle_*` suite and
+    // its edge cases, checked against a brute-force oracle of that contract.
+    // ---------------------------------------------------------------------
+
+    const ORACLE_ITEM_COUNT: usize = 2_500;
+
+    fn scaled(x: f32, y: f32, width: f32, height: f32) -> Bounds<ScaledPixels> {
+        Bounds {
+            origin: Point {
+                x: ScaledPixels(x),
+                y: ScaledPixels(y),
+            },
+            size: Size {
+                width: ScaledPixels(width),
+                height: ScaledPixels(height),
+            },
+        }
+    }
+
+    /// Brute-force model of the current insert contract.
+    fn oracle_ordering(
+        inserted: &[(Bounds<ScaledPixels>, u32)],
+        new: &Bounds<ScaledPixels>,
+    ) -> u32 {
+        inserted
+            .iter()
+            .filter(|(bounds, _)| bounds.intersects(new))
+            .map(|(_, order)| *order)
+            .max()
+            .unwrap_or(0)
+            + 1
+    }
+
+    /// Inserts every item into `tree` and the oracle, asserting they agree.
+    fn assert_matches_oracle(
+        tree: &mut BoundsTree<ScaledPixels>,
+        items: &[Bounds<ScaledPixels>],
+        label: &str,
+    ) {
+        let mut inserted = Vec::with_capacity(items.len());
+        for (index, item) in items.iter().enumerate() {
+            let expected = oracle_ordering(&inserted, item);
+            let actual = tree.insert(*item);
+            assert_eq!(actual, expected, "{label}: item {index} {item:?}");
+            inserted.push((*item, expected));
+        }
+    }
+
+    fn log_uniform(rng: &mut impl Rng, min: f32, max: f32) -> f32 {
+        rng.random_range(min.ln()..max.ln()).exp()
+    }
+
+    fn overlap_scenario(rng: &mut impl Rng) -> Vec<Bounds<ScaledPixels>> {
+        (0..ORACLE_ITEM_COUNT)
+            .map(|_| {
+                scaled(
+                    rng.random_range(0.0..200.0),
+                    rng.random_range(0.0..200.0),
+                    rng.random_range(10.0..100.0),
+                    rng.random_range(10.0..100.0),
+                )
+            })
+            .collect()
+    }
+
+    fn nested_shrinking_scenario() -> Vec<Bounds<ScaledPixels>> {
+        (0..ORACLE_ITEM_COUNT)
+            .map(|index| {
+                let inset = index as f32 * 0.2;
+                scaled(inset, inset, 1_200.0 - inset * 2.0, 1_000.0 - inset * 2.0)
+            })
+            .collect()
+    }
+
+    fn nested_growing_scenario() -> Vec<Bounds<ScaledPixels>> {
+        let mut items = nested_shrinking_scenario();
+        items.reverse();
+        items
+    }
+
+    fn clusters_scenario(rng: &mut impl Rng) -> Vec<Bounds<ScaledPixels>> {
+        let centers: Vec<(f32, f32)> = (0..24)
+            .map(|_| {
+                (
+                    rng.random_range(0.0..4_000.0),
+                    rng.random_range(0.0..3_000.0),
+                )
+            })
+            .collect();
+        (0..ORACLE_ITEM_COUNT)
+            .map(|_| {
+                let (center_x, center_y) = centers[rng.random_range(0..centers.len())];
+                scaled(
+                    center_x + rng.random_range(-60.0..60.0),
+                    center_y + rng.random_range(-60.0..60.0),
+                    rng.random_range(1.0..40.0),
+                    rng.random_range(1.0..40.0),
+                )
+            })
+            .collect()
+    }
+
+    fn grid_scenario(rng: &mut impl Rng) -> Vec<Bounds<ScaledPixels>> {
+        let columns = 50;
+        (0..ORACLE_ITEM_COUNT)
+            .map(|index| {
+                let column = (index % columns) as f32;
+                let row = (index / columns) as f32;
+                if rng.random_ratio(1, 10) {
+                    scaled(
+                        column * 20.0 - 5.0,
+                        row * 20.0 - 5.0,
+                        rng.random_range(20.0..90.0),
+                        rng.random_range(20.0..90.0),
+                    )
+                } else {
+                    scaled(column * 20.0, row * 20.0, 20.0, 20.0)
+                }
+            })
+            .collect()
+    }
+
+    fn stripes_scenario(rng: &mut impl Rng) -> Vec<Bounds<ScaledPixels>> {
+        (0..ORACLE_ITEM_COUNT)
+            .map(|index| {
+                let offset = (index % 200) as f32 * 18.0;
+                if index % 2 == 0 {
+                    scaled(0.0, offset, 3_600.0, rng.random_range(4.0..24.0))
+                } else {
+                    scaled(offset, 0.0, rng.random_range(4.0..24.0), 3_600.0)
+                }
+            })
+            .collect()
+    }
+
+    fn overlay_scenario(rng: &mut impl Rng) -> Vec<Bounds<ScaledPixels>> {
+        (0..ORACLE_ITEM_COUNT)
+            .map(|index| {
+                if index % 250 == 249 {
+                    scaled(
+                        rng.random_range(-50.0..50.0),
+                        rng.random_range(-50.0..50.0),
+                        rng.random_range(800.0..1_200.0),
+                        rng.random_range(600.0..900.0),
+                    )
+                } else {
+                    scaled(
+                        rng.random_range(0.0..1_000.0),
+                        rng.random_range(0.0..800.0),
+                        rng.random_range(2.0..60.0),
+                        rng.random_range(2.0..20.0),
+                    )
+                }
+            })
+            .collect()
+    }
+
+    fn random_scenario(rng: &mut impl Rng) -> Vec<Bounds<ScaledPixels>> {
+        (0..ORACLE_ITEM_COUNT)
+            .map(|_| {
+                scaled(
+                    rng.random_range(-500.0..3_000.0),
+                    rng.random_range(-500.0..2_000.0),
+                    log_uniform(rng, 0.5, 2_000.0),
+                    log_uniform(rng, 0.5, 2_000.0),
+                )
+            })
+            .collect()
+    }
+
+    /// #583 pin: random overlapping bounds match the kind-free oracle.
+    #[test]
+    fn pin_583_oracle_overlap() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(1);
+        let items = overlap_scenario(&mut rng);
+        assert_matches_oracle(&mut BoundsTree::default(), &items, "overlap");
+    }
+
+    /// #583 pin: strictly nested, shrinking bounds each get a new order.
+    #[test]
+    fn pin_583_oracle_nested_shrinking() {
+        let items = nested_shrinking_scenario();
+        assert_matches_oracle(&mut BoundsTree::default(), &items, "nested shrinking");
+        let mut tree = BoundsTree::default();
+        for (index, item) in items.into_iter().enumerate() {
+            assert_eq!(tree.insert(item), index as u32 + 1);
+        }
+    }
+
+    /// #583 pin: strictly nested, growing bounds each get a new order.
+    #[test]
+    fn pin_583_oracle_nested_growing() {
+        let items = nested_growing_scenario();
+        assert_matches_oracle(&mut BoundsTree::default(), &items, "nested growing");
+        let mut tree = BoundsTree::default();
+        for (index, item) in items.into_iter().enumerate() {
+            assert_eq!(tree.insert(item), index as u32 + 1);
+        }
+    }
+
+    /// #583 pin: clustered small bounds match the oracle.
+    #[test]
+    fn pin_583_oracle_clusters() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(4);
+        let items = clusters_scenario(&mut rng);
+        assert_matches_oracle(&mut BoundsTree::default(), &items, "clusters");
+    }
+
+    /// #583 pin: a touching grid with occasional overlapping cells matches the oracle.
+    #[test]
+    fn pin_583_oracle_grid() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(5);
+        let items = grid_scenario(&mut rng);
+        assert_matches_oracle(&mut BoundsTree::default(), &items, "grid");
+    }
+
+    /// #583 pin: crossing horizontal and vertical stripes match the oracle.
+    #[test]
+    fn pin_583_oracle_stripes() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(6);
+        let items = stripes_scenario(&mut rng);
+        assert_matches_oracle(&mut BoundsTree::default(), &items, "stripes");
+    }
+
+    /// #583 pin: small items with periodic full-screen overlays match the oracle.
+    #[test]
+    fn pin_583_oracle_overlay() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(7);
+        let items = overlay_scenario(&mut rng);
+        assert_matches_oracle(&mut BoundsTree::default(), &items, "overlay");
+    }
+
+    /// #583 pin: log-uniform random bounds match the oracle.
+    #[test]
+    fn pin_583_oracle_random() {
+        for seed in [8, 9, 10] {
+            let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
+            let items = random_scenario(&mut rng);
+            assert_matches_oracle(
+                &mut BoundsTree::default(),
+                &items,
+                &format!("random seed {seed}"),
+            );
+        }
+    }
+
+    /// #583 pin: inserting the same bounds twice in a row returns `o` then
+    /// `o + 1`. `Scene::insert_primitive` relies on this to give backdrop and
+    /// layer-capture fences two consecutive orders; a tree that returned the
+    /// same order twice would silently drop those pass barriers.
+    #[test]
+    fn pin_583_same_bounds_twice_returns_consecutive_orders() {
+        let mut tree = BoundsTree::default();
+        let fence = scaled(0.0, 0.0, 100.0, 100.0);
+        assert_eq!(tree.insert(fence), 1);
+        assert_eq!(tree.insert(fence), 2);
+
+        // Repeats keep advancing, also after unrelated and overlapping inserts.
+        assert_eq!(tree.insert(scaled(200.0, 200.0, 10.0, 10.0)), 1);
+        assert_eq!(tree.insert(scaled(10.0, 10.0, 10.0, 10.0)), 3);
+        assert_eq!(tree.insert(fence), 4);
+        assert_eq!(tree.insert(fence), 5);
+        assert_eq!(tree.insert(scaled(50.0, 50.0, 1.0, 1.0)), 6);
+
+        // A disjoint pair keeps its own consecutive orders.
+        let elsewhere = scaled(200.0, 200.0, 10.0, 10.0);
+        assert_eq!(tree.insert(elsewhere), 2);
+        assert_eq!(tree.insert(elsewhere), 3);
+
+        // Every repeat of the same bounds advances by exactly one.
+        let mut tree = BoundsTree::default();
+        for expected in 1..=100 {
+            assert_eq!(tree.insert(fence), expected);
+        }
+    }
+
+    /// #583 pin: disjoint bounds all share order 1.
+    #[test]
+    fn pin_583_disjoint_bounds_share_order() {
+        let mut tree = BoundsTree::default();
+        for index in 0..ORACLE_ITEM_COUNT {
+            let item = scaled(index as f32 * 10.0, 0.0, 5.0, 5.0);
+            assert_eq!(tree.insert(item), 1);
+        }
+    }
+
+    /// #583 pin: bounds that only share an edge or a corner do not intersect.
+    #[test]
+    fn pin_583_touching_edges() {
+        let mut tree = BoundsTree::default();
+        assert_eq!(tree.insert(scaled(0.0, 0.0, 10.0, 10.0)), 1);
+        assert_eq!(tree.insert(scaled(10.0, 0.0, 10.0, 10.0)), 1);
+        assert_eq!(tree.insert(scaled(0.0, 10.0, 10.0, 10.0)), 1);
+        assert_eq!(tree.insert(scaled(10.0, 10.0, 10.0, 10.0)), 1);
+        assert_eq!(tree.insert(scaled(-10.0, -10.0, 10.0, 10.0)), 1);
+        assert_eq!(tree.insert(scaled(9.0, 9.0, 2.0, 2.0)), 2);
+
+        let mut rng = rand::rngs::StdRng::seed_from_u64(11);
+        let items: Vec<_> = (0..ORACLE_ITEM_COUNT)
+            .map(|_| {
+                scaled(
+                    rng.random_range(0..40) as f32 * 5.0,
+                    rng.random_range(0..40) as f32 * 5.0,
+                    rng.random_range(0..6) as f32 * 5.0,
+                    rng.random_range(0..6) as f32 * 5.0,
+                )
+            })
+            .collect();
+        assert_matches_oracle(&mut BoundsTree::default(), &items, "touching");
+    }
+
+    /// #583 pin: bounds contained in, or containing, earlier bounds are ordered
+    /// after them.
+    #[test]
+    fn pin_583_contained_bounds() {
+        let mut tree = BoundsTree::default();
+        assert_eq!(tree.insert(scaled(0.0, 0.0, 100.0, 100.0)), 1);
+        // Contained.
+        assert_eq!(tree.insert(scaled(10.0, 10.0, 10.0, 10.0)), 2);
+        // Contained in the outer box only.
+        assert_eq!(tree.insert(scaled(50.0, 50.0, 10.0, 10.0)), 2);
+        // Containing everything so far.
+        assert_eq!(tree.insert(scaled(-10.0, -10.0, 200.0, 200.0)), 3);
+        // Contained in all of the above.
+        assert_eq!(tree.insert(scaled(12.0, 12.0, 1.0, 1.0)), 4);
+    }
+
+    /// #583 pin: zero and negative sizes follow `Bounds::intersects`. A
+    /// zero-size point strictly inside other bounds intersects them; two
+    /// zero-size points at the same position do not.
+    #[test]
+    fn pin_583_zero_and_negative_sizes() {
+        let mut tree = BoundsTree::default();
+        assert_eq!(tree.insert(scaled(0.0, 0.0, 100.0, 100.0)), 1);
+        assert_eq!(tree.insert(scaled(10.0, 10.0, 0.0, 0.0)), 2);
+        assert_eq!(tree.insert(scaled(10.0, 10.0, 0.0, 10.0)), 2);
+        assert_eq!(tree.insert(scaled(50.0, 50.0, -10.0, -10.0)), 2);
+        assert_eq!(tree.insert(scaled(50.0, 50.0, 10.0, 10.0)), 2);
+        assert_eq!(tree.insert(scaled(200.0, 200.0, 0.0, 0.0)), 1);
+        assert_eq!(tree.insert(scaled(200.0, 200.0, 0.0, 0.0)), 1);
+        assert_eq!(tree.insert(scaled(300.0, 300.0, -10.0, -10.0)), 1);
+        assert_eq!(tree.insert(scaled(300.0, 300.0, -10.0, -10.0)), 1);
+
+        let mut rng = rand::rngs::StdRng::seed_from_u64(12);
+        let items: Vec<_> = (0..ORACLE_ITEM_COUNT)
+            .map(|_| {
+                scaled(
+                    rng.random_range(-300.0..300.0),
+                    rng.random_range(-300.0..300.0),
+                    rng.random_range(-80.0..80.0),
+                    rng.random_range(-80.0..80.0),
+                )
+            })
+            .collect();
+        assert_matches_oracle(&mut BoundsTree::default(), &items, "negative sizes");
+    }
+
+    /// #583 pin: bounds entirely in negative coordinates match the oracle.
+    #[test]
+    fn pin_583_negative_coordinates() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(13);
+        let items: Vec<_> = (0..ORACLE_ITEM_COUNT)
+            .map(|_| {
+                scaled(
+                    rng.random_range(-5_000.0..-1_000.0),
+                    rng.random_range(-5_000.0..-1_000.0),
+                    log_uniform(&mut rng, 1.0, 1_500.0),
+                    log_uniform(&mut rng, 1.0, 1_500.0),
+                )
+            })
+            .collect();
+        assert_matches_oracle(&mut BoundsTree::default(), &items, "negative coordinates");
+    }
+
+    /// #583 pin: a cleared tree restarts ordering from 1, as `Scene::clear` expects.
+    #[test]
+    fn pin_583_clear_reuse() {
+        let mut tree = BoundsTree::default();
+        for seed in 15..18 {
+            let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
+            let items = random_scenario(&mut rng);
+            tree.clear();
+            assert_eq!(tree.insert(scaled(0.0, 0.0, 1.0, 1.0)), 1);
+            tree.clear();
+            assert_matches_oracle(&mut tree, &items, &format!("clear reuse seed {seed}"));
+        }
+    }
+
+    /// #583 pin: an internal node's union must not lose the exact right edge of
+    /// a thin child far from the other child.
+    #[test]
+    fn pin_583_union_keeps_exact_corners() {
+        let mut tree = BoundsTree::default();
+        assert_eq!(tree.insert(scaled(0.0, 0.0, 0.1, 10.0)), 1);
+        assert_eq!(tree.insert(scaled(-1000.0, 0.0, 1.0, 10.0)), 1);
+        assert_eq!(tree.insert(scaled(0.09999, 0.0, 1.0, 10.0)), 2);
     }
 }

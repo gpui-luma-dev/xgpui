@@ -618,7 +618,7 @@ cargo = ["test", "--features", "shader-window-tests", "--test", "shader_failure_
 
 [[lab.task]]
 name = "macos-frames"
-about = "CAMetalDisplayLink delivery: >30 fps animating, idle stops, live readback (exit 2 = window not visible; rerun)"
+about = "Display-link delivery: >=45 fps animating, idle stops, live readback; #565 idle appearance present, resume after orderOut, WideGamutSdr, native key down to frame (exit 2 = window not visible; rerun)"
 platforms = ["macos"]
 profile = "dev"
 cargo = ["test", "--features", "macos-window-tests", "--test", "macos_frames"]
