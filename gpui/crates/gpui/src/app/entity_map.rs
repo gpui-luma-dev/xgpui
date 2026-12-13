@@ -1,6 +1,8 @@
 use crate::{App, AppContext, GpuiBorrow, VisualContext, Window, seal::Sealed};
 use anyhow::{Context as _, Result};
 use derive_more::{Deref, DerefMut};
+#[cfg(any(test, gpui_leak_detection))]
+use gpui_util::collections::FxHashMap;
 use gpui_util::collections::FxHashSet;
 use parking_lot::{RwLock, RwLockUpgradableReadGuard};
 use slotmap::{KeyData, SecondaryMap, SlotMap};
@@ -22,8 +24,6 @@ use std::{
 
 use super::Context;
 use crate::util::atomic_incr_if_not_zero;
-#[cfg(any(test, gpui_leak_detection))]
-use gpui_util::collections::FxHashMap;
 
 slotmap::new_key_type! {
     /// A unique identifier for a entity across the application.
@@ -574,6 +574,7 @@ impl<T: 'static> Entity<T> {
 
     /// Updates the entity referenced by this handle with the given function.
     #[inline]
+    #[track_caller]
     pub fn update<R, C: AppContext>(
         &self,
         cx: &mut C,
@@ -589,6 +590,7 @@ impl<T: 'static> Entity<T> {
     }
 
     /// Updates the entity referenced by this handle with the given function.
+    #[track_caller]
     pub fn write<C: AppContext>(&self, cx: &mut C, value: T) {
         self.update(cx, |entity, cx| {
             *entity = value;
@@ -880,6 +882,7 @@ impl<T: 'static> WeakEntity<T> {
     /// the referenced entity still exists. Returns an error if the entity has
     /// been released.
     #[inline(always)]
+    #[track_caller]
     pub fn update<C, R>(
         &self,
         cx: &mut C,

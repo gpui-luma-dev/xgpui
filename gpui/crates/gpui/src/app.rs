@@ -4,7 +4,7 @@ use std::{
     cell::{Cell, Ref, RefCell, RefMut},
     ffi::OsString,
     marker::PhantomData,
-    mem,
+    mem::{self, DropGuard},
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
     rc::{Rc, Weak},
@@ -1020,7 +1020,6 @@ pub(crate) struct WindowUpdateEntry {
 }
 
 impl App {
-    #[allow(clippy::new_ret_no_self)]
     pub(crate) fn new_app(
         platform: Rc<dyn Platform>,
         asset_source: Arc<dyn AssetSource>,
@@ -1494,6 +1493,26 @@ impl App {
     /// multiple times in an update cycle and still result in a single redraw.
     pub fn refresh_windows(&mut self) {
         self.pending_effects.push_back(Effect::RefreshWindows);
+    }
+
+    /// Returns whether a window's last frame read this entity without drawing it as a view.
+    /// Notifying such an entity doesn't redraw the views that read it.
+    ///
+    /// A window that is being updated counts as such a read. `false` covers only the views
+    /// on the path from the entity's view node to the window root. A frame keeps one view
+    /// node per entity, so notifying doesn't redraw other cached views that read the entity
+    /// or draw it a second time.
+    pub fn is_read_without_view(&self, entity_id: EntityId) -> bool {
+        self.tracked_entities
+            .iter()
+            .filter(|(_, entities)| entities.contains(&entity_id))
+            .any(|(window_id, _)| {
+                let Some(Some(window)) = self.windows.get(*window_id) else {
+                    return true;
+                };
+                let dispatch_tree = &window.rendered_frame.dispatch_tree;
+                dispatch_tree.view_path_reversed(entity_id).next().is_none()
+            })
     }
 
     #[inline(always)]
@@ -2287,6 +2306,11 @@ impl App {
     /// Sets the path to use when restarting the application.
     pub fn set_restart_path(&mut self, path: PathBuf) {
         self.restart_path = Some(path);
+    }
+
+    /// Sets the arguments to pass when restarting the application, replacing those configured at launch.
+    pub fn set_restart_arguments(&mut self, arguments: Vec<OsString>) {
+        self.restart_arguments = arguments;
     }
 
     /// Returns the HTTP client for the application.
@@ -3844,8 +3868,7 @@ impl HttpClient for NullHttpClient {
 
 /// A mutable reference to an entity owned by GPUI
 pub struct GpuiBorrow<'a, T> {
-    inner: Option<Lease<T>>,
-    app: &'a mut App,
+    guard: DropGuard<(Lease<T>, &'a mut App), fn((Lease<T>, &'a mut App))>,
 }
 
 impl<'a, T: 'static> GpuiBorrow<'a, T> {
@@ -3853,21 +3876,24 @@ impl<'a, T: 'static> GpuiBorrow<'a, T> {
         app.start_update();
         let lease = app.entities.lease(&inner);
         Self {
-            inner: Some(lease),
-            app,
+            guard: DropGuard::new((lease, app), |(lease, app)| {
+                app.notify(lease.id);
+                app.entities.end_lease(lease);
+                app.finish_update();
+            }),
         }
     }
 }
 
 impl<'a, T: 'static> std::borrow::Borrow<T> for GpuiBorrow<'a, T> {
     fn borrow(&self) -> &T {
-        self.inner.as_ref().unwrap().borrow()
+        &self.guard.0
     }
 }
 
 impl<'a, T: 'static> std::borrow::BorrowMut<T> for GpuiBorrow<'a, T> {
     fn borrow_mut(&mut self) -> &mut T {
-        self.inner.as_mut().unwrap().borrow_mut()
+        &mut self.guard.0
     }
 }
 
@@ -3875,22 +3901,13 @@ impl<'a, T: 'static> std::ops::Deref for GpuiBorrow<'a, T> {
     type Target = T;
 
     fn deref(&self) -> &Self::Target {
-        self.inner.as_ref().unwrap()
+        &self.guard.0
     }
 }
 
 impl<'a, T: 'static> std::ops::DerefMut for GpuiBorrow<'a, T> {
     fn deref_mut(&mut self) -> &mut T {
-        self.inner.as_mut().unwrap()
-    }
-}
-
-impl<'a, T> Drop for GpuiBorrow<'a, T> {
-    fn drop(&mut self) {
-        let lease = self.inner.take().unwrap();
-        self.app.notify(lease.id);
-        self.app.entities.end_lease(lease);
-        self.app.finish_update();
+        &mut self.guard.0
     }
 }
 
@@ -4018,6 +4035,84 @@ mod test {
             app.borrow_origin.get().expect("new origin").0.line(),
             next_line
         );
+    }
+
+    /// #583 package 04: guards `#[track_caller]` on `Entity::update` (zed#67585). A
+    /// re-entrant update through `AsyncApp` names this test's call sites, not GPUI's.
+    #[gpui::test]
+    fn async_entity_update_borrow_diagnostics_name_the_caller(cx: &mut TestAppContext) {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+
+        let entity = cx.new(|_| ());
+        let mut outer = cx.to_async();
+        let mut inner = outer.clone();
+        let outer_line = line!() + 1;
+        let (attempted_line, message) = entity.update(&mut outer, |_, _| {
+            let attempted_line = line!() + 1;
+            let panic = catch_unwind(AssertUnwindSafe(|| entity.update(&mut inner, |_, _| {})));
+            let message = *panic
+                .expect_err("re-entrant update")
+                .downcast::<String>()
+                .unwrap();
+            (attempted_line, message)
+        });
+        assert!(
+            message.contains(&format!(
+                "attempted mutable App borrow at {}:{attempted_line}:",
+                file!()
+            )),
+            "{message}"
+        );
+        assert!(
+            message.contains(&format!(
+                "existing mutable borrow group began at {}:{outer_line}:",
+                file!()
+            )),
+            "{message}"
+        );
+    }
+
+    /// #583 package 04: pins `App::is_read_without_view`. An entity drawn as a view is
+    /// not read without a view, an entity only read by another view's render is, and
+    /// every tracked entity counts as such while its window is being updated.
+    #[gpui::test]
+    fn is_read_without_view_tells_views_from_plain_reads(cx: &mut TestAppContext) {
+        struct Model;
+
+        struct Reader(crate::Entity<Model>);
+
+        impl Render for Reader {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                self.0.read(cx);
+                Empty
+            }
+        }
+
+        let model = cx.new(|_| Model);
+        let unread = cx.new(|_| Model);
+        let window = cx.add_window({
+            let model = model.clone();
+            move |_, _| Reader(model)
+        });
+        cx.run_until_parked();
+
+        let (reader, during_update) = window
+            .update(cx, |_, _, cx| {
+                let reader = cx.entity_id();
+                (
+                    reader,
+                    [reader, model.entity_id(), unread.entity_id()]
+                        .map(|entity| cx.is_read_without_view(entity)),
+                )
+            })
+            .unwrap();
+        assert_eq!(during_update, [true, true, false]);
+
+        cx.update(|cx| {
+            assert!(!cx.is_read_without_view(reader));
+            assert!(cx.is_read_without_view(model.entity_id()));
+            assert!(!cx.is_read_without_view(unread.entity_id()));
+        });
     }
 
     struct RenderCounter(Rc<Cell<usize>>);
@@ -4155,6 +4250,22 @@ mod test {
 
         let (path, restart_arguments) = restart.await.expect("restart was not requested");
         assert_eq!(path, Some(restart_path));
+        assert_eq!(restart_arguments, arguments);
+    }
+
+    #[gpui::test]
+    async fn test_restart_arguments_can_be_set_after_launch(cx: &mut TestAppContext) {
+        let _application = super::Application(cx.app.clone())
+            .with_restart_arguments(vec![OsString::from("--launch-argument")]);
+        let arguments = vec![OsString::from("zed://open-after-restart")];
+        let restart = cx.expect_restart();
+
+        cx.update(|cx| {
+            cx.set_restart_arguments(arguments.clone());
+            cx.restart();
+        });
+
+        let (_, restart_arguments) = restart.await.expect("restart was not requested");
         assert_eq!(restart_arguments, arguments);
     }
 
