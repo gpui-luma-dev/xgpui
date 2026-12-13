@@ -83,15 +83,15 @@ impl From<bool> for PaddedBool32 {
 #[derive(Default)]
 #[expect(missing_docs)]
 pub struct Scene {
-    pub(crate) preview_pages: collections::FxHashMap<AtlasTextureId, Arc<()>>,
+    pub(crate) preview_pages: gpui_util::collections::FxHashMap<AtlasTextureId, Arc<()>>,
     pub(crate) deferred_preview: bool,
     pub(crate) retry_preview_upload: bool,
-    pub(crate) blocked_preview_pages: collections::FxHashSet<AtlasTextureId>,
+    pub(crate) blocked_preview_pages: gpui_util::collections::FxHashSet<AtlasTextureId>,
     pub(crate) paint_operations: Vec<PaintOperation>,
     primitive_bounds: BoundsTree<ScaledPixels>,
     layer_stack: Vec<DrawOrder>,
     sort_keys: Vec<(u64, usize)>,
-    sprite_animations: collections::FxHashMap<u64, SpriteAnimation>,
+    sprite_animations: gpui_util::collections::FxHashMap<u64, SpriteAnimation>,
     pub shadows: Vec<Shadow>,
     pub quads: Vec<Quad>,
     pub paths: Vec<Path<ScaledPixels>>,

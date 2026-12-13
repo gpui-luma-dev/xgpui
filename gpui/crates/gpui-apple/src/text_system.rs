@@ -1,5 +1,4 @@
 use anyhow::anyhow;
-use collections::{HashMap, HashSet};
 use core_foundation::{
     array::{CFArray, CFArrayRef},
     attributed_string::CFMutableAttributedString,
@@ -39,6 +38,7 @@ use gpui::{
     Result, SUBPIXEL_VARIANTS_X, ShapedGlyph, ShapedRun, SharedString, Size, TextRenderingMode,
     point, px, size, swap_rgba_pa_to_bgra,
 };
+use gpui_util::collections::{FxHashMap, FxHashSet};
 use parking_lot::{RwLock, RwLockUpgradableReadGuard};
 use pathfinder_geometry::{
     rect::{RectF, RectI},
@@ -364,7 +364,7 @@ fn run_font(run: &core_text::run::CTRun) -> CTFont {
 
 #[derive(Default)]
 struct ResidentPreviewFonts {
-    fonts: HashMap<FontId, Arc<FontKitFont>>,
+    fonts: FxHashMap<FontId, Arc<FontKitFont>>,
     order: std::collections::VecDeque<FontId>,
 }
 
@@ -386,15 +386,15 @@ struct AppleTextSystemState {
     fonts: Vec<Arc<FontKitFont>>,
     preview_recipes: Vec<PreviewRecipe>,
     preview_live: parking_lot::Mutex<ResidentPreviewFonts>,
-    preview_selections: HashMap<Font, FontId>,
-    preview_native: HashMap<NativeFontKey, FontId>,
-    preview_context_texts: HashSet<Arc<str>>,
-    font_selections: HashMap<Font, FontId>,
-    requested_variations: HashMap<FontId, (gpui::FontVariations, FontWeight)>,
-    frozen_variation_ids: HashSet<FontId>,
-    font_ids_by_native_font: HashMap<NativeFontKey, FontId>,
-    font_ids_by_font_key: HashMap<FontKey, SmallVec<[FontId; 4]>>,
-    postscript_names_by_font_id: HashMap<FontId, String>,
+    preview_selections: FxHashMap<Font, FontId>,
+    preview_native: FxHashMap<NativeFontKey, FontId>,
+    preview_context_texts: FxHashSet<Arc<str>>,
+    font_selections: FxHashMap<Font, FontId>,
+    requested_variations: FxHashMap<FontId, (gpui::FontVariations, FontWeight)>,
+    frozen_variation_ids: FxHashSet<FontId>,
+    font_ids_by_native_font: FxHashMap<NativeFontKey, FontId>,
+    font_ids_by_font_key: FxHashMap<FontKey, SmallVec<[FontId; 4]>>,
+    postscript_names_by_font_id: FxHashMap<FontId, String>,
 }
 
 impl AppleTextSystem {
@@ -423,12 +423,12 @@ impl AppleTextSystem {
             preview_selections: Default::default(),
             preview_native: Default::default(),
             preview_context_texts: Default::default(),
-            font_selections: HashMap::default(),
-            requested_variations: HashMap::default(),
-            frozen_variation_ids: HashSet::default(),
-            font_ids_by_native_font: HashMap::default(),
-            font_ids_by_font_key: HashMap::default(),
-            postscript_names_by_font_id: HashMap::default(),
+            font_selections: FxHashMap::default(),
+            requested_variations: FxHashMap::default(),
+            frozen_variation_ids: FxHashSet::default(),
+            font_ids_by_native_font: FxHashMap::default(),
+            font_ids_by_font_key: FxHashMap::default(),
+            postscript_names_by_font_id: FxHashMap::default(),
         }))
     }
 }
@@ -723,7 +723,7 @@ impl AppleTextSystemState {
         let name = gpui::font_name_with_fallbacks(name, ".AppleSystemUIFont");
 
         let mut font_ids = SmallVec::new();
-        let mut native_fonts_seen = HashSet::default();
+        let mut native_fonts_seen = FxHashSet::default();
         let family = self
             .memory_source
             .select_family_by_name(name)

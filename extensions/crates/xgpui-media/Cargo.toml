@@ -21,7 +21,7 @@ anyhow = "1"
 half = "2.7"
 xgpui-shader = { path = "../xgpui-shader", features = ["portable-shaders"] , package = "xgpui-shader", version = "0.8.0" }
 xgpui-color = { path = "../xgpui-color" , package = "xgpui-color", version = "0.5.0" }
-refineable = { package = "refineable-gpui-unofficial", version = "=1.30.2" }
+refineable = { package = "refineable-gpui-unofficial", version = "=1.32.0" }
 gpui = { path = "../../../gpui/crates/gpui" , package = "xgpui", version = "7.0.0" }
 gpui-wgpu = { path = "../../../gpui/crates/gpui-wgpu", optional = true , package = "xgpui-wgpu", version = "6.0.0" }
 image = { version = "0.25.1", default-features = false, features = ["png", "jpeg", "webp"] }
