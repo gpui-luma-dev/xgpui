@@ -70,6 +70,7 @@ pub(crate) struct PlatformHandlers {
     pub(crate) will_open_app_menu: Option<Box<dyn FnMut()>>,
     pub(crate) validate_app_menu_command: Option<Box<dyn FnMut(&dyn Action) -> bool>>,
     pub(crate) keyboard_layout_change: Option<Box<dyn FnMut()>>,
+    pub(crate) text_scale_factor_change: Option<Box<dyn FnMut()>>,
     pub(crate) system_sleep: Option<Box<dyn FnMut()>>,
     pub(crate) system_wake: Option<Box<dyn FnMut()>>,
     pub(crate) power_mode_change: Option<Box<dyn FnMut()>>,
@@ -493,6 +494,22 @@ impl LinuxPlatform {
                 .borrow_mut()
                 .callbacks
                 .displays_changed
+                .get_or_insert(callback);
+        }
+        // The text scale factor depends on the display server. The app notifies its observers
+        // only if the factor changed.
+        let callback = self
+            .common
+            .borrow_mut()
+            .callbacks
+            .text_scale_factor_change
+            .take();
+        if let Some(mut callback) = callback {
+            callback();
+            self.common
+                .borrow_mut()
+                .callbacks
+                .text_scale_factor_change
                 .get_or_insert(callback);
         }
     }
@@ -1036,8 +1053,9 @@ impl Platform for LinuxPlatform {
         });
     }
 
-    fn dismiss_system_notification(&self, tag: &str) {
+    fn dismiss_system_notification(&self, tag: &str) -> Task<()> {
         self.with_common(|common| common.system_notifications.dismiss(tag));
+        Task::ready(())
     }
 
     fn on_system_notification_response(
@@ -1194,6 +1212,19 @@ impl Platform for LinuxPlatform {
 
     fn on_desktop_preferences_changed(&self, callback: Box<dyn FnMut()>) {
         self.with_common(|common| common.callbacks.desktop_preferences_changed = Some(callback));
+    }
+
+    /// The desktop's text scale, already clamped by the settings readers, except on X11, where
+    /// the desktop folds it into `Xft.dpi` and so into the window scale factor.
+    fn text_scale_factor(&self) -> f32 {
+        if self.connection.borrow().scale_factor_includes_text_scale() {
+            return 1.0;
+        }
+        self.with_common(|common| common.desktop_preferences.text_scale.unwrap_or(1.0))
+    }
+
+    fn on_text_scale_factor_change(&self, callback: Box<dyn FnMut()>) {
+        self.with_common(|common| common.callbacks.text_scale_factor_change = Some(callback));
     }
 
     fn register_url_scheme(&self, _: &str) -> Task<anyhow::Result<()>> {
@@ -1722,7 +1753,7 @@ pub(super) fn compositor_gpu_hint_from_dev_t(dev: u64) -> Option<gpui_wgpu::Comp
 
     fn read_sysfs_hex_id(path: &str) -> Option<u32> {
         let content = std::fs::read_to_string(path).ok()?;
-        let trimmed = content.trim().strip_prefix("0x").unwrap_or(content.trim());
+        let trimmed = content.trim().trim_prefix("0x");
         u32::from_str_radix(trimmed, 16).ok()
     }
 

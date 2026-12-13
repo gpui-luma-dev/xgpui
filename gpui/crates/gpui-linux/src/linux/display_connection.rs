@@ -100,6 +100,16 @@ impl DisplayConnection {
         matches!(self, DisplayConnection::Headless(_))
     }
 
+    /// Whether the window scale factor already includes the desktop's text scale: X11 desktops
+    /// fold it into `Xft.dpi`, which the scale factor comes from.
+    pub(crate) fn scale_factor_includes_text_scale(&self) -> bool {
+        #[cfg(feature = "x11")]
+        if let DisplayConnection::X11(_) = self {
+            return true;
+        }
+        false
+    }
+
     pub(crate) fn compositor_name(&self) -> &'static str {
         dispatch!(self, connection => connection.compositor_name(), headless => "headless")
     }

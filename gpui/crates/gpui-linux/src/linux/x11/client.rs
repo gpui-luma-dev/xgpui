@@ -7,13 +7,13 @@ use calloop::{
 use core::str;
 use gpui::{Capslock, GraphicalEnvironment};
 use gpui_util::ResultExt as _;
-use gpui_util::collections::FxHashMap;
+use gpui_util::collections::{FxHashMap, FxHashSet};
 use http_client::Url;
 use log::Level;
 use smallvec::SmallVec;
 use std::{
     cell::{RefCell, RefMut},
-    collections::{BTreeMap, HashSet},
+    collections::BTreeMap,
     ops::Deref,
     path::PathBuf,
     rc::{Rc, Weak},
@@ -668,7 +668,7 @@ impl X11Client {
     ) -> Result<(), EventHandlerError> {
         loop {
             let mut events = Vec::new();
-            let mut windows_to_refresh = HashSet::new();
+            let mut windows_to_refresh = FxHashSet::default();
 
             let mut last_key_release = None;
 
@@ -818,7 +818,7 @@ impl X11Client {
                     window.refresh(RequestFrameOptions {
                         require_presentation: true,
                         force_render: false,
-                        signal_at: None,
+                        signal_at: PlatformFrameSignal::capture(Instant::now),
                         signal_source: FrameRequestSource::NativeCallback,
                     });
                 }
@@ -967,7 +967,7 @@ impl X11Client {
                         state.xcb_connection.query_pointer(event.window),
                     ) {
                         state.xdnd_state.position =
-                            Point::new(px(pos.win_x as f32), px(pos.win_y as f32));
+                            xdnd_position(pos.win_x, pos.win_y, state.scale_factor);
                     }
                     if !state.xdnd_state.retrieved {
                         check_reply(
@@ -2723,6 +2723,15 @@ fn make_scroll_wheel_event(
     }
 }
 
+/// Converts a drag-and-drop pointer position, which X11 reports in device pixels, into the
+/// window's logical pixels.
+fn xdnd_position(win_x: i16, win_y: i16, scale_factor: f32) -> Point<Pixels> {
+    Point::new(
+        px(win_x as f32 / scale_factor),
+        px(win_y as f32 / scale_factor),
+    )
+}
+
 fn create_invisible_cursor(
     connection: &XCBConnection,
 ) -> anyhow::Result<crate::linux::x11::client::xproto::Cursor> {
@@ -2901,7 +2910,7 @@ fn legacy_get_randr_scale_factor(connection: &XCBConnection, root: u32) -> Optio
     }
 
     let mut crtc_infos: FxHashMap<randr::Crtc, randr::GetCrtcInfoReply> = FxHashMap::default();
-    let mut valid_outputs: HashSet<randr::Output> = HashSet::new();
+    let mut valid_outputs: FxHashSet<randr::Output> = FxHashSet::default();
     for (crtc, cookie) in crtc_cookies {
         if let Ok(reply) = cookie.reply()
             && reply.width > 0
@@ -3342,6 +3351,21 @@ mod tests {
 
         // Assert pressing space while on the Czech layout still types a space.
         assert_eq!(key_event_state.key_get_utf8(space), " ");
+    }
+
+    #[test]
+    fn xdnd_position_is_in_logical_pixels() {
+        for (scale_factor, expected) in [
+            (1.0, point(px(300.), px(150.))),
+            (1.5, point(px(200.), px(100.))),
+            (2.0, point(px(150.), px(75.))),
+        ] {
+            assert_eq!(
+                xdnd_position(300, 150, scale_factor),
+                expected,
+                "scale {scale_factor}"
+            );
+        }
     }
 }
 

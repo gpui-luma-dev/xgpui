@@ -4,6 +4,7 @@ pub use color_presentation::{
 };
 
 mod desktop_preferences;
+pub(crate) use desktop_preferences::clamped_text_scale_factor;
 pub use desktop_preferences::{DesktopPreferences, TitlebarAction};
 
 mod app_menu;
@@ -495,6 +496,20 @@ pub trait Platform: 'static {
     /// Implementations must release platform state borrows before invoking it.
     fn on_desktop_preferences_changed(&self, _callback: Box<dyn FnMut()>) {}
 
+    /// Returns the factor by which text should be scaled, on top of the window's scale factor.
+    ///
+    /// xgpui: derived from [`DesktopPreferences::text_scale`] and clamped to 0.5–3.0, or `1.0`
+    /// when the desktop doesn't set one. [`Self::on_desktop_preferences_changed`] reports its changes, so platforms that
+    /// override only [`Self::desktop_preferences`] need nothing else.
+    fn text_scale_factor(&self) -> f32 {
+        clamped_text_scale_factor(self.desktop_preferences().text_scale)
+    }
+
+    /// Registers a callback for a text scale factor change that isn't a desktop preference
+    /// change. The app compares the factor before notifying, so a platform may invoke it
+    /// whenever the factor might have changed.
+    fn on_text_scale_factor_change(&self, _callback: Box<dyn FnMut()>) {}
+
     fn open_url(&self, url: &str);
     fn on_open_urls(&self, callback: Box<dyn FnMut(Vec<String>)>);
     fn register_url_scheme(&self, url: &str) -> Task<Result<()>>;
@@ -610,8 +625,12 @@ pub trait Platform: 'static {
     ///
     /// Best-effort: some platforms cannot retract a notification once shown,
     /// in which case it ages out of the notification center on its own.
-    fn dismiss_system_notification(&self, tag: &str) {
+    /// The task completes after the platform calls return, not after any
+    /// asynchronous work inside the operating system. Dropping it does not
+    /// cancel dismissal.
+    fn dismiss_system_notification(&self, tag: &str) -> Task<()> {
         _ = tag;
+        Task::ready(())
     }
 
     /// Registers the callback invoked when the user activates a system
