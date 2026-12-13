@@ -35,6 +35,9 @@ bin = "shell-lab"
 group = "Main interactive labs"
 title = "Shell / window controls"
 about = "Desktop preference inspector and per-window shell override and state controls"
+views = [
+  { name = "native-views", title = "Native AppKit views (macOS)", args = ["--native-views"] },
+]
 
 [[lab.task]]
 name = "custom-cursors"
@@ -622,6 +625,13 @@ about = "Display-link delivery: >=45 fps animating, idle stops, live readback; #
 platforms = ["macos"]
 profile = "dev"
 cargo = ["test", "--features", "macos-window-tests", "--test", "macos_frames"]
+
+[[lab.task]]
+name = "macos-native-views"
+about = "Native views (#583 package 08): placement within 2 frames, window-server pixels (draw order, clipping, paint_layer), layer opacity, captured layers, hit testing, mouse, cursor precedence (moves the pointer), keyboard and IME, removal and window close, WideGamutSdr refusals, idle and animating frames (exit 2 = not key/visible, no capture or cursor; rerun)"
+platforms = ["macos"]
+profile = "dev"
+cargo = ["test", "--features", "macos-window-tests", "--test", "macos_native_views"]
 
 [[lab.task]]
 name = "macos-close"

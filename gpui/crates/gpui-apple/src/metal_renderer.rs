@@ -135,6 +135,8 @@ pub struct MetalRenderer {
     presents_with_transaction: bool,
     /// For headless rendering, tracks whether output should be opaque
     opaque: bool,
+    /// Whether the last scene drawn to the layer let native views show through it.
+    shows_native_views: bool,
     command_queue: CommandQueue,
     paths_rasterization_pipeline_state: metal::RenderPipelineState,
     path_tiles_pipeline_state: metal::RenderPipelineState,
@@ -149,6 +151,7 @@ pub struct MetalRenderer {
     polychrome_sprites_pipeline_state: metal::RenderPipelineState,
     surfaces_pipeline_state: metal::RenderPipelineState,
     bgra_surfaces_pipeline_state: metal::RenderPipelineState,
+    native_views_pipeline_state: metal::RenderPipelineState,
     unit_vertices: metal::Buffer,
     #[allow(clippy::arc_with_non_send_sync)]
     instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>,
@@ -487,6 +490,16 @@ impl MetalRenderer {
             "surface_bgra_fragment",
             MTLPixelFormat::BGRA8Unorm,
         )?;
+        // Blending is off so that the transparent output replaces what was
+        // drawn beneath it. BGRA8 only: WideGamutSdr refuses native views.
+        let native_views_pipeline_state = build_pipeline_state(
+            &device,
+            &library,
+            "native_views",
+            "native_view_vertex",
+            "native_view_fragment",
+            MTLPixelFormat::BGRA8Unorm,
+        )?;
         let command_queue = device
             .newCommandQueue()
             .context("allocating Metal command queue")?;
@@ -522,6 +535,7 @@ impl MetalRenderer {
             is_apple_gpu,
             is_unified_memory,
             opaque,
+            shows_native_views: false,
             command_queue,
             paths_rasterization_pipeline_state,
             path_tiles_pipeline_state,
@@ -536,6 +550,7 @@ impl MetalRenderer {
             polychrome_sprites_pipeline_state,
             surfaces_pipeline_state,
             bgra_surfaces_pipeline_state,
+            native_views_pipeline_state,
             unit_vertices: metal::Buffer(unit_vertices),
             instance_buffer_pool,
             sprite_atlas,
@@ -647,7 +662,7 @@ impl MetalRenderer {
         }
         self.opaque = !transparent;
         if let Some(layer) = &self.layer {
-            layer.setOpaque(!transparent);
+            layer.setOpaque(self.opaque && !self.shows_native_views);
         }
     }
 
@@ -665,6 +680,15 @@ impl MetalRenderer {
                 return;
             }
         };
+        // Native views sit beneath the layer, so it can only be opaque, and
+        // eligible for direct-to-display presentation, while none are showing.
+        // WideGamutSdr refuses native views in `render_frame`, and its layer
+        // stays opaque.
+        let shows_native_views = !scene.native_views.is_empty() && !self.uses_wide_sdr();
+        if shows_native_views != self.shows_native_views {
+            self.shows_native_views = shows_native_views;
+            layer.setOpaque(self.opaque && !shows_native_views);
+        }
         let Some(drawable) = layer.nextDrawable() else {
             log::error!(
                 "failed to retrieve next drawable, drawable size: {:?}",
@@ -717,6 +741,13 @@ impl MetalRenderer {
             }
         }
 
+        // WideGamutSdr presents RGBA16Float into an opaque layer, and its
+        // compositor has no erase pass (#583 D1). Window paths refuse the
+        // combination earlier; this keeps a direct scene from reaching it.
+        anyhow::ensure!(
+            scene.native_views.is_empty() || !self.uses_wide_sdr(),
+            "native views require the Default color mode, not WideGamutSdr"
+        );
         #[cfg(target_os = "macos")]
         if let Some(lab) = &mut self.wide_sdr {
             wide_sdr::validate_viewport(viewport_size)?;
@@ -1481,6 +1512,12 @@ impl MetalRenderer {
                         return Err(error);
                     }
                 }
+                PrimitiveBatch::NativeViews(range) => self.draw_native_views(
+                    range,
+                    instance_bindings,
+                    viewport_size,
+                    &command_encoder,
+                ),
                 PrimitiveBatch::SubpixelSprites { .. } => unreachable!(),
             }
         }
@@ -2294,6 +2331,60 @@ impl MetalRenderer {
     }
 }
 
+impl MetalRenderer {
+    fn uses_wide_sdr(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.wide_sdr.is_some()
+        }
+        #[cfg(not(target_os = "macos"))]
+        false
+    }
+
+    /// Erases what was drawn where native views show through the scene.
+    fn draw_native_views(
+        &self,
+        native_views: Range<usize>,
+        instance_bindings: &InstanceBindings,
+        viewport_size: Size<DevicePixels>,
+        command_encoder: &metal::RenderCommandEncoderRef,
+    ) {
+        if native_views.is_empty() {
+            return;
+        }
+        command_encoder.setRenderPipelineState(&self.native_views_pipeline_state);
+        // SAFETY: The SurfaceBounds instances match the shader layout and
+        // slots. Metal retains the buffers, and the writer publishes its writes.
+        unsafe {
+            command_encoder.setVertexBuffer_offset_atIndex(
+                Some(&self.unit_vertices),
+                0,
+                SurfaceInputIndex::Vertices as usize,
+            );
+            command_encoder.setVertexBuffer_offset_atIndex(
+                Some(&instance_bindings.native_views.buffer),
+                instance_bindings.native_views.offset,
+                SurfaceInputIndex::Surfaces as usize,
+            );
+            command_encoder.setVertexBytes_length_atIndex(
+                std::ptr::NonNull::new(
+                    &viewport_size as *const Size<DevicePixels> as *const _ as *mut _,
+                )
+                .expect("non-null bytes"),
+                mem::size_of_val(&viewport_size),
+                SurfaceInputIndex::ViewportSize as usize,
+            );
+            command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
+                metal::MTLPrimitiveType::Triangle,
+                0,
+                6,
+                native_views.len(),
+                native_views.start,
+            );
+        }
+    }
+}
+
 fn opaque_quad_run(quads: &[gpui::Quad]) -> bool {
     quads.len() >= 8
         && quads.iter().all(|quad| {
@@ -2419,7 +2510,9 @@ fn build_pipeline_state(
     }
     let color_attachment = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) };
     color_attachment.setPixelFormat(pixel_format);
-    color_attachment.setBlendingEnabled(true);
+    // The native view pass erases what is beneath a view, so it replaces
+    // the destination instead of blending over it.
+    color_attachment.setBlendingEnabled(vertex_fn_name != "native_view_vertex");
     color_attachment.setRgbBlendOperation(metal::MTLBlendOperation::Add);
     color_attachment.setAlphaBlendOperation(metal::MTLBlendOperation::Add);
     color_attachment.setSourceRGBBlendFactor(metal::MTLBlendFactor::SourceAlpha);
@@ -2523,6 +2616,7 @@ struct InstanceBindings {
     monochrome_sprites: InstanceBinding,
     polychrome_sprites: InstanceBinding,
     surfaces: InstanceBinding,
+    native_views: InstanceBinding,
 }
 
 fn write_instances(scene: &Scene, writer: &mut InstanceBufferWriter) -> Result<InstanceBindings> {
@@ -2536,6 +2630,12 @@ fn write_instances(scene: &Scene, writer: &mut InstanceBufferWriter) -> Result<I
         surfaces: writer.write_iter(scene.surfaces.iter().map(|surface| SurfaceBounds {
             bounds: surface.bounds,
             content_mask: surface.content_mask,
+        }))?,
+        native_views: writer.write_iter(scene.native_views.iter().map(|native_view| {
+            SurfaceBounds {
+                bounds: native_view.bounds,
+                content_mask: native_view.content_mask,
+            }
         }))?,
     })
 }
@@ -3041,6 +3141,102 @@ mod tests {
                 "nextDrawable must time out rather than block (transparent: {transparent})"
             );
         }
+        Ok(())
+    }
+
+    fn native_view_scene(native_view: Bounds<ScaledPixels>, cover: Bounds<ScaledPixels>) -> Scene {
+        let viewport = Bounds::new(
+            point(ScaledPixels(0.), ScaledPixels(0.)),
+            size(ScaledPixels(32.), ScaledPixels(32.)),
+        );
+        let quad = |bounds: Bounds<ScaledPixels>, background: gpui::Hsla| gpui::Quad {
+            bounds,
+            content_mask: ContentMask { bounds: viewport },
+            background: background.into(),
+            ..Default::default()
+        };
+        let mut scene = Scene::default();
+        scene.insert_primitive(quad(viewport, gpui::red()));
+        scene.insert_primitive(gpui::PaintNativeView {
+            order: 0,
+            id: gpui::NativeViewId::for_test(1),
+            hitbox_id: gpui::HitboxId::placeholder(),
+            bounds: native_view,
+            content_mask: ContentMask { bounds: viewport },
+            background: gpui::Hsla::default(),
+        });
+        scene.insert_primitive(quad(cover, gpui::green()));
+        scene.finish();
+        scene
+    }
+
+    fn scaled(x: f32, y: f32, width: f32, height: f32) -> Bounds<ScaledPixels> {
+        Bounds::new(
+            point(ScaledPixels(x), ScaledPixels(y)),
+            size(ScaledPixels(width), ScaledPixels(height)),
+        )
+    }
+
+    /// #583 D1: the native view pass replaces what was drawn beneath a view
+    /// with transparent pixels, and what is painted after the view covers it.
+    #[test]
+    fn native_views_erase_what_was_drawn_beneath_them() -> Result<()> {
+        let mut renderer = MetalRenderer::new_headless(Default::default())?;
+        let scene = native_view_scene(scaled(8., 8., 16., 16.), scaled(20., 20., 8., 8.));
+        let image =
+            renderer.render_scene_to_image(&scene, size(DevicePixels(32), DevicePixels(32)))?;
+        assert_eq!(image.get_pixel(2, 2).0, [255, 0, 0, 255], "red background");
+        assert_eq!(
+            image.get_pixel(10, 10).0,
+            [0, 0, 0, 0],
+            "erased under the view"
+        );
+        assert_eq!(
+            image.get_pixel(22, 12).0,
+            [0, 0, 0, 0],
+            "erased under the view"
+        );
+        assert_eq!(
+            image.get_pixel(25, 25).0,
+            [0, 128, 0, 255],
+            "painted after the view, the cover is drawn over its hole"
+        );
+        Ok(())
+    }
+
+    /// #583 D1: WideGamutSdr has no erase pass and presents an opaque layer.
+    #[test]
+    fn wide_gamut_sdr_refuses_native_views() -> Result<()> {
+        let mut renderer = MetalRenderer::new_headless(Default::default())?;
+        renderer.set_color_mode(gpui::WindowColorMode::WideGamutSdr)?;
+        let scene = native_view_scene(scaled(8., 8., 16., 16.), scaled(20., 20., 8., 8.));
+        let error = renderer
+            .render_scene_to_image(&scene, size(DevicePixels(32), DevicePixels(32)))
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("native views"), "{error:#}");
+        Ok(())
+    }
+
+    /// #583 D1: an opaque window's layer is non-opaque only while a scene
+    /// shows a native view, and a transparent one stays non-opaque.
+    #[test]
+    fn window_layer_is_non_opaque_only_while_native_views_show() -> Result<()> {
+        let mut renderer = MetalRenderer::new(Default::default(), false)?;
+        renderer.update_drawable_size(size(DevicePixels(32), DevicePixels(32)));
+        let is_opaque = |renderer: &MetalRenderer| renderer.layer().unwrap().isOpaque();
+        assert!(is_opaque(&renderer));
+        renderer.draw(&native_view_scene(
+            scaled(8., 8., 16., 16.),
+            scaled(20., 20., 8., 8.),
+        ));
+        assert!(!is_opaque(&renderer));
+        renderer.update_transparency(false);
+        assert!(!is_opaque(&renderer), "still showing a native view");
+        renderer.draw(&Scene::default());
+        assert!(is_opaque(&renderer));
+        renderer.update_transparency(true);
+        renderer.draw(&Scene::default());
+        assert!(!is_opaque(&renderer));
         Ok(())
     }
 

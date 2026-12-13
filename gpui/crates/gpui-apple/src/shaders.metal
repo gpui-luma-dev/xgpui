@@ -944,6 +944,29 @@ fragment float4 surface_bgra_fragment(SurfaceFragmentInput input [[stage_in]],
   return image.sample(texture_sampler, input.texture_position);
 }
 
+struct NativeViewVertexOutput {
+  float4 position [[position]];
+};
+
+vertex NativeViewVertexOutput native_view_vertex(
+    uint unit_vertex_id [[vertex_id]], uint native_view_id [[instance_id]],
+    constant float2 *unit_vertices [[buffer(SurfaceInputIndex_Vertices)]],
+    constant SurfaceBounds *native_views [[buffer(SurfaceInputIndex_Surfaces)]],
+    constant Size_DevicePixels *viewport_size
+    [[buffer(SurfaceInputIndex_ViewportSize)]]) {
+  float2 unit_vertex = unit_vertices[unit_vertex_id];
+  SurfaceBounds native_view = native_views[native_view_id];
+  ClippedVertex clipped = clip_to_mask(unit_vertex, native_view.bounds,
+                                       native_view.content_mask.bounds);
+  return NativeViewVertexOutput{
+      to_device_position_impl(clipped.position, viewport_size)};
+}
+
+// The pipeline does not blend, so this erases what was drawn beneath the view.
+fragment float4 native_view_fragment(NativeViewVertexOutput input [[stage_in]]) {
+  return float4(0.);
+}
+
 float4 hsla_to_rgba(Hsla hsla) {
   float h = hsla.h * 6.0; // Now, it's an angle but scaled in [0, 6) range
   float s = hsla.s;

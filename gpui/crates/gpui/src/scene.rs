@@ -5,8 +5,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, Hsla, Pixels,
-    Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point,
+    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, HitboxId, Hsla,
+    NativeViewId, Pixels, Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point,
 };
 use std::{
     fmt::Debug,
@@ -92,6 +92,10 @@ pub struct Scene {
     /// `BoundsTree::insert_kind_free`, so fences keep consecutive orders.
     primitive_bounds: BoundsTree,
     layer_stack: Vec<DrawOrder>,
+    /// The bounds of each layer in `layer_stack`. A native view in a layer
+    /// fences them all, so what the layer paints after the view stays above
+    /// what is painted over the layer later.
+    layer_bounds_stack: Vec<Bounds<ScaledPixels>>,
     sort_keys: Vec<(u64, usize)>,
     sprite_animations: gpui_util::collections::FxHashMap<u64, SpriteAnimation>,
     pub shadows: Vec<Shadow>,
@@ -109,6 +113,8 @@ pub struct Scene {
     pub backdrops: Vec<crate::BackdropDraw>,
     /// Ordered begin/end markers for captured subtrees.
     pub layer_boundaries: Vec<crate::LayerBoundary>,
+    /// Where platform views show through the scene, in draw order.
+    pub native_views: Vec<PaintNativeView>,
 }
 
 #[expect(missing_docs)]
@@ -122,6 +128,7 @@ impl Scene {
         self.sprite_animations.clear();
         self.primitive_bounds.clear();
         self.layer_stack.clear();
+        self.layer_bounds_stack.clear();
         self.paths.clear();
         self.shadows.clear();
         self.quads.clear();
@@ -134,6 +141,7 @@ impl Scene {
         self.shader_draws.clear();
         self.backdrops.clear();
         self.layer_boundaries.clear();
+        self.native_views.clear();
     }
 
     pub fn len(&self) -> usize {
@@ -143,12 +151,14 @@ impl Scene {
     pub fn push_layer(&mut self, bounds: Bounds<ScaledPixels>) {
         let order = self.primitive_bounds.insert_kind_free(bounds);
         self.layer_stack.push(order);
+        self.layer_bounds_stack.push(bounds);
         self.paint_operations
             .push(PaintOperation::StartLayer(bounds));
     }
 
     pub fn pop_layer(&mut self) {
         self.layer_stack.pop();
+        self.layer_bounds_stack.pop();
         self.paint_operations.push(PaintOperation::EndLayer);
     }
 
@@ -184,6 +194,20 @@ impl Scene {
             Primitive::Backdrop(_) | Primitive::LayerBoundary(_)
         ) {
             let fence = primitive.content_mask().bounds;
+            let order = self.primitive_bounds.insert_kind_free(fence);
+            let after = self.primitive_bounds.insert_kind_free(fence);
+            self.layer_stack.fill(after);
+            order
+        } else if matches!(primitive, Primitive::NativeView(_)) && !self.layer_stack.is_empty() {
+            // A native view erases what was drawn before it within its bounds,
+            // so what its layers paint after it must be drawn after it, not
+            // with the layers' shared order. The fence covers the layers too:
+            // their later primitives take the order after the view, which is
+            // what overlapping primitives painted after the layers must exceed.
+            let fence = self
+                .layer_bounds_stack
+                .iter()
+                .fold(clipped_bounds, |fence, layer| fence.union(layer));
             let order = self.primitive_bounds.insert_kind_free(fence);
             let after = self.primitive_bounds.insert_kind_free(fence);
             self.layer_stack.fill(after);
@@ -243,6 +267,10 @@ impl Scene {
             Primitive::Surface(surface) => {
                 surface.order = order;
                 self.surfaces.push(surface.clone());
+            }
+            Primitive::NativeView(native_view) => {
+                native_view.order = order;
+                self.native_views.push(*native_view);
             }
         }
         self.paint_operations
@@ -441,6 +469,12 @@ impl Scene {
                     !matches!(primitive, Primitive::SubpixelSprite(_)),
                     "captured text requires grayscale glyph coverage"
                 );
+                // A platform view is composited by the window system beneath
+                // the rendered content, so it can't be captured into a texture.
+                ensure!(
+                    !matches!(primitive, Primitive::NativeView(_)),
+                    "native views inside captured groups are not supported"
+                );
             }
             for (_, slot) in &stack {
                 let plan = &mut plans[*slot];
@@ -516,6 +550,7 @@ impl Scene {
                     Primitive::Shader(p) => p.order,
                     Primitive::Backdrop(p) => p.order,
                     Primitive::LayerBoundary(p) => p.order,
+                    Primitive::NativeView(p) => p.order,
                 };
                 revision.push((self.visual_revision(*identity), order));
             } else {
@@ -574,6 +609,37 @@ impl Scene {
         self.shader_draws.sort_by_key(|draw| draw.order);
         self.backdrops.sort_by_key(|draw| draw.order);
         self.layer_boundaries.sort_by_key(|draw| draw.order);
+        self.native_views
+            .sort_by_key(|native_view| native_view.order);
+        self.keep_first_painted_native_views();
+    }
+
+    /// Drops every occurrence of a native view but the one painted first,
+    /// because a platform view can only be in one place.
+    ///
+    /// That is the occurrence whose hitbox takes the view's mouse input. It
+    /// isn't always the first in the drawing order, which depends on what each
+    /// occurrence overlaps.
+    fn keep_first_painted_native_views(&mut self) {
+        let native_views = &self.native_views;
+        let is_repeated = native_views.iter().enumerate().any(|(index, native_view)| {
+            native_views[..index]
+                .iter()
+                .any(|earlier| earlier.id == native_view.id)
+        });
+        if !is_repeated {
+            return;
+        }
+        let mut first_painted: Vec<(NativeViewId, HitboxId)> = Vec::new();
+        for operation in &self.paint_operations {
+            if let PaintOperation::Primitive(Primitive::NativeView(native_view), _) = operation
+                && !first_painted.iter().any(|(id, _)| *id == native_view.id)
+            {
+                first_painted.push((native_view.id, native_view.hitbox_id));
+            }
+        }
+        self.native_views
+            .retain(|native_view| first_painted.contains(&(native_view.id, native_view.hitbox_id)));
     }
 
     #[cfg_attr(
@@ -609,6 +675,8 @@ impl Scene {
             custom_iter: self.custom_draws.iter().peekable(),
             surfaces_start: 0,
             surfaces_iter: self.surfaces.iter().peekable(),
+            native_views_start: 0,
+            native_views_iter: self.native_views.iter().peekable(),
         }
     }
 }
@@ -678,6 +746,7 @@ pub(crate) enum PrimitiveKind {
     SubpixelSprite,
     PolychromeSprite,
     Surface,
+    NativeView,
     Custom,
     Shader,
     Backdrop,
@@ -701,6 +770,7 @@ pub enum Primitive {
     SubpixelSprite(SubpixelSprite),
     PolychromeSprite(PolychromeSprite),
     Surface(PaintSurface),
+    NativeView(PaintNativeView),
     Custom(CustomDraw),
     Shader(ShaderDraw),
     Backdrop(crate::BackdropDraw),
@@ -721,6 +791,7 @@ impl Primitive {
             Primitive::SubpixelSprite(sprite) => &sprite.bounds,
             Primitive::PolychromeSprite(sprite) => &sprite.bounds,
             Primitive::Surface(surface) => &surface.bounds,
+            Primitive::NativeView(native_view) => &native_view.bounds,
             Primitive::Custom(draw) => &draw.bounds,
             Primitive::Shader(draw) => &draw.bounds,
             Primitive::Backdrop(draw) => &draw.bounds,
@@ -738,6 +809,7 @@ impl Primitive {
             Primitive::SubpixelSprite(sprite) => &sprite.content_mask,
             Primitive::PolychromeSprite(sprite) => &sprite.content_mask,
             Primitive::Surface(surface) => &surface.content_mask,
+            Primitive::NativeView(native_view) => &native_view.content_mask,
             Primitive::Custom(draw) => &draw.content_mask,
             Primitive::Shader(draw) => &draw.content_mask,
             Primitive::Backdrop(draw) => &draw.content_mask,
@@ -778,6 +850,8 @@ struct BatchIterator<'a> {
     polychrome_sprites_iter: Peekable<slice::Iter<'a, PolychromeSprite>>,
     surfaces_start: usize,
     surfaces_iter: Peekable<slice::Iter<'a, PaintSurface>>,
+    native_views_start: usize,
+    native_views_iter: Peekable<slice::Iter<'a, PaintNativeView>>,
 }
 
 impl<'a> Iterator for BatchIterator<'a> {
@@ -826,6 +900,12 @@ impl<'a> Iterator for BatchIterator<'a> {
             (
                 self.surfaces_iter.peek().map(|s| s.order),
                 PrimitiveKind::Surface,
+            ),
+            (
+                self.native_views_iter
+                    .peek()
+                    .map(|native_view| native_view.order),
+                PrimitiveKind::NativeView,
             ),
         ];
         // Only the next batch and the first competing primitive constrain this batch.
@@ -1049,6 +1129,22 @@ impl<'a> Iterator for BatchIterator<'a> {
                 self.surfaces_start = surfaces_end;
                 Some(PrimitiveBatch::Surfaces(surfaces_start..surfaces_end))
             }
+            PrimitiveKind::NativeView => {
+                let native_views_start = self.native_views_start;
+                let mut native_views_end = native_views_start + 1;
+                self.native_views_iter.next();
+                while self
+                    .native_views_iter
+                    .next_if(|native_view| (native_view.order, batch_kind) < max_order_and_kind)
+                    .is_some()
+                {
+                    native_views_end += 1;
+                }
+                self.native_views_start = native_views_end;
+                Some(PrimitiveBatch::NativeViews(
+                    native_views_start..native_views_end,
+                ))
+            }
         }
     }
 }
@@ -1085,6 +1181,9 @@ pub enum PrimitiveBatch {
         range: Range<usize>,
     },
     Surfaces(Range<usize>),
+    /// Where native views show through: the renderer erases what was drawn
+    /// beneath them, so they are drawn opaque by the platform underneath.
+    NativeViews(Range<usize>),
     Custom(Range<usize>),
     /// A compatible run of fragment shader instances, in scene order.
     Shaders {
@@ -1127,6 +1226,7 @@ impl PrimitiveBatch {
             }
             Self::Custom(range) => format!("custom ({})", range.len()),
             Self::Surfaces(range) => format!("surfaces ({})", range.len()),
+            Self::NativeViews(range) => format!("native views ({})", range.len()),
         }
     }
 }
@@ -1378,6 +1478,34 @@ pub struct PaintSurface {
 impl From<PaintSurface> for Primitive {
     fn from(surface: PaintSurface) -> Self {
         Primitive::Surface(surface)
+    }
+}
+
+/// Where a platform view shows through the scene.
+///
+/// The view sits beneath the window's rendered content, so the renderer
+/// erases everything painted earlier within these bounds, and everything
+/// painted later covers the view. The view is therefore treated as opaque.
+#[derive(Clone, Copy, Debug)]
+pub struct PaintNativeView {
+    /// The view's position among the scene's other primitives.
+    pub order: DrawOrder,
+    /// The view these bounds belong to.
+    pub id: NativeViewId,
+    /// The hitbox that decides whether a mouse position reaches the view.
+    pub hitbox_id: HitboxId,
+    /// Where the view is laid out, before clipping.
+    pub bounds: Bounds<ScaledPixels>,
+    /// The clip applied to the view.
+    pub content_mask: ContentMask<ScaledPixels>,
+    /// The color to show where the view has not caught up with these bounds,
+    /// or a transparent color for none.
+    pub background: Hsla,
+}
+
+impl From<PaintNativeView> for Primitive {
+    fn from(native_view: PaintNativeView) -> Self {
+        Primitive::NativeView(native_view)
     }
 }
 
@@ -2484,6 +2612,130 @@ mod draw_order_tests {
                 "layer boundary (1)",
                 "quads (1)",
             ]
+        );
+    }
+
+    fn native_view(id: u64, hitbox_id: HitboxId, bounds: Bounds<ScaledPixels>) -> PaintNativeView {
+        PaintNativeView {
+            order: 0,
+            id: NativeViewId::for_test(id),
+            hitbox_id,
+            bounds,
+            content_mask: ContentMask { bounds: viewport() },
+            background: Hsla::default(),
+        }
+    }
+
+    /// Upstream (zed#67311), adapted to xgpui's kind-free layers: what a layer
+    /// paints after a native view is drawn after the view, which erases what
+    /// was drawn before it.
+    #[test]
+    fn a_native_view_in_a_layer_is_covered_by_what_the_layer_paints_after_it() {
+        let mut scene = Scene::default();
+        scene.push_layer(scaled(0., 0., 40., 40.));
+        scene.insert_primitive(quad(scaled(0., 0., 10., 10.)));
+        scene.insert_primitive(native_view(
+            1,
+            HitboxId::placeholder(),
+            scaled(0., 0., 10., 10.),
+        ));
+        scene.insert_primitive(quad(scaled(0., 0., 10., 10.)));
+        // A quad beside the view shares the layer's order after the view.
+        scene.insert_primitive(quad(scaled(20., 20., 10., 10.)));
+        scene.pop_layer();
+        scene.finish();
+        assert_eq!(
+            labels(&scene),
+            ["quads (1)", "native views (1)", "quads (2)"]
+        );
+    }
+
+    /// Upstream (zed#67316): a native view painted twice is kept where it was
+    /// painted first, which isn't always first in the drawing order.
+    #[test]
+    fn a_native_view_painted_twice_is_kept_where_it_was_painted_first() {
+        let first_hitbox = HitboxId::placeholder();
+        let second_hitbox = first_hitbox.next();
+        let mut scene = Scene::default();
+        scene.insert_primitive(quad(scaled(0., 0., 10., 10.)));
+        scene.insert_primitive(quad(scaled(0., 0., 10., 10.)));
+        scene.insert_primitive(native_view(1, first_hitbox, scaled(0., 0., 10., 10.)));
+        scene.insert_primitive(native_view(1, second_hitbox, scaled(20., 20., 10., 10.)));
+        scene.finish();
+
+        let shown: Vec<_> = scene
+            .native_views
+            .iter()
+            .map(|native_view| native_view.bounds)
+            .collect();
+        assert_eq!(shown, [scaled(0., 0., 10., 10.)]);
+    }
+
+    /// xgpui: outside layers a native view takes one order like any other
+    /// primitive, so scenes around it keep their orders.
+    #[test]
+    fn a_native_view_outside_layers_takes_one_order() {
+        let mut scene = Scene::default();
+        scene.insert_primitive(quad(scaled(0., 0., 10., 10.)));
+        scene.insert_primitive(native_view(
+            1,
+            HitboxId::placeholder(),
+            scaled(0., 0., 10., 10.),
+        ));
+        scene.insert_primitive(quad(scaled(5., 5., 10., 10.)));
+        let orders: Vec<_> = scene.quads.iter().map(|quad| quad.order).collect();
+        assert_eq!(orders, [1, 3]);
+        assert_eq!(scene.native_views[0].order, 2);
+        scene.finish();
+        assert_eq!(
+            labels(&scene),
+            ["quads (1)", "native views (1)", "quads (1)"]
+        );
+    }
+
+    /// xgpui: the fence of a native view in a layer covers the layer, so a
+    /// primitive painted over the layer later, even beside the view, is drawn
+    /// after what the layer painted after the view.
+    #[test]
+    fn a_native_view_fence_keeps_later_paint_above_its_layer() {
+        let mut scene = Scene::default();
+        scene.push_layer(scaled(0., 0., 60., 60.));
+        scene.insert_primitive(native_view(
+            1,
+            HitboxId::placeholder(),
+            scaled(0., 0., 10., 10.),
+        ));
+        scene.insert_primitive(quad(scaled(40., 40., 10., 10.)));
+        scene.pop_layer();
+        scene.insert_primitive(quad(scaled(40., 40., 10., 10.)));
+        let orders: Vec<_> = scene.quads.iter().map(|quad| quad.order).collect();
+        assert!(orders[0] < orders[1], "orders: {orders:?}");
+        assert!(scene.native_views[0].order < orders[0]);
+    }
+
+    /// xgpui: a platform view can't be captured into a texture.
+    #[test]
+    fn a_native_view_in_a_layer_capture_is_rejected() {
+        let mut scene = Scene::default();
+        let capture = capture();
+        let mask = ContentMask { bounds: viewport() };
+        scene.begin_layer_capture(capture.clone(), mask);
+        scene.insert_primitive(native_view(
+            1,
+            HitboxId::placeholder(),
+            scaled(10., 10., 10., 10.),
+        ));
+        scene.end_layer_capture(capture, mask);
+        scene.finish();
+        let error = scene
+            .layer_plans(Size {
+                width: crate::DevicePixels(100),
+                height: crate::DevicePixels(100),
+            })
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("native views"),
+            "unexpected error: {error}"
         );
     }
 }

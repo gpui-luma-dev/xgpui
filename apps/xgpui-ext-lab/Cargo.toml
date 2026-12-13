@@ -89,6 +89,8 @@ raw-window-handle = { version = "0.6" }
 gpui-apple = { package = "xgpui-apple", path = "../../gpui/crates/gpui-apple", version = "8.0.0", features = ["test-support", "font-kit"] }
 gpui-macos = { package = "xgpui-macos", path = "../../gpui/crates/gpui-macos", version = "8.0.0" }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSString"] }
+# shell-lab's native-views view creates AppKit controls (#583 package 08).
+objc2 = "0.6"
 
 objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "CFDictionary", "CFBase"] }
 objc2-core-video = { version = "=0.3.2", default-features = false, features = ["CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"] }
@@ -100,8 +102,8 @@ futures = "0.3"
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 core-foundation = "0.10"
 core-text = "21"
-# Real-window close probe (tests/macos_close.rs).
-objc2 = "0.6"
+# Real-window probes (tests/macos_close.rs, macos_frames.rs, macos_native_views.rs);
+# objc2 itself is a regular macOS dependency (shell-lab native views).
 raw-window-handle = "0.6"
 
 [target.'cfg(target_family = "wasm")'.dependencies]
@@ -280,6 +282,12 @@ required-features = ["macos-window-tests"]
 [[test]]
 name = "macos_frames"
 path = "tests/macos_frames.rs"
+harness = false
+required-features = ["macos-window-tests"]
+
+[[test]]
+name = "macos_native_views"
+path = "tests/macos_native_views.rs"
 harness = false
 required-features = ["macos-window-tests"]
 

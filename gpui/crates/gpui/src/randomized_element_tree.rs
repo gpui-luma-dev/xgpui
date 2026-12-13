@@ -3049,6 +3049,17 @@ mod tests {
                         sprite.opacity
                     )
                 }))
+                // Hitbox IDs differ between the two windows, so they're left out.
+                .chain(scene.native_views.iter().map(|native_view| {
+                    format!(
+                        "native view {} {:?} {:?} {:?} {:?}",
+                        native_view.order,
+                        native_view.id,
+                        native_view.bounds,
+                        native_view.content_mask,
+                        native_view.background
+                    )
+                }))
                 .collect();
             Self {
                 quads: scene.quads.iter().map(QuadSnapshot::from).collect(),

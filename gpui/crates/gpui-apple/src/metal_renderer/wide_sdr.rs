@@ -578,6 +578,11 @@ impl Compositor {
                     e.endEncoding();
                     anyhow::bail!("wide SDR requires grayscale text")
                 }
+                // `render_frame` refuses native views under WideGamutSdr (#583 D1).
+                PrimitiveBatch::NativeViews(_) => {
+                    e.endEncoding();
+                    anyhow::bail!("native views require the Default color mode")
+                }
                 PrimitiveBatch::Custom(_)
                 | PrimitiveBatch::Backdrop(_)
                 | PrimitiveBatch::LayerBoundary(_) => unreachable!(),
