@@ -2,7 +2,7 @@ use anyhow::anyhow;
 use core_foundation::{
     array::{CFArray, CFArrayRef},
     attributed_string::CFMutableAttributedString,
-    base::{CFHash, CFRange, TCFType},
+    base::{CFHash, CFRange, CFType, TCFType},
     dictionary::{CFDictionary, CFDictionaryRef, CFMutableDictionary},
     number::CFNumber,
     string::CFString,
@@ -21,7 +21,7 @@ use core_text::{
         kCTFontVariationAttribute, kCTFontWeightTrait, kCTFontWidthTrait,
     },
     line::CTLine,
-    string_attributes::kCTFontAttributeName,
+    string_attributes::{kCTFontAttributeName, kCTParagraphStyleAttributeName},
 };
 use font_kit::{
     font::Font as FontKitFont,
@@ -39,6 +39,7 @@ use gpui::{
     point, px, size, swap_rgba_pa_to_bgra,
 };
 use gpui_util::collections::{FxHashMap, FxHashSet};
+use objc2_core_text::{CTParagraphStyle, CTParagraphStyleSetting, CTParagraphStyleSpecifier};
 use parking_lot::{RwLock, RwLockUpgradableReadGuard};
 use pathfinder_geometry::{
     rect::{RectF, RectI},
@@ -51,12 +52,12 @@ use std::{
     char,
     convert::TryFrom,
     hash::{Hash, Hasher},
+    ptr::NonNull,
     sync::Arc,
 };
 
 #[cfg(target_os = "macos")]
 use {
-    core_foundation::base::CFType,
     gpui::{Hsla, Rgba},
     std::sync::OnceLock,
 };
@@ -380,6 +381,25 @@ impl ResidentPreviewFonts {
     }
 }
 
+struct TabParagraphStyle(CFType);
+
+// This contains only immutable CTParagraphStyle objects, which Core Text permits
+// sharing across threads.
+unsafe impl Send for TabParagraphStyle {}
+unsafe impl Sync for TabParagraphStyle {}
+
+/// Whether a face draws its glyphs in color: it has a color bitmap table (sbix
+/// or CBDT). COLR-only faces keep today's single-color masks in the text color
+/// (#583 decisions D5 and E1); full COLR color is the Parley path's job.
+fn has_color_bitmaps(font: &CTFont) -> bool {
+    const CBDT: u32 = u32::from_be_bytes(*b"CBDT");
+    const SBIX: u32 = u32::from_be_bytes(*b"sbix");
+    // Read the table directory rather than copying tables: Apple Color Emoji's
+    // sbix table alone is large.
+    font.get_available_font_tables()
+        .is_some_and(|tags| tags.iter().any(|tag| matches!(*tag, CBDT | SBIX)))
+}
+
 struct AppleTextSystemState {
     memory_source: MemSource,
     system_source: SystemSource,
@@ -394,7 +414,11 @@ struct AppleTextSystemState {
     frozen_variation_ids: FxHashSet<FontId>,
     font_ids_by_native_font: FxHashMap<NativeFontKey, FontId>,
     font_ids_by_font_key: FxHashMap<FontKey, SmallVec<[FontId; 4]>>,
-    postscript_names_by_font_id: FxHashMap<FontId, String>,
+    /// Color tables per registered font ID, preview IDs included. Absent means none.
+    color_bitmap_fonts: FxHashSet<FontId>,
+    /// Four-space tab stops by the first run's font and size. Behind a lock
+    /// because `native_line` also runs under the read lock to replay previews.
+    tab_paragraph_styles: parking_lot::Mutex<FxHashMap<(FontId, Pixels), TabParagraphStyle>>,
 }
 
 impl AppleTextSystem {
@@ -428,7 +452,8 @@ impl AppleTextSystem {
             frozen_variation_ids: FxHashSet::default(),
             font_ids_by_native_font: FxHashMap::default(),
             font_ids_by_font_key: FxHashMap::default(),
-            postscript_names_by_font_id: FxHashMap::default(),
+            color_bitmap_fonts: FxHashSet::default(),
+            tab_paragraph_styles: Default::default(),
         }))
     }
 }
@@ -551,8 +576,7 @@ impl PlatformTextSystem for AppleTextSystem {
                 // A requested ID must retain axes unsupported by the primary
                 // face: a later fallback face may support them.
                 let id = FontId(lock.fonts.len());
-                lock.postscript_names_by_font_id
-                    .insert(id, instance.postscript_name());
+                lock.record_color_bitmaps(id, &instance);
                 lock.fonts.push(Arc::new(unsafe {
                     FontKitFont::from_native_font(&instance)
                 }));
@@ -874,8 +898,7 @@ impl AppleTextSystemState {
             font_ids.push(font_id);
             self.font_ids_by_native_font
                 .insert(NativeFontKey::new(&font.native_font()), font_id);
-            self.postscript_names_by_font_id
-                .insert(font_id, postscript_name);
+            self.record_color_bitmaps(font_id, &font.native_font());
             self.fonts.push(Arc::new(font));
         }
         Ok(font_ids)
@@ -949,8 +972,7 @@ impl AppleTextSystemState {
         let id = FontId(PREVIEW_BIT | self.preview_recipes.len());
         self.preview_recipes.push(recipe);
         self.preview_live.get_mut().insert(id, font);
-        self.postscript_names_by_font_id
-            .insert(id, font.postscript_name());
+        self.record_color_bitmaps(id, font);
         id
     }
 
@@ -992,8 +1014,7 @@ impl AppleTextSystemState {
             if freeze_variations {
                 self.frozen_variation_ids.insert(font_id);
             }
-            self.postscript_names_by_font_id
-                .insert(font_id, requested_font.postscript_name());
+            self.record_color_bitmaps(font_id, &requested_font);
             // Keep variations, features and cascade attributes through rasterization.
             self.fonts.push(Arc::new(unsafe {
                 FontKitFont::from_native_font(&requested_font)
@@ -1002,12 +1023,16 @@ impl AppleTextSystemState {
         }
     }
 
+    fn record_color_bitmaps(&mut self, id: FontId, font: &CTFont) {
+        if has_color_bitmaps(font) {
+            self.color_bitmap_fonts.insert(id);
+        }
+    }
+
+    /// Whether the font draws in color: it has a color bitmap table (see
+    /// [`has_color_bitmaps`]). Upstream also counts COLR; xgpui doesn't (#583 E1).
     fn is_emoji(&self, font_id: FontId) -> bool {
-        self.postscript_names_by_font_id
-            .get(&font_id)
-            .is_some_and(|postscript_name| {
-                postscript_name == "AppleColorEmoji" || postscript_name == ".AppleColorEmojiUI"
-            })
+        self.color_bitmap_fonts.contains(&font_id)
     }
 
     fn raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
@@ -1129,6 +1154,47 @@ impl AppleTextSystemState {
         }
     }
 
+    /// Four-space tab stops for a line whose first run is `font` (already sized and,
+    /// for frozen or preview IDs, carrying its variations). The lock is not held while
+    /// building, so a preview replay that re-enters `native_line` cannot deadlock.
+    fn tab_paragraph_style(&self, font_id: FontId, font_size: Pixels, font: &CTFont) -> CFType {
+        let key = (font_id, font_size);
+        if let Some(style) = self.tab_paragraph_styles.lock().get(&key) {
+            return style.0.clone();
+        }
+        let mut space = CFMutableAttributedString::new();
+        space.replace_str(&CFString::new(" "), CFRange::init(0, 0));
+        unsafe {
+            space.set_attribute(CFRange::init(0, 1), kCTFontAttributeName, font);
+        }
+        let space = CTLine::new_with_attributed_string(space.as_concrete_TypeRef());
+        let interval: CGFloat = 4.0 * space.get_typographic_bounds().width;
+        let tab_stops = CFArray::<CFType>::from_CFTypes(&[]);
+        let tab_stops = tab_stops.as_concrete_TypeRef();
+        let settings = [
+            CTParagraphStyleSetting {
+                spec: CTParagraphStyleSpecifier::TabStops,
+                valueSize: std::mem::size_of_val(&tab_stops),
+                value: NonNull::from(&tab_stops).cast(),
+            },
+            CTParagraphStyleSetting {
+                spec: CTParagraphStyleSpecifier::DefaultTabInterval,
+                valueSize: std::mem::size_of_val(&interval),
+                value: NonNull::from(&interval).cast(),
+            },
+        ];
+        let paragraph_style = unsafe { CTParagraphStyle::new(settings.as_ptr(), settings.len()) };
+        let style = unsafe {
+            CFType::wrap_under_get_rule((&*paragraph_style as *const CTParagraphStyle).cast())
+        };
+        self.tab_paragraph_styles
+            .lock()
+            .entry(key)
+            .or_insert(TabParagraphStyle(style))
+            .0
+            .clone()
+    }
+
     fn native_line(&self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> NativeLine {
         // Construct the attributed string, converting UTF8 ranges to UTF16 ranges.
         let mut string = CFMutableAttributedString::new();
@@ -1136,6 +1202,8 @@ impl AppleTextSystemState {
         let mut max_descent = 0.0f32;
         let mut variation_ranges = Vec::new();
         let mut preview_ranges: Vec<(CFRange, FontId)> = Vec::new();
+        // The first run's font, at the size it is set, measures the tab interval.
+        let mut first_run_font: Option<(FontId, CTFont)> = None;
 
         {
             let mut text = text;
@@ -1180,20 +1248,30 @@ impl AppleTextSystemState {
                 } else {
                     font_size
                 };
+                let native = if self.frozen_variation_ids.contains(&run.font_id) {
+                    sized_font(&font.native_font(), font_size.into())
+                } else {
+                    font.native_font().clone_with_font_size(font_size.into())
+                };
                 unsafe {
-                    string.set_attribute(
-                        cf_range,
-                        kCTFontAttributeName,
-                        &if self.frozen_variation_ids.contains(&run.font_id) {
-                            sized_font(&font.native_font(), font_size.into())
-                        } else {
-                            font.native_font().clone_with_font_size(font_size.into())
-                        },
-                    );
+                    string.set_attribute(cf_range, kCTFontAttributeName, &native);
+                }
+                if first_run_font.is_none() {
+                    first_run_font = Some((run.font_id, native));
                 }
                 if length > 0 {
                     break_ligature = !break_ligature;
                 }
+            }
+        }
+        if let Some((font_id, font)) = first_run_font {
+            let paragraph_style = self.tab_paragraph_style(font_id, font_size, &font);
+            unsafe {
+                string.set_attribute(
+                    CFRange::init(0, string.char_len()),
+                    kCTParagraphStyleAttributeName,
+                    &paragraph_style,
+                );
             }
         }
         // Retrieve the glyphs from the shaped line, converting UTF16 offsets to UTF8 offsets.
@@ -1519,6 +1597,7 @@ mod lenient_font_attributes {
 #[cfg(test)]
 mod tests {
     use crate::AppleTextSystem;
+    use core_foundation::base::TCFType;
     use gpui::{
         FontFallbacks, FontFeatures, FontId, FontRun, GlyphId, PlatformTextSystem, font, px,
     };
@@ -2405,9 +2484,10 @@ mod tests {
             let state = fonts.0.read();
             assert_eq!(
                 state
-                    .postscript_names_by_font_id
-                    .get(&run.font_id)
-                    .map(String::as_str),
+                    .font(run.font_id)
+                    .unwrap()
+                    .postscript_name()
+                    .as_deref(),
                 Some("COLRv1StaticTestGlyphs-Regular")
             );
         }
@@ -2428,16 +2508,22 @@ mod tests {
         f32::from(glyph.position.x)
     }
 
-    // Pins behaviour for the #583 port (A5): upstream 1.32.0 computes tab stops
-    // from `self.fonts[font_id.0]`, which would panic for PREVIEW_BIT ids. Laying
-    // out "\tX" must not panic for preview, frozen (static) and plain Roboto Flex,
-    // and X keeps today's CoreText default tab position. Measured at 16 px:
-    // preview 28.0, static 28.0, plain 28.0 (CoreText's default 28 pt tab
-    // interval, independent of the face; four spaces would be narrower).
-    // Package 05 ports upstream's four-space tabs and must change the 28.0
-    // deliberately; the no-panic checks for all three modes stay.
+    fn space_width(fonts: &AppleTextSystem, font_id: FontId) -> f32 {
+        f32::from(
+            fonts
+                .layout_line(" ", px(16.), &[FontRun { len: 1, font_id }])
+                .width,
+        )
+    }
+
+    // #583 A5, updated by package 05: tabs are four spaces of the first run's face at
+    // its size (zed#66470). Before the port X sat at CoreText's default 28.0 in every
+    // mode. Preview IDs carry PREVIEW_BIT and frozen IDs need the sized instance, so
+    // each mode must neither panic nor measure the default instance's space.
+    // Measured at 16 px: preview (wght 300, slnt -8) 4 x 3.851 = 15.403, static
+    // (wght 700, wdth 75) 4 x 3.901 = 15.605, plain 4 x 3.854 = 15.415.
     #[test]
-    fn tab_layout_keeps_x_position_for_preview_static_and_plain_variable_fonts() {
+    fn tab_layout_uses_four_spaces_of_preview_static_and_plain_variable_fonts() {
         let fonts = flex_backend();
         let plain = fonts.font_id(&font("Roboto Flex")).unwrap();
         let mut descriptor = font("Roboto Flex");
@@ -2449,10 +2535,24 @@ mod tests {
         assert!(!fonts.is_preview_font(frozen));
         assert!(fonts.0.read().frozen_variation_ids.contains(&frozen));
 
-        for (mode, id) in [("preview", preview), ("static", frozen), ("plain", plain)] {
+        let mut measured = Vec::new();
+        for (mode, id, pinned) in [
+            ("preview", preview, 15.403),
+            ("static", frozen, 15.605),
+            ("plain", plain, 15.415),
+        ] {
             let x = x_position(&tab_x_layout(&fonts, id));
-            assert!((x - 28.0).abs() < 0.01, "{mode}: X at {x}");
+            let interval = 4. * space_width(&fonts, id);
+            assert!(
+                (x - interval).abs() < 0.01,
+                "{mode}: X at {x}, interval {interval}"
+            );
+            assert!((x - pinned).abs() < 0.01, "{mode}: X at {x}");
+            assert!((x - 28.0).abs() > 1.0, "{mode}: still CoreText's default");
+            measured.push(x);
         }
+        // The frozen instance's space, not the default instance's, sets the interval.
+        assert!((measured[1] - measured[2]).abs() > 0.1);
         let preview_layout = tab_x_layout(&fonts, preview);
         assert!(
             preview_layout
@@ -2461,15 +2561,22 @@ mod tests {
                 .all(|run| fonts.is_preview_font(run.font_id)),
             "preview runs keep preview ids"
         );
+        // A preview face reclaimed from the resident cache replays the same interval.
+        {
+            let state = fonts.0.read();
+            let mut live = state.preview_live.lock();
+            live.fonts.clear();
+            live.order.clear();
+        }
+        assert!((x_position(&tab_x_layout(&fonts, preview)) - measured[0]).abs() < 0.01);
     }
 
-    // Pins behaviour for the #583 port (A5): upstream 1.32.0 redefines `is_emoji`
-    // as "font has COLR/CBDT/sbix tables". Today it is true only for Apple Color
-    // Emoji by PostScript name, so Roboto Flex glyphs (preview, frozen, plain)
-    // and COLRv1 glyphs (reached as a fallback face) all shape with
-    // `is_emoji == false`.
+    // #583 A5, updated by package 05: `is_emoji` now means "the face has a color
+    // bitmap table (sbix or CBDT)", read from the table directory (zed#67539, narrowed
+    // by decision E1). Before the port it was true only for Apple Color Emoji by
+    // PostScript name. COLRv1 glyphs and Roboto Flex stay `false` in every mode.
     #[test]
-    fn shaped_glyph_is_emoji_stays_false_for_variable_and_colr_fonts() {
+    fn shaped_glyph_is_emoji_follows_color_bitmap_tables() {
         let fonts = flex_backend();
         let plain = fonts.font_id(&font("Roboto Flex")).unwrap();
         let mut descriptor = font("Roboto Flex");
@@ -2488,6 +2595,32 @@ mod tests {
         let colr_glyphs: Vec<_> = layout.runs.iter().flat_map(|run| &run.glyphs).collect();
         assert_eq!(colr_glyphs.len(), 3);
         assert!(colr_glyphs.iter().all(|glyph| !glyph.is_emoji));
+
+        // A preview face reached through a color bitmap fallback is marked.
+        let mut descriptor = font("Roboto Flex");
+        descriptor.fallbacks = Some(FontFallbacks::from_fonts(vec!["Apple Color Emoji".into()]));
+        descriptor.variations = static_axes(&[("wght", 300.)]).into_preview();
+        let preview = fonts.font_id(&descriptor).unwrap();
+        let text = "a\u{1f600}";
+        let layout = fonts.layout_line(
+            text,
+            px(68.),
+            &[FontRun {
+                len: text.len(),
+                font_id: preview,
+            }],
+        );
+        let marks: Vec<_> = layout
+            .runs
+            .iter()
+            .flat_map(|run| run.glyphs.iter().map(|glyph| (run.font_id, glyph.is_emoji)))
+            .collect();
+        assert_eq!(marks.len(), 2);
+        assert!(marks.iter().all(|(id, _)| fonts.is_preview_font(*id)));
+        assert_eq!(
+            marks.iter().map(|(_, emoji)| *emoji).collect::<Vec<_>>(),
+            [false, true]
+        );
     }
 
     // Pins behaviour for the #583 port (A6, decision D5): the native Apple
@@ -2501,6 +2634,8 @@ mod tests {
         let layout = colr_line(&fonts, "\u{f0e01}", px(68.));
         let colr = layout.runs[0].font_id;
         let glyph = &layout.runs[0].glyphs[0];
+        // Package 05 (decision E1): a COLR-only face is still not marked, so paint
+        // keeps taking the monochrome path below.
         assert!(!glyph.is_emoji);
         let glyph_id = glyph.id;
         assert_eq!(fonts.glyph_for_char(colr, '\u{f0e01}'), Some(glyph_id));
@@ -2538,5 +2673,176 @@ mod tests {
             fonts.rasterize_glyph(&params, bounds).unwrap(),
             (size, mint)
         );
+    }
+
+    // Upstream zed#67539, with the downstream test font paths and decision E1.
+    #[test]
+    fn color_glyph_support_is_detected_from_tables() {
+        let fonts = AppleTextSystem::new();
+        fonts
+            .add_fonts(vec![
+                std::borrow::Cow::Borrowed(include_bytes!(
+                    "../../gpui/assets/fonts/lilex/Lilex-Regular.ttf"
+                )),
+                std::borrow::Cow::Borrowed(include_bytes!(
+                    "../../gpui/test_fonts/GpuiTestColor.ttf"
+                )),
+            ])
+            .unwrap();
+
+        let monochrome_id = fonts.font_id(&font("Lilex")).unwrap();
+        let color_id = fonts.font_id(&font("GpuiTestColor")).unwrap();
+        {
+            let state = fonts.0.read();
+            assert!(!state.is_emoji(monochrome_id));
+            // xgpui (#583 E1): the COLR test font keeps today's single-color look.
+            assert!(!state.is_emoji(color_id));
+        }
+        // xgpui: Apple Color Emoji (sbix, reached by fallback) stays marked, as it was
+        // by PostScript name before the port.
+        let text = "a\u{1f600}";
+        let layout = fonts.layout_line(
+            text,
+            px(16.),
+            &[FontRun {
+                len: text.len(),
+                font_id: monochrome_id,
+            }],
+        );
+        let marks: Vec<_> = layout
+            .runs
+            .iter()
+            .flat_map(|run| run.glyphs.iter().map(|glyph| (glyph.index, glyph.is_emoji)))
+            .collect();
+        assert_eq!(marks, [(0, false), (1, true)]);
+    }
+
+    // Upstream zed#66470.
+    #[test]
+    fn test_tab_paragraph_styles_are_cached_by_font_and_size() {
+        let fonts = AppleTextSystem::new();
+        let font_ids = [
+            fonts.font_id(&font("Helvetica")).unwrap(),
+            fonts.font_id(&font("Times")).unwrap(),
+        ];
+        let mut entry_count = 0;
+        for font_id in font_ids {
+            for font_size in [px(12.), px(24.)] {
+                fonts.layout_line("abc", font_size, &[FontRun { font_id, len: 3 }]);
+                entry_count += 1;
+                let style = {
+                    let state = fonts.0.read();
+                    let styles = state.tab_paragraph_styles.lock();
+                    assert_eq!(styles.len(), entry_count);
+                    styles
+                        .get(&(font_id, font_size))
+                        .map(|style| style.0.as_CFTypeRef())
+                };
+                assert!(style.is_some());
+                for text in ["def", "\t", "a\tb"] {
+                    fonts.layout_line(
+                        text,
+                        font_size,
+                        &[FontRun {
+                            font_id,
+                            len: text.len(),
+                        }],
+                    );
+                    let state = fonts.0.read();
+                    let styles = state.tab_paragraph_styles.lock();
+                    assert_eq!(styles.len(), entry_count);
+                    assert_eq!(
+                        styles
+                            .get(&(font_id, font_size))
+                            .map(|style| style.0.as_CFTypeRef()),
+                        style
+                    );
+                }
+            }
+        }
+    }
+
+    // Upstream zed#66470.
+    #[test]
+    fn test_layout_line_tabs_use_four_space_intervals_at_font_size() {
+        let fonts = AppleTextSystem::new();
+        let font_id = fonts.font_id(&font("Helvetica")).unwrap();
+        for size in [12., 24.] {
+            let space = fonts.layout_line(" ", px(size), &[FontRun { font_id, len: 1 }]);
+            let interval = 4. * f32::from(space.width);
+            let position_after_tabs = |text: &str| {
+                let layout = fonts.layout_line(
+                    text,
+                    px(size),
+                    &[FontRun {
+                        font_id,
+                        len: text.len(),
+                    }],
+                );
+                let marker_index = text.find('X').unwrap();
+                let marker = layout
+                    .runs
+                    .iter()
+                    .flat_map(|run| &run.glyphs)
+                    .find(|glyph| glyph.index == marker_index)
+                    .unwrap();
+                f32::from(marker.position.x)
+            };
+            assert!((position_after_tabs("\tX") - interval).abs() < 0.01);
+            assert!((position_after_tabs("\t\tX") - 2. * interval).abs() < 0.01);
+            assert!((position_after_tabs(" \tX") - interval).abs() < 0.01);
+
+            let trailing = fonts.layout_line("\t\t", px(size), &[FontRun { font_id, len: 2 }]);
+            assert!((f32::from(trailing.width) - 2. * interval).abs() < 0.01);
+        }
+    }
+
+    // Upstream zed#66470.
+    #[test]
+    fn test_layout_line_tabs_use_initial_font_across_runs() {
+        let fonts = AppleTextSystem::new();
+        let first = fonts.font_id(&font("Helvetica")).unwrap();
+        let second = fonts.font_id(&font("Times")).unwrap();
+        let size = px(18.);
+        let first_space = fonts.layout_line(
+            " ",
+            size,
+            &[FontRun {
+                font_id: first,
+                len: 1,
+            }],
+        );
+        let second_space = fonts.layout_line(
+            " ",
+            size,
+            &[FontRun {
+                font_id: second,
+                len: 1,
+            }],
+        );
+        assert!((f32::from(first_space.width) - f32::from(second_space.width)).abs() > 0.01);
+
+        let text = " \t\tX";
+        let layout = fonts.layout_line(
+            text,
+            size,
+            &[
+                FontRun {
+                    font_id: first,
+                    len: 1,
+                },
+                FontRun {
+                    font_id: second,
+                    len: text.len() - 1,
+                },
+            ],
+        );
+        let marker = layout
+            .runs
+            .iter()
+            .flat_map(|run| &run.glyphs)
+            .find(|glyph| glyph.index == text.find('X').unwrap())
+            .unwrap();
+        assert!((f32::from(marker.position.x) - 8. * f32::from(first_space.width)).abs() < 0.01);
     }
 }
