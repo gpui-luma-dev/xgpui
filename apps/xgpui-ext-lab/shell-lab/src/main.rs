@@ -7,8 +7,10 @@ mod native_views;
 mod titlebar;
 // Reuse GPUI's example editor (as text-lab does) for the GPUI side of the
 // native-views keyboard demo; do not maintain a second editing implementation.
+// The file is captured upstream code, so the lab's rustfmt check skips it.
 #[cfg(target_os = "macos")]
 #[allow(dead_code)]
+#[rustfmt::skip]
 #[path = "../../../../gpui/crates/gpui/examples/input.rs"]
 mod input;
 use anyhow::{Context as _, Result};
