@@ -767,6 +767,9 @@ impl MetalRenderer {
         viewport_size: Size<DevicePixels>,
     ) -> Result<metal::CommandBuffer> {
         let preview_pages = Cell::new(Some(self.sprite_atlas.pin_preview_pages(scene)));
+        // Every Metal submission encodes here. Packed tiles removed before its
+        // command buffer completes keep their space until this guard drops.
+        let atlas_frame = Cell::new(Some(self.sprite_atlas.begin_frame()));
         if scene.backdrops.is_empty() && scene.layer_boundaries.is_empty() {
             if let Some(effects) = &mut self.backdrops {
                 effects.clear();
@@ -982,6 +985,7 @@ impl MetalRenderer {
         let block = RcBlock::new(
             move |_: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
                 drop(preview_pages.take());
+                drop(atlas_frame.take());
                 drop(content_lifetimes.take());
                 drop(surface_lifetimes.take());
                 if let Some(instance_buffer) = instance_buffer.take() {

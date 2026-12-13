@@ -1,23 +1,100 @@
 #![allow(clippy::disallowed_methods, reason = "build scripts are exempt")]
 
-// `windows-registry` is only called by the release-only shader compile path
-// below. Reference it in every profile so Cargo's `unused_dependencies` lint
-// does not flag the build dependency in debug builds.
-#[cfg(target_os = "windows")]
-use windows_registry as _;
+use std::{env, fs, path::PathBuf};
 
+/// Shader modules compiled into `shaders_bytes.rs`. xgpui's list differs from
+/// upstream GPUI's (path rasterization and path sprites, no opaque quads).
+const SHADER_MODULES: [&str; 9] = [
+    "quad",
+    "shadow",
+    "path_rasterization",
+    "path_sprite",
+    "path_tile",
+    "underline",
+    "monochrome_sprite",
+    "subpixel_sprite",
+    "polychrome_sprite",
+];
+
+/// Release builds that target Windows embed precompiled HLSL shaders.
+///
+/// On Windows they are compiled with `fxc.exe`. Other hosts (e.g. cross-compiling
+/// with `cargo-xwin`) have no `fxc.exe`, so set `GPUI_SHADERS_BYTES` to the
+/// `shaders_bytes.rs` produced by a Windows release build of the same xgpui
+/// version. The file carries a stamp of `shaders.hlsl` and the module list, and
+/// a file from another version or from upstream GPUI is rejected.
 fn main() {
-    #[cfg(not(all(target_os = "windows", not(debug_assertions))))]
     println!("cargo:rerun-if-changed=build.rs");
-    #[cfg(target_os = "windows")]
-    {
-        // Compile HLSL shaders
-        #[cfg(not(debug_assertions))]
-        compile_shaders();
+    println!("cargo:rerun-if-env-changed=GPUI_SHADERS_BYTES");
+
+    let targets_windows = env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows");
+    let debug_assertions = env::var_os("CARGO_CFG_DEBUG_ASSERTIONS").is_some();
+    if !targets_windows || debug_assertions {
+        return;
     }
+
+    if let Ok(path) = env::var("GPUI_SHADERS_BYTES") {
+        println!("cargo:rerun-if-changed={path}");
+        let contents = fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("Failed to read GPUI_SHADERS_BYTES ({path}): {e}"));
+        let stamp = shaders_stamp();
+        if contents.lines().next() != Some(stamp.as_str()) {
+            panic!(
+                "GPUI_SHADERS_BYTES ({path}) was not built from this xgpui-windows \
+                 shaders.hlsl. Expected its first line to be `{stamp}`. Take \
+                 shaders_bytes.rs from a Windows release build of the same source."
+            );
+        }
+        let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("shaders_bytes.rs");
+        fs::write(&out, contents)
+            .unwrap_or_else(|e| panic!("Failed to write {}: {e}", out.display()));
+        return;
+    }
+
+    #[cfg(windows)]
+    compile_shaders();
+
+    #[cfg(not(windows))]
+    panic!(
+        "Release builds for Windows compile shaders with fxc.exe, which only runs on Windows. \
+         Set GPUI_SHADERS_BYTES to a shaders_bytes.rs taken from a Windows build's OUT_DIR."
+    );
 }
 
-#[cfg(all(target_os = "windows", not(debug_assertions)))]
+fn shader_path() -> PathBuf {
+    PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("src/shaders.hlsl")
+}
+
+/// `shaders.hlsl` and the files it includes.
+fn shader_sources() -> [PathBuf; 2] {
+    let shader_path = shader_path();
+    let include = shader_path.with_file_name("alpha_correction.hlsl");
+    [shader_path, include]
+}
+
+/// First line of `shaders_bytes.rs`: an FNV-1a hash of the shader sources and
+/// the module list, so a precompiled file can be checked against this source.
+fn shaders_stamp() -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut add = |bytes: &[u8]| {
+        // Line endings depend on the checkout (Git for Windows may use CRLF).
+        for &byte in bytes.iter().filter(|&&byte| byte != b'\r') {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    for path in shader_sources() {
+        println!("cargo:rerun-if-changed={}", path.display());
+        let source =
+            fs::read(&path).unwrap_or_else(|e| panic!("Failed to read {}: {e}", path.display()));
+        add(&source);
+        add(b"\0");
+    }
+    add(SHADER_MODULES.join(",").as_bytes());
+    format!("// xgpui-windows shaders.hlsl fnv1a64={hash:016x}")
+}
+
+#[cfg(windows)]
 mod shader_compilation {
     use std::{
         fs,
@@ -27,8 +104,7 @@ mod shader_compilation {
     };
 
     pub fn compile_shaders() {
-        let shader_path =
-            PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("src/shaders.hlsl");
+        let shader_path = super::shader_path();
         let out_dir = std::env::var("OUT_DIR").unwrap();
 
         println!("cargo:rerun-if-changed={}", shader_path.display());
@@ -36,25 +112,10 @@ mod shader_compilation {
         // Check if fxc.exe is available
         let fxc_path = find_fxc_compiler();
 
-        // Define all modules
-        let modules = [
-            "quad",
-            "shadow",
-            "path_rasterization",
-            "path_sprite",
-            "path_tile",
-            "underline",
-            "monochrome_sprite",
-            "subpixel_sprite",
-            "polychrome_sprite",
-        ];
-
         let rust_binding_path = format!("{}/shaders_bytes.rs", out_dir);
-        if Path::new(&rust_binding_path).exists() {
-            fs::remove_file(&rust_binding_path)
-                .expect("Failed to remove existing Rust binding file");
-        }
-        for module in modules {
+        fs::write(&rust_binding_path, format!("{}\n", super::shaders_stamp()))
+            .expect("Failed to write Rust binding file");
+        for module in super::SHADER_MODULES {
             compile_shader_for_module(
                 module,
                 &out_dir,
@@ -235,5 +296,5 @@ mod shader_compilation {
     }
 }
 
-#[cfg(all(target_os = "windows", not(debug_assertions)))]
+#[cfg(windows)]
 use shader_compilation::compile_shaders;
