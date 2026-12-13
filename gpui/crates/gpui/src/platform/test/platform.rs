@@ -14,10 +14,10 @@ use crate::{
     WindowParams, size,
 };
 use anyhow::Result;
-#[cfg(any(test, feature = "test-support"))]
-use collections::VecDeque;
 use futures::channel::oneshot;
 use parking_lot::Mutex;
+#[cfg(any(test, feature = "test-support"))]
+use std::collections::VecDeque;
 use std::{
     cell::{Cell, RefCell},
     path::{Path, PathBuf},

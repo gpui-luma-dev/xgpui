@@ -14,7 +14,7 @@ pub(crate) struct CoverageKey<'a> {
 }
 impl<'a> CoverageKey<'a> {
     pub(crate) fn new(draw: &'a CustomDraw) -> Result<Self> {
-        Self::with_hasher(draw, collections::FxHasher::default())
+        Self::with_hasher(draw, gpui_util::collections::FxHasher::default())
     }
     fn with_hasher(draw: &'a CustomDraw, mut hasher: impl Hasher) -> Result<Self> {
         // Check before visiting or hashing even a single vertex.

@@ -4,7 +4,7 @@ use crate::{
     InteractiveElement, IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled,
     Window, div, px, util::FluentBuilder,
 };
-use collections::{HashMap, HashSet};
+use gpui_util::collections::{FxHashMap, FxHashSet};
 use rand::{Rng as _, SeedableRng as _, rngs::StdRng};
 use std::{
     cell::RefCell,
@@ -313,7 +313,7 @@ pub struct RandomizedElementTreeSnapshot {
     children: Vec<RandomizedElementNode>,
     next_element_id: u64,
     render_options: RenderOptions,
-    paths_by_element_id: HashMap<u64, Vec<usize>>,
+    paths_by_element_id: FxHashMap<u64, Vec<usize>>,
 }
 
 impl RandomizedElementTreeSnapshot {
@@ -560,7 +560,7 @@ pub struct RecoloredChildren {
 pub struct RandomizedElementTree {
     snapshot: Rc<RefCell<RandomizedElementTreeSnapshot>>,
     entities: Rc<RefCell<RandomizedElementEntities>>,
-    scroll_handles: Rc<RefCell<HashMap<u64, crate::ScrollHandle>>>,
+    scroll_handles: Rc<RefCell<FxHashMap<u64, crate::ScrollHandle>>>,
     work_counters: Rc<RefCell<RandomizedElementTreeWorkCounters>>,
     config: RandomizedElementTreeConfig,
     rng: StdRng,
@@ -613,13 +613,13 @@ impl RandomizedElementTree {
                 hover_styles: config.hover_styles,
                 paths: config.paths,
             },
-            paths_by_element_id: HashMap::default(),
+            paths_by_element_id: FxHashMap::default(),
         };
         snapshot.rebuild_element_paths();
 
         Self {
             snapshot: Rc::new(RefCell::new(snapshot)),
-            entities: Rc::new(RefCell::new(HashMap::default())),
+            entities: Rc::new(RefCell::new(FxHashMap::default())),
             scroll_handles: Rc::default(),
             work_counters: Rc::new(RefCell::new(RandomizedElementTreeWorkCounters::default())),
             config,
@@ -632,7 +632,7 @@ impl RandomizedElementTree {
         Self {
             config: RandomizedElementTreeConfig::new(0, snapshot.descendant_count()),
             snapshot: Rc::new(RefCell::new(snapshot)),
-            entities: Rc::new(RefCell::new(HashMap::default())),
+            entities: Rc::new(RefCell::new(FxHashMap::default())),
             scroll_handles: Rc::default(),
             work_counters: Rc::new(RefCell::new(RandomizedElementTreeWorkCounters::default())),
             rng: StdRng::seed_from_u64(0),
@@ -942,7 +942,7 @@ impl RandomizedElementTree {
                 let other = self.rng.random_range(index..sample_from.max(index + 1));
                 paths.swap(index, other);
             }
-            let mut owners = HashSet::default();
+            let mut owners = FxHashSet::default();
             for path in &paths[..count] {
                 owners.insert(nearest_entity_id(&snapshot.children, path));
                 if let Some(node) = node_at_path_mut(&mut snapshot.children, path) {
@@ -1092,7 +1092,7 @@ impl RandomizedElementTree {
                 })
                 .collect::<Vec<_>>()
         };
-        let entity_id_set = entity_ids.iter().copied().collect::<HashSet<_>>();
+        let entity_id_set = entity_ids.iter().copied().collect::<FxHashSet<_>>();
 
         self.entities
             .borrow_mut()
@@ -1171,7 +1171,7 @@ impl Render for RandomizedElementTree {
     }
 }
 
-type RandomizedElementEntities = HashMap<u64, Entity<RandomizedElementEntity>>;
+type RandomizedElementEntities = FxHashMap<u64, Entity<RandomizedElementEntity>>;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct RenderOptions {
@@ -1184,7 +1184,7 @@ struct RandomizedElementEntity {
     element_id: u64,
     snapshot: Rc<RefCell<RandomizedElementTreeSnapshot>>,
     entities: Weak<RefCell<RandomizedElementEntities>>,
-    scroll_handles: Rc<RefCell<HashMap<u64, crate::ScrollHandle>>>,
+    scroll_handles: Rc<RefCell<FxHashMap<u64, crate::ScrollHandle>>>,
     work_counters: Rc<RefCell<RandomizedElementTreeWorkCounters>>,
 }
 
@@ -1378,7 +1378,7 @@ enum RandomizedChildMutation {
 fn render_node(
     node: &RandomizedElementNode,
     entities: &RandomizedElementEntities,
-    scroll_handles: &RefCell<HashMap<u64, crate::ScrollHandle>>,
+    scroll_handles: &RefCell<FxHashMap<u64, crate::ScrollHandle>>,
     work_counters: &mut RandomizedElementTreeWorkCounters,
     options: RenderOptions,
 ) -> AnyElement {
@@ -1402,7 +1402,7 @@ fn render_node(
 fn render_node_body(
     node: &RandomizedElementNode,
     entities: Option<&RandomizedElementEntities>,
-    scroll_handles: &RefCell<HashMap<u64, crate::ScrollHandle>>,
+    scroll_handles: &RefCell<FxHashMap<u64, crate::ScrollHandle>>,
     work_counters: &mut RandomizedElementTreeWorkCounters,
     options: RenderOptions,
 ) -> AnyElement {
