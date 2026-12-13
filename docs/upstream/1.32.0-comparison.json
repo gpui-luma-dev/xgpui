@@ -1,0 +1,2387 @@
+{
+  "release": "1.32.0",
+  "base_commit": "f6eaa78da9c9b2c802aabc376e22f436ae676598",
+  "previous_source_commit": "4a23609352610cbc11f144d63fa17bb592ae6f9e",
+  "source_commit": "0bda0aeee81e913cbc9051a660d4f5dc315098fb",
+  "method": "Normalized captures from xgpui-release review prepare (both pinned with --expected-sha); committed local Git blobs; CRLF normalized for known text extensions; SHA-256 of file contents; staging mirror excluded. Text merges use git merge-file with local, baseline and incoming content. File mode is excluded; captured on macOS.",
+  "entries": [
+    {
+      "path": "gpui/crates/gpui-apple/Cargo.toml",
+      "kind": "cargo",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "c3770cdefee463e8fe7d5fa716dd55506efdc934929f024dadf7f67bca66c898",
+      "local": "f1ee8f165377e5dbd97998ce335e48526e93015b3fcef78a8e11b87a5bd1bb7d",
+      "incoming": "d09c850fd3082bdd830da77bb5b7985f9fced7e6919719663e584fa3016b9aba"
+    },
+    {
+      "path": "gpui/crates/gpui-apple/README.md",
+      "kind": "metadata",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "7e7f6179b0fb77c4083c46c45b10df99453315ba53e37897fcee40dd320d3b00",
+      "local": "3d522dd124dbf0b62730fc5bef045783d6920003dee6fd185b45d709c7e560f4",
+      "incoming": "1b7d5b4f6631164a5208a8ef710abeb36b437c402525dce805c29a03c7d53f29"
+    },
+    {
+      "path": "gpui/crates/gpui-apple/assets/fonts/lilex/Lilex-Regular.ttf",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "8a467ad5a1941dc7c9cebaee34e3ed9364a73b48393034e363e4b528bd711d04",
+      "local": null,
+      "incoming": "8a467ad5a1941dc7c9cebaee34e3ed9364a73b48393034e363e4b528bd711d04"
+    },
+    {
+      "path": "gpui/crates/gpui-apple/assets/fonts/lilex/OFL.txt",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "a356708a399e3f54b937ec7d9b722c26dabba21365b60f95c56eb7ebca0dee40",
+      "local": null,
+      "incoming": "a356708a399e3f54b937ec7d9b722c26dabba21365b60f95c56eb7ebca0dee40"
+    },
+    {
+      "path": "gpui/crates/gpui-apple/build.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "67fd706a813fb03ff393c69062c36b137f0763f2a6906df3dbd4780cec83c945",
+      "local": "492da55b3268ad6665ebd5bc508985044411c445b32ecbef79cae94d269e7b0e",
+      "incoming": "67fd706a813fb03ff393c69062c36b137f0763f2a6906df3dbd4780cec83c945"
+    },
+    {
+      "path": "gpui/crates/gpui-apple/crates/gpui/test_fonts/GpuiTestColor.ttf",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "added",
+      "baseline": null,
+      "local": null,
+      "incoming": "c5586fbea55574ae4accb0edfd7ccc5a59d08fb3919ff80486b36d92bb0c70b9"
+    },
+    {
+      "path": "gpui/crates/gpui-apple/gpui/src/geometry.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "895d78320dbdfa353e9941ce3b78284cbdc6a4727a0359838720cc05d09e8c0b",
+      "local": "965ae8f6c1d4bd2e7dcb43e253a99dd4363252b1ef6dc19c3031ea50c5192408",
+      "incoming": "247ef5ac27b41ddc340719fd33ca6335004739d0dae7a94f835e096d9542d880",
+      "text_merge": "clean"
+    },
+    {
+      "path": "gpui/crates/gpui-apple/gpui/src/platform.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "cb0984e7d9f451781f860cf3d1a5e6d6ef9432d71c122cbbe479b235881ffd99",
+      "local": "1e3c27bc3d5204796a3148c718955f8ba1e77c3fae118f7789f0f02f22edca42",
+      "incoming": "2352dfbb1957e0eb91bfd1a1fd19041cc29814eb87b4c7ca860cdde405a144bc",
+      "text_merge": "clean"
+    },
+    {
+      "path": "gpui/crates/gpui-apple/gpui/src/scene.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "c3dce7f0f23d5443b85b38315d26c8e068d480eda67079b6772b87edad380df8",
+      "local": "b615c926356b9180c81706d84e1033501ff9f4cd70895374b0ce63fcf4bc153e",
+      "incoming": "ab0f7e206bf5895f3a76e4f26a6c160f7356a12768a7752cae70d4ec75fcc5b0",
+      "text_merge": "conflict",
+      "conflict_regions": 12
+    },
+    {
+      "path": "gpui/crates/gpui-apple/gpui/src/window.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "60835a2c16d09e02e508b582e9e49ae1c72d57e1c56614bae1121654f00621df",
+      "local": "65d9626dbaf1d18cc5f5ae6379991460e45acba04f9736b59b6b89eb82444663",
+      "incoming": "f4ddc0102ba2ce4f5751e0b81e8cd5d12d352c8285975f40482f762293532996",
+      "text_merge": "conflict",
+      "conflict_regions": 3
+    },
+    {
+      "path": "gpui/crates/gpui-apple/src/custom_draw.metal",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "3e80cb064a0489b516be7e4fda71b0ef57f2b419cf63074e62b27635e47d9e07",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-apple/src/custom_draw.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "d0f6776587a8d27d22b8851b777fd9d1b716756ff8566cad66e6588b94f97961",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-apple/src/custom_draw/core_video.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "f2ce2138e743a332adc9132634953034ce6d6b04ff50803e23b1b5f546c08fea",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-apple/src/custom_draw/coverage_cache.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "bca7b19c4969e612619c7ffe40ae26a914b706311d194a26be8b475c7f49a913",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-apple/src/custom_draw/coverage_cache/tests.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "03e12a8d4552b095055071be5993975c7130bcf8b47d242a2a8218920d0401a7",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-apple/src/custom_draw/submission_tests.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "422a02072a03724b178aa3a0a6cb609a1a383a6716375f04240f0f738c5c776c",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-apple/src/custom_draw/wide_output_tests.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "8dba432c65da8563b5a8146d6a5910188d506c5de5bc3d8ff1865f2f9717260b",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-apple/src/display_link.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "7230f23601a50a518816dd7c71ecbcab723dfc6d57ed68f8671975d2098043b0",
+      "local": "1a1776d9a8d5a0083ec07faced6ba16a9a0fa833c256ae2888d4cc784f7e356f",
+      "incoming": "48fe7fc0d9148374ae5d5ce0435847f9f46a3350563e1321ca67a877b08ddce4",
+      "text_merge": "conflict",
+      "conflict_regions": 1
+    },
+    {
+      "path": "gpui/crates/gpui-apple/src/gpui_apple.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "699d1bb1676ad55b8edca5020896b00c31c3de901a677227a102cdfcb5960563",
+      "local": "50603eb76866aa38c81bea8ba6ca3010647da13ff060949570bdc1413c7488c5",
+      "incoming": "699d1bb1676ad55b8edca5020896b00c31c3de901a677227a102cdfcb5960563"
+    },
+    {
+      "path": "gpui/crates/gpui-apple/src/metal.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "2b0c244c09caca867586c39c1c89ead4a781ef3ba18e759e35b0796fb209e7b9",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-apple/src/metal_atlas.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "0889f2ff0ec3091bc0749ea629b4c87eab2c6253f84cb459693895a48dcb1e73",
+      "local": "9c11cd388f803c28db29cb138501cfe04dedc74928f950fcf9e0aeed73772ee9",
+      "incoming": "63e125c8abc8c496dba16a0b25606448aa5d591f01c36c1b0236a73a43c29765",
+      "text_merge": "conflict",
+      "conflict_regions": 5
+    },
+    {
+      "path": "gpui/crates/gpui-apple/src/metal_atlas/preview.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "ae9ddfc52c5756e2df77fd0ee9d75024085de2203c3d62e61f228b42e40741bd",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-apple/src/metal_renderer.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "295a474ee0137f572e7323f35954b8197a2b1f2c555ec7bd6a2ff355e0c5cd80",
+      "local": "09ba13917efd55e780aef90c762346a95100ec36f03678f1cad5ab8f05c23583",
+      "incoming": "ad95f22f08501d1f08d4298008d40028cddd2c8ddf798a874d91e0a1e02d8256",
+      "text_merge": "conflict",
+      "conflict_regions": 8
+    },
+    {
+      "path": "gpui/crates/gpui-apple/src/metal_renderer/backdrop.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "0821a6a75095be13f97180f14becd50bd3a46b29d3d25b39d09d96da82c5ec47",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-apple/src/metal_renderer/backdrop/groups.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "58bf281e4ddf1983a3ce2f17b02a63b10e69889763816833a79e4a63917547bd",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-apple/src/metal_renderer/preview_tests.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "44a618ef6d8ed1234d4c41478d2cb5547edb372042047a4e27a63020ad970afb",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-apple/src/metal_renderer/submission_tests.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "a4972f4b702c6c371b506de06efe4aef5a174c27a49932a919a8b6001e5479d8",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-apple/src/metal_renderer/wide_sdr.metal",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "605e1e13af765724e5f50c71cb0a53bbcdaad487ff63c2104c7963babe89d9f4",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-apple/src/metal_renderer/wide_sdr.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "6e4c9adca50041dc8c29822ee765dce6c9a46c6a9d849904bdc25f74c291250c",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-apple/src/metal_renderer/wide_sdr/rec2020_reference.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "fa5c0f710c8428de57ff9b4535aad069a3e6efe14bafeb2988ff264ca627edfb",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-apple/src/metal_renderer/wide_sdr/tests.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "3132b005c72e575c72b4897bbc3079b0f95180cbe477fdc7dde36371d091c879",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-apple/src/shaders.metal",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "b5187edc3a9d9a207a547edd723cd8f5ba3cada94818613edcf2cf05d231da5c",
+      "local": "1920b589d509564267dbdfa8edcfcd545af84156b444e4939918dd2d10fcc86b",
+      "incoming": "bb86d60f6e04c4ecf0994da41a9dfa4eb169679c6c93482b08fc956a28c292ec",
+      "text_merge": "conflict",
+      "conflict_regions": 1
+    },
+    {
+      "path": "gpui/crates/gpui-apple/src/text_system.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "60d24dc954844660db4d7e3800a6d194514ebdf250bc3d7fe716a043f9d46665",
+      "local": "5213d67b86cc4749e9091b2fc8e13659bf07cf8a3f05dfa108cc361cee211f39",
+      "incoming": "6e8713c664ea34f04374924c0cfb273ae79342f38ca6c12c39a5cc460dcbb9be",
+      "text_merge": "conflict",
+      "conflict_regions": 8
+    },
+    {
+      "path": "gpui/crates/gpui-ios/Cargo.toml",
+      "kind": "cargo",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "bb8a0c6490292ffcfa0dda9115fac992d19ca92e9751f18d98317d26a16fe4a5",
+      "local": "60ecb71c5a8190be90657b83221c38973d29551f52e1d37e119a5ea938345242",
+      "incoming": "2fd2a5fe9a5b3fb84d5839dc6ae056c40fc3382f42840ae5105665ffce286252"
+    },
+    {
+      "path": "gpui/crates/gpui-ios/README.md",
+      "kind": "metadata",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "9eba0771761bddc1c01d7f1c6595bea5a356cf15d19f17d59ed0c94d06c51bb0",
+      "local": "b4860859e236f2223305e4731fb55dabe9f082cdf8cc969ec923221c3130b0a6",
+      "incoming": "255e524ef0b43a93d7a3cf710bacd288036dbf3a5dff4068ba7c1cba5f6a2589"
+    },
+    {
+      "path": "gpui/crates/gpui-ios/examples/ios/build-simulator.sh",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "08ca7551e7d21dce979374a106ffcd64216e545d87eee1c4ac88622b40eeb7e9",
+      "local": "df760cd0eac27c53eb46ba26512e77ccdcb3767898492d7c2e0c23f3904989cf",
+      "incoming": "08ca7551e7d21dce979374a106ffcd64216e545d87eee1c4ac88622b40eeb7e9"
+    },
+    {
+      "path": "gpui/crates/gpui-ios/src/ios/window.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "1067dfeecaa94961c05f78219bb6b53f9848db589c5b202d98dbd993e5e9d1ae",
+      "local": "1067dfeecaa94961c05f78219bb6b53f9848db589c5b202d98dbd993e5e9d1ae",
+      "incoming": "eebcf2db2d3c02868e983513b951a4582347a5bd656a3f9701b69e775e3d890b"
+    },
+    {
+      "path": "gpui/crates/gpui-linux/Cargo.toml",
+      "kind": "cargo",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "673f05ddd5de609f009831e24db28b7255c0a2ab76696a9e6a4a877d4dc2811a",
+      "local": "fe36b199fae150352c9ea3ce7fcbf278482c630e52f3590f74d711ad210e8ace",
+      "incoming": "8b9682d0c523b9b737ccaa46c8e941b36507c3f5f845afdf13fa3f493b19a572"
+    },
+    {
+      "path": "gpui/crates/gpui-linux/README.md",
+      "kind": "metadata",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "56cecbaddf2962489f6895001f47cb8d5d0ebd1b1d04baf6edacfb955c74e167",
+      "local": "79cecd7a9d5adf0e0885b1ffd259d31694f3cc0f401aec7026434794f6545c87",
+      "incoming": "7c19ca2064e2777ecc57cd6159d4344a96ea7715fa45c671670a9dd570126001"
+    },
+    {
+      "path": "gpui/crates/gpui-linux/src/gpui_linux.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "f250608a03f8465a0479c5a78800ed28c43c5354f909d5e25f427f588fe14507",
+      "local": "feaba577c57323b9ade3fd75fcfb11a4f7242f70ae6527e6ae11f23aaf5d9c3f",
+      "incoming": "f250608a03f8465a0479c5a78800ed28c43c5354f909d5e25f427f588fe14507"
+    },
+    {
+      "path": "gpui/crates/gpui-linux/src/linux.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "3c4b0d62f5252bea02ea070cb71b81cc6dd790902b59d9f57850231dd2d5a88c",
+      "local": "b4b3191d0ecff2838cf1657679c998f14d9a60075cf8d2cde85d22780ebc4bd5",
+      "incoming": "3c4b0d62f5252bea02ea070cb71b81cc6dd790902b59d9f57850231dd2d5a88c"
+    },
+    {
+      "path": "gpui/crates/gpui-linux/src/linux/desktop_settings.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "e63bbcac047311ab939c53296db0f651ae9dba9b9014dd43ea3e6bb45c67cae4",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-linux/src/linux/dispatcher.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "ad54b0169239a2e8fef273a2eff73b50fe565b954fc423b8a1b430b302822363",
+      "local": "ad54b0169239a2e8fef273a2eff73b50fe565b954fc423b8a1b430b302822363",
+      "incoming": "6baa9d05e3626cb67c5075b70735dc488e586c82aee9ae77332d74b770daa49b"
+    },
+    {
+      "path": "gpui/crates/gpui-linux/src/linux/display_connection.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "f42775d55eb9410f9e9d8ba0285fca4e7c4ea6669c7949910fb768b1d19ad189",
+      "local": "473fee17269b6300deec2f1bcf44bae128d91b56dbf041d5aa815c5606b1a5e8",
+      "incoming": "f42775d55eb9410f9e9d8ba0285fca4e7c4ea6669c7949910fb768b1d19ad189"
+    },
+    {
+      "path": "gpui/crates/gpui-linux/src/linux/gpu_recovery.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "c7c7393d6440875dd66ed5674bc293469e3ce1b4705ab0592d70c46829075c07",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-linux/src/linux/platform.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "510f0e9b4d8fabd60c19ac76f8031f53da5571c1dd5b80fb060b7bc85935d4ac",
+      "local": "90ef719c9884592f067765fee945197c5011b44705d6c194e2ea405b8dd7cd85",
+      "incoming": "5f56a178c404701421be970d03cdd966b7222e2a52b4c0ece949c5f474bdab02",
+      "text_merge": "conflict",
+      "conflict_regions": 1
+    },
+    {
+      "path": "gpui/crates/gpui-linux/src/linux/power.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "47259f7055c348b44267c8d3912759b6ff85bb3f256b17ec95f806f2cd6bb062",
+      "local": "f4087d4553d9d79c39179b8416427a5f78c0e85452bf76f2536f01f3f6c93270",
+      "incoming": "7a217c7700256a8234f2daa86300e78241569959524bd116f571251a77adcf1c",
+      "text_merge": "clean"
+    },
+    {
+      "path": "gpui/crates/gpui-linux/src/linux/system_cursor.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "d9c262d0a28a2c7d0a98536a8c751d8507333d7a2f0dd87119cb3a060e4947cb",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-linux/src/linux/system_notifications.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "49030ee41edb842c996d32870c4d9846f12bd8a50f4a6db0bea9dc658329f1b5",
+      "local": "49030ee41edb842c996d32870c4d9846f12bd8a50f4a6db0bea9dc658329f1b5",
+      "incoming": "9bf3f6d514935e3e89a834babeb3c02bd8ff13e09ddf878a55474c62484e1600"
+    },
+    {
+      "path": "gpui/crates/gpui-linux/src/linux/wayland.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "d8b52fcd37912d441ad1c9be3687422ccda2765e41ddc942b25400c89fd3cfe7",
+      "local": "b62c05b23857add209fcd41c38caf7d5719cabcb06731510d9555d4bb6d1bf05",
+      "incoming": "d8b52fcd37912d441ad1c9be3687422ccda2765e41ddc942b25400c89fd3cfe7"
+    },
+    {
+      "path": "gpui/crates/gpui-linux/src/linux/wayland/client.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "8f8467b709a316fade5071204864af540598cbb226a1fc7d24ff6261c756366b",
+      "local": "88f83d32223a8164898bea8c9b35b547d2972d802c50c87dac41895aa5e5d797",
+      "incoming": "50c81a5f6003c39c174b55254b60b0019550ff72dbac3aead19baea74e84725f",
+      "text_merge": "conflict",
+      "conflict_regions": 1
+    },
+    {
+      "path": "gpui/crates/gpui-linux/src/linux/wayland/cursor.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "1645dc1e70fe9bb766ee65ab78fa6590538a7a52125de4d86dde18a26004c821",
+      "local": "639432c75b94a44a86166b7b67c734a5fe454cf1425ce7a371ae4e2b0cde59a9",
+      "incoming": "1645dc1e70fe9bb766ee65ab78fa6590538a7a52125de4d86dde18a26004c821"
+    },
+    {
+      "path": "gpui/crates/gpui-linux/src/linux/wayland/frame_diagnostics.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "7623f86e78e9081a574c7994ae7bcc07d2b0c2bdea36c8440fc6efd822de7100",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-linux/src/linux/wayland/serial.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "fc066f931a7dd7ce91acedbed0756161f7a9917b9c67c2f4e722fb9f9551331c",
+      "local": "fc066f931a7dd7ce91acedbed0756161f7a9917b9c67c2f4e722fb9f9551331c",
+      "incoming": "e5625f654573e7cc496582e901b8894fd9fa5a9b835f37a7fd43518c6915dd4f"
+    },
+    {
+      "path": "gpui/crates/gpui-linux/src/linux/wayland/window.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "cc37baf35bd5e1dafaec66567656fd43a79fd8ac12f1142a2a58e2213eef328c",
+      "local": "1071c5b47c7012271152feb26c57b586fc2291ec9d837f2b712d1c8725557cd5",
+      "incoming": "1e35e3dda25f516e8dde5936230f8e983b5a8b3c2ef1df74bfab009046f96aa4",
+      "text_merge": "conflict",
+      "conflict_regions": 2
+    },
+    {
+      "path": "gpui/crates/gpui-linux/src/linux/x11/client.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "9312432f6a5cea2e816dea192395faf92fe8e88bc52d35e0eb13d090283fc6b4",
+      "local": "c0cc49d3d56c93240db991a959af6a6c6146f45f8cb1332588557e3e98fece84",
+      "incoming": "e5eee045301b0cebe2ad2218fab38ee3db75cafb975ef09d4d2f652681716b01",
+      "text_merge": "conflict",
+      "conflict_regions": 2
+    },
+    {
+      "path": "gpui/crates/gpui-linux/src/linux/x11/clipboard.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "54c455e5c61ae78d9e574ad8c458aca3f5eba4967942960f79ce86a340056bac",
+      "local": "b1a2cae585b8cedbd48a34730b88aa006e703bbd9cc46e7b7225b333d4890b98",
+      "incoming": "aa2566451c83480c1e039f545715f8b052ff6183e547156321e4cefcb53cb0d5",
+      "text_merge": "clean"
+    },
+    {
+      "path": "gpui/crates/gpui-linux/src/linux/x11/window.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "999751dc94cb609468bb4777e76609a377f9cabda4f2c6d7f92cb14d062b757c",
+      "local": "ef68a7b9cb5f3bb7b34132c70dab0339de17a91649f69cd7e36cd75f7975afe1",
+      "incoming": "0ea2d0f798abe998d2319d05478230a4f634342f8ac5ac7771f3d66b407b48fd",
+      "text_merge": "clean"
+    },
+    {
+      "path": "gpui/crates/gpui-linux/src/linux/xdg_desktop_portal.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "2e3a8eb44718dbd31b21fc368ad2f5c2105b340ef04f7e002ee0029adb9f3cc1",
+      "local": "9626d504328b30a7e6575db8da7455b187519e9631a3e4fce13f754816882c9e",
+      "incoming": "545af48ae5ec593ba96fec0eca795877e9d1a696facdfedb07e99bf6780476c1",
+      "text_merge": "conflict",
+      "conflict_regions": 4
+    },
+    {
+      "path": "gpui/crates/gpui-macos/Cargo.toml",
+      "kind": "cargo",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "80016323d1fe78fc846162b4585ec489901f69e57818975ecd14be834f906def",
+      "local": "40d736a13541734d5b02f3bdfa347488ac0a3dbb5d9ea901e568486482975917",
+      "incoming": "a64ea59bacd5ab09298755b0f261394415475b92f8c341e9df4f3eafa77844a2"
+    },
+    {
+      "path": "gpui/crates/gpui-macos/README.md",
+      "kind": "metadata",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "495c685e480b65183fb83177370f6120f9d7f0147723812b0b3c07d26ec98b53",
+      "local": "2f4b0730faf83ae0dcbfbff8c2f4396e493de3e0c3a3568864d2f15e230a75c0",
+      "incoming": "5cb3a733dc94ba4a85a345998cab7991895de850e98f42c9c13324847af0c8f9"
+    },
+    {
+      "path": "gpui/crates/gpui-macos/src/custom_cursor.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "9a5d1b45b6c6eedffbf9017d95c3ae738dc9d16059e76036af0645b76787bcd4",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-macos/src/display_link.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "e0aeb4a68a01158489f22dcdba679f28f359b3c2d8346f1213538e5428580285",
+      "local": "9fcf842d2f266d51b374dccee1e27bc2a59cc391c0a7e1ccc00e0d71cb708654",
+      "incoming": "26d0ac99581d5b64d294e5caebb83f34e308607070646146e3d604322ec15f91",
+      "text_merge": "conflict",
+      "conflict_regions": 2
+    },
+    {
+      "path": "gpui/crates/gpui-macos/src/events.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "dce8446c49d37f61ac2c23ceb0c5b5817a8fd1f3a71f2dba53e6d8efcbbe5c94",
+      "local": "9ed7749bdfcbc9198cb37fc0a352b2b992598a808c62c6c236cc8ed19ed7729f",
+      "incoming": "dce8446c49d37f61ac2c23ceb0c5b5817a8fd1f3a71f2dba53e6d8efcbbe5c94"
+    },
+    {
+      "path": "gpui/crates/gpui-macos/src/gpui_macos.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "0c688b7ea3a133ff5538c936406a2827ccdbc4bb17500244a0bbf5aae748f89d",
+      "local": "9a91dbbe3798c6a90f0e0062d23e223818de204880006a6295b40ffcea0df386",
+      "incoming": "0c688b7ea3a133ff5538c936406a2827ccdbc4bb17500244a0bbf5aae748f89d"
+    },
+    {
+      "path": "gpui/crates/gpui-macos/src/keyboard.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "6a017f020ba10396e1ef827a036a6181644f2fe62d3ac4a7721781e2f08feeaa",
+      "local": "6a017f020ba10396e1ef827a036a6181644f2fe62d3ac4a7721781e2f08feeaa",
+      "incoming": "50a9dcc8a9a7641980bba4f799e3c51c77d5ed1d06b0ee8f8e7f2fbf5e6208ae"
+    },
+    {
+      "path": "gpui/crates/gpui-macos/src/pasteboard.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "cb5079ced3a2a69e130c127a5c723228894d1b232c8d9c5ac4d35359b63c5292",
+      "local": "37257741f63e6070f607bd3a043fc2b5bfbd52f0d44198afb24bdd0d48b3324b",
+      "incoming": "cb5079ced3a2a69e130c127a5c723228894d1b232c8d9c5ac4d35359b63c5292"
+    },
+    {
+      "path": "gpui/crates/gpui-macos/src/platform.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "2901c18963a7bb77e3738bfa9acf568774bd5ebb33ec7af7dcfab193140aa76b",
+      "local": "b016632119bc911de292aeec9c316b12fa0bc84e628080855b2b62f58e164422",
+      "incoming": "2901c18963a7bb77e3738bfa9acf568774bd5ebb33ec7af7dcfab193140aa76b"
+    },
+    {
+      "path": "gpui/crates/gpui-macos/src/screen_capture.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "996c4308d93aea1c809e27baa2ac42b18d038a677cfdd599e481abf5ad200d4b",
+      "local": "996c4308d93aea1c809e27baa2ac42b18d038a677cfdd599e481abf5ad200d4b",
+      "incoming": "db7facfcd9f6e57b7078651529f02131b07146ff230ee55a601f35a06020da2f"
+    },
+    {
+      "path": "gpui/crates/gpui-macos/src/system_cursor.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "bc487bdfc4c1884fbc873c71989090566595aa9a91f0ab4bfd954e0c611868d1",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-macos/src/system_notifications.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "9a9b3b8741b7d4efc37223295d30f86b5933a347c4b5808076f6f43fc3c87e5f",
+      "local": "9a9b3b8741b7d4efc37223295d30f86b5933a347c4b5808076f6f43fc3c87e5f",
+      "incoming": "ecf15869bf3a5edcac7d6f6065fc031e3735818078d5922b7227919c54d76d2c"
+    },
+    {
+      "path": "gpui/crates/gpui-macos/src/trackpad_zoom.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "6149271d662b5d9f7db6322eb5bf7dacc164ac28c5ed967a5dfcd7fe366c49cf",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-macos/src/window.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "3a948a8a4b97c53ff86e0b4f9d4999210d7c5c192b8b1ec106de76316c606bdd",
+      "local": "475d691978ac3e0a917b555ede198c3c3416f725a653f5aaec376be47527fc7e",
+      "incoming": "66b1fa603d368cf43bfc313744ca28c0841dcab5f037fb153bf80a505f85c687",
+      "text_merge": "conflict",
+      "conflict_regions": 7
+    },
+    {
+      "path": "gpui/crates/gpui-macos/src/window/native_views.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "added",
+      "baseline": null,
+      "local": null,
+      "incoming": "7e92bb0cb734683ba24538e924a2c037ff6c1a550c5c88194fa40ca972d27816"
+    },
+    {
+      "path": "gpui/crates/gpui-macros/Cargo.toml",
+      "kind": "cargo",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "c1de2ec297a366aba97a684203c994f596ddaecba3a9c040653e7c32e6f00007",
+      "local": "9f5e49f5d6126f97c4c6eed30fde791defb7ab8ea6a368ec9f543f10b4ed8ce2",
+      "incoming": "c1de2ec297a366aba97a684203c994f596ddaecba3a9c040653e7c32e6f00007"
+    },
+    {
+      "path": "gpui/crates/gpui-macros/README.md",
+      "kind": "metadata",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "1264cdf9458cdd50bd347ee43b20dab7aeb37089491fb209a19f12ec1dc04b53",
+      "local": "7904e1993fd87fc621f5515db627c15fe8c896e0334c905409a5453c6d5ad73c",
+      "incoming": "e082bde76c2fcf76d5a95f5259d2dab8d61abe934175e1e3638325e011c804ba"
+    },
+    {
+      "path": "gpui/crates/gpui-macros/src/derive_inspector_reflection.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "b5e83bad5bab1046dcf9d072c7626b78fdcbf621c5e3addd472bcc7535e18a55",
+      "local": "b5e83bad5bab1046dcf9d072c7626b78fdcbf621c5e3addd472bcc7535e18a55",
+      "incoming": "66fee9b5820f48169cfa9c5ccb591e38c0348ce8e39060fc6bb850351f5ecd5f"
+    },
+    {
+      "path": "gpui/crates/gpui-platform/Cargo.toml",
+      "kind": "cargo",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "1fbb6bcef972d59ee6341146b3b81eab15600e7d3f1b829376ba4fa980bf913d",
+      "local": "b2e9ce5f3f40970eba7e9468aa3e12136a1e1983a489da6fb28ae37761be2018",
+      "incoming": "1fbb6bcef972d59ee6341146b3b81eab15600e7d3f1b829376ba4fa980bf913d"
+    },
+    {
+      "path": "gpui/crates/gpui-platform/README.md",
+      "kind": "metadata",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "4c87771cfd07eda9e4616b3f0a5115353ec856813b2b680344aa41dd31826cab",
+      "local": "f6d2d6605c617a9b9aee4af836590f48283a56d70899357a3d84b01947f70c41",
+      "incoming": "2d24681a195cadb83e0360a18f55200b568d2f694df4792da7f7ae566b4fc507"
+    },
+    {
+      "path": "gpui/crates/gpui-platform/benches/atlas_upload.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "a768880d85a8d33dc2034fbe9a989870e53096fea8eddea25573063afd5eace8",
+      "local": "5a459b2766f9865a96e993ff43a357d5478cf794137dbe8e0a1a35b749960f4b",
+      "incoming": "a768880d85a8d33dc2034fbe9a989870e53096fea8eddea25573063afd5eace8"
+    },
+    {
+      "path": "gpui/crates/gpui-platform/benches/focus_cleanup.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "e6b98a08fe04314d6d0c1a0068c8d8a7cef095588d8d79ffe788723b2d140ab4",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-platform/benches/inspector_render.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "fe2978276f855beec657e9eb5c39796d41387dac64a816049789d4d29c07f414",
+      "local": "01ca089360638e2f45d2a683ea116b89039f0c8fab660ff4db76ff8535015ced",
+      "incoming": "fe2978276f855beec657e9eb5c39796d41387dac64a816049789d4d29c07f414"
+    },
+    {
+      "path": "gpui/crates/gpui-platform/benches/primitives.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "eaf4a8afc0c969ca40a2505d8d9b22250081d64b58aa16fe119ee50b99fe4406",
+      "local": "4c1678ae155b7a412864f352b08f706b0043f42275a2c0d2d696742f64bcac59",
+      "incoming": "eaf4a8afc0c969ca40a2505d8d9b22250081d64b58aa16fe119ee50b99fe4406"
+    },
+    {
+      "path": "gpui/crates/gpui-platform/benches/randomized_element_tree.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "597c1f055609d8d39ad09f2e9fe8839c7c2b9430aec73c60af5a6e2575d920c0",
+      "local": "bfd2e7e2da7a4686c31789dee72e1bb8af771bedc552dee91173fc89413b70da",
+      "incoming": "2774c30e1944ff6693ecb4a8f3c36fcd0df9553d103cf20df60d79a30b3af0b9",
+      "text_merge": "clean"
+    },
+    {
+      "path": "gpui/crates/gpui-platform/src/gpui_platform.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "d9f9f29a11ed22efdd8cd260ff9582f53f9466064994340ff919be9ef706f075",
+      "local": "b7aea93a16fc55a6ec4e723c62f3911315024aba7a6c07b84c0aad84e734de1f",
+      "incoming": "d9f9f29a11ed22efdd8cd260ff9582f53f9466064994340ff919be9ef706f075"
+    },
+    {
+      "path": "gpui/crates/gpui-web/Cargo.toml",
+      "kind": "cargo",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "3b8b10f7704eb1a5e27bb3b0d772f3609c85abcf166b8cb010e840be74b6f960",
+      "local": "8147f2f6f8f37e9ae86866cc391082f425fb039aa5d425a179f034d18635b5fb",
+      "incoming": "95badb87442263b09343ee13efc65ea79fd50ac35ae15a773874d279f334c7be"
+    },
+    {
+      "path": "gpui/crates/gpui-web/README.md",
+      "kind": "metadata",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "651d85be528d908275652b66b8163a28678ef6fb0ec8d26c1b63b5fae1c509ba",
+      "local": "0d8bde8793b8af81b63c43da715992f9c52c055be65586b2ca989d5f50fb7c1f",
+      "incoming": "0f18b23ae581867c0a0659cbcc32a9959548baf4e2dfe13756ebb19082d6e6e4"
+    },
+    {
+      "path": "gpui/crates/gpui-web/examples/hello_web/test_canvas_fallback.mjs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "72779b118fbf15bb800c6dead09eb1630cdcfed3b983591631a9669f0248f805",
+      "local": null,
+      "incoming": "72779b118fbf15bb800c6dead09eb1630cdcfed3b983591631a9669f0248f805"
+    },
+    {
+      "path": "gpui/crates/gpui-web/examples/hello_web/test_http_client.mjs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "fa9da7ed599a0658d9d06bfe72baad29d06203a5f31352b364b6f0b6c3ac2a62",
+      "local": null,
+      "incoming": "fa9da7ed599a0658d9d06bfe72baad29d06203a5f31352b364b6f0b6c3ac2a62"
+    },
+    {
+      "path": "gpui/crates/gpui-web/examples/hello_web/test_queue.mjs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "eae8067a080a914a78fc7cb48aa615186b64030fb1938a92dcd3b3e67782685b",
+      "local": null,
+      "incoming": "eae8067a080a914a78fc7cb48aa615186b64030fb1938a92dcd3b3e67782685b"
+    },
+    {
+      "path": "gpui/crates/gpui-web/src/custom_cursor.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "38541f76990dde7ecbd073fc9bf49fc0f146bbbaee3fa7e21350150628ce53d0",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-web/src/events.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "32c9e63039879fbd05e138736f8f37cf543661ad63a644ad44e9c2bb5c8f295d",
+      "local": "32c9e63039879fbd05e138736f8f37cf543661ad63a644ad44e9c2bb5c8f295d",
+      "incoming": "0eb36400262ad614d7cd89523b7db3c75c078fa5d5c7b2bb1afeb51046aed2dc"
+    },
+    {
+      "path": "gpui/crates/gpui-web/src/glyph_cache.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "d9beafc7c2a8029171151249a4ecd13bf7419d1a22809abbf86d3e823b665793",
+      "local": "d9beafc7c2a8029171151249a4ecd13bf7419d1a22809abbf86d3e823b665793",
+      "incoming": "5cf7bc39c1134c9f723d86e3555c8f42b522d4253a9c9cf8b9296c88a899a521"
+    },
+    {
+      "path": "gpui/crates/gpui-web/src/gpui_web.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "51360d028a5f0e495557732e7e257ccfd5de960a17a9a57487aeaa8562b10979",
+      "local": "166908cdead2e2c6cdbb66615de536dd848b5257e8180be72a529d22f99f4250",
+      "incoming": "51360d028a5f0e495557732e7e257ccfd5de960a17a9a57487aeaa8562b10979"
+    },
+    {
+      "path": "gpui/crates/gpui-web/src/platform.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "b273d4b58c61902deb41c9e4193450a95627d1746bdb28d4e2f78403ad4a5a02",
+      "local": "820743f8744130dea7da5cbf55c0f8801f733388464adf5e30b2b26eabb68622",
+      "incoming": "b273d4b58c61902deb41c9e4193450a95627d1746bdb28d4e2f78403ad4a5a02"
+    },
+    {
+      "path": "gpui/crates/gpui-web/src/text_system.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "50d2d9da4a628d4363264dee69ae7eb271655007ccd5ef1bfbdb88954315808f",
+      "local": "b0f186efd6b41cbf911bc23315260aa339a68be23860f600dab0cc18283c6841",
+      "incoming": "b2686265a29de1a5806141e5c0744021b8c547a41a4ca63f3e1f026574cb65ef",
+      "text_merge": "clean"
+    },
+    {
+      "path": "gpui/crates/gpui-web/src/viewport.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "61ced38d635803890e5cb61e7fe49d8f05013ce17d64fd90ba1056fe4f01e05f",
+      "local": "61ced38d635803890e5cb61e7fe49d8f05013ce17d64fd90ba1056fe4f01e05f",
+      "incoming": "2aa1dacf154500cbb973ba1d7b99a533dbbdbf88a301400d14d7e67df5dd87d8"
+    },
+    {
+      "path": "gpui/crates/gpui-web/src/window.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "eda543e585912fcb012e2a3559d8fb2e9ad7570ba58746747af380d044085cb8",
+      "local": "eda543e585912fcb012e2a3559d8fb2e9ad7570ba58746747af380d044085cb8",
+      "incoming": "d15a54558dd266c9386df5e40bd8a9d2e6bb4c469f6ee6ef9ac33c1e5b9d41f7"
+    },
+    {
+      "path": "gpui/crates/gpui-wgpu/Cargo.toml",
+      "kind": "cargo",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "5acdb3e7dcac7337b5f842418ecd189eb3ed2b862973be3ee546f31c065e2a10",
+      "local": "809a30bea63e20df238365885d28825a5d2dd20bba4ab232e07de269d0335a44",
+      "incoming": "81e13c8ddd0636eee3c6d715b4f0db3a9243fcb47feabd2d9c128a389bb299c0"
+    },
+    {
+      "path": "gpui/crates/gpui-wgpu/README.md",
+      "kind": "metadata",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "a46a7e5cbd92984c17855811a3a29414e3e0b0240fd7614b9dce77654b2317c9",
+      "local": "687eb9dbf51c405df0687355b165c130882e266a46e47fbd559c890fe4eea74b",
+      "incoming": "df088cfe573136a93e46fbb2f5a3ced19adf5d3902c53882563696081e12013b"
+    },
+    {
+      "path": "gpui/crates/gpui-wgpu/crates/gpui/test_fonts/GpuiTestColor.ttf",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "added",
+      "baseline": null,
+      "local": null,
+      "incoming": "c5586fbea55574ae4accb0edfd7ccc5a59d08fb3919ff80486b36d92bb0c70b9"
+    },
+    {
+      "path": "gpui/crates/gpui-wgpu/src/backdrop.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "2758e283fc2633cbaf04041b0c321e90f24da4c7c23c1bf3d6b79e8e61ebd7ea",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-wgpu/src/backdrop/groups.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "d4c474935fe8d50edba9a116687e92a045a527d42c01abbb9a60d1711f970681",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-wgpu/src/cosmic_text_system.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "1121b7efe1244ea3c6634d3cb60bac9e65aea753fdbffea1ffd48a370efb92e3",
+      "local": "db44fdea34a05bb0635a0a072854596d99a21527bb4417a1d0365d2c628a4c4f",
+      "incoming": "1b7fd72d62fa663dab0bbe79e364829ec47dc900517d2c33b0f4bb0f7f15dd53",
+      "text_merge": "clean"
+    },
+    {
+      "path": "gpui/crates/gpui-wgpu/src/custom_draw.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "b330c12eafae5b48e4be888fbdc06c77b46b3b0d75739037012f6ad0878a4bb5",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-wgpu/src/custom_draw.wgsl",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "f03e2718462d90448df3d448c6f483eb663b0b45f67154129fa67ed629915ff1",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-wgpu/src/custom_draw/coverage_cache.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "bca7b19c4969e612619c7ffe40ae26a914b706311d194a26be8b475c7f49a913",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-wgpu/src/custom_draw/coverage_cache/tests.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "03e12a8d4552b095055071be5993975c7130bcf8b47d242a2a8218920d0401a7",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-wgpu/src/custom_draw/dma_buf.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "3cb5a7055ce40daf8a19d2ba9730f9cba8c2d2c234b1a0152379523eb094fa82",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-wgpu/src/custom_draw/dma_buf/native_tests.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "cca35b7ca02489a4689b2f74ac70105894fa17f3fdce5b3b07f21c25abd6c4e2",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-wgpu/src/custom_draw/tests.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "d69a0573c0e6a09e1152dd65d8460f8e06750b88ee91ae79d7686543ab6121db",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-wgpu/src/gpui_wgpu.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "b51033ac07d187c89c4079f208d3a557c6fff309b1cd403927ce8974e795afa0",
+      "local": "a178ff4ad2321979853d49ad5e5a96c5c8e7ceb1fd1c6e89dbfbac1e8fa7055e",
+      "incoming": "b51033ac07d187c89c4079f208d3a557c6fff309b1cd403927ce8974e795afa0"
+    },
+    {
+      "path": "gpui/crates/gpui-wgpu/src/shaders.wgsl",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "f317ef559b84966b989ca624b20544cfacc3a7406a2c24c31d955059d8281e92",
+      "local": "f4b2329a0581e8fadc57da0fc680a163bd5687b576e8bb4a3f7dadbb6ced0cce",
+      "incoming": "f317ef559b84966b989ca624b20544cfacc3a7406a2c24c31d955059d8281e92"
+    },
+    {
+      "path": "gpui/crates/gpui-wgpu/src/shaders_storage.wgsl",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "3a746a8291cfffc4da6023796ed4c6606474824d83b63014a4ef415d67fdd3cf",
+      "local": "25a3f5eb888993ae40d585c6dde6143b112cf741fe67b2907657d029ac51ae19",
+      "incoming": "3a746a8291cfffc4da6023796ed4c6606474824d83b63014a4ef415d67fdd3cf"
+    },
+    {
+      "path": "gpui/crates/gpui-wgpu/src/shaders_subpixel.wgsl",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "d48e5dbb6dd3b278bf34e748c01d6c60bf30e400cacc074c576e0e6b0869d59b",
+      "local": "d48e5dbb6dd3b278bf34e748c01d6c60bf30e400cacc074c576e0e6b0869d59b",
+      "incoming": "823df95d11a73c4923e04eba01b0b1abba0613aec0afcc94e317438d5019dc60"
+    },
+    {
+      "path": "gpui/crates/gpui-wgpu/src/shaders_webgl.wgsl",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "65e3727f171445cfdab6ebc4ff312ed768ec353e1cfc9b7160bd26b2c1712d88",
+      "local": "730105c00ceedef420d2bd0da7e751efd4ab369fd6e57df4e3b2e255fbe55ee4",
+      "incoming": "65e3727f171445cfdab6ebc4ff312ed768ec353e1cfc9b7160bd26b2c1712d88"
+    },
+    {
+      "path": "gpui/crates/gpui-wgpu/src/surface_frame.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "b91ea9e7493718bf402bf9ef8bd7b58af148ec315df7bef3c186e778630966f9",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-wgpu/src/wgpu_atlas.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "7c30f7c174157796da9e509a667772b86e2d190e6488c1bfd812bcc9a6971907",
+      "local": "7c30f7c174157796da9e509a667772b86e2d190e6488c1bfd812bcc9a6971907",
+      "incoming": "aca10331f1dd6f5a0d16fd10c79ae181bef245afe000038a2c475ca9a32eb6c6"
+    },
+    {
+      "path": "gpui/crates/gpui-wgpu/src/wgpu_context.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "9ce93b892d7ffe4c45fab0ac9b77d890443b98822da6a316a8cbd293a6932e34",
+      "local": "11c52bf15d52512fb1085a94bf50f163ade61cd99899589d400bd71860362b65",
+      "incoming": "959d6a0c50da4d2a676f9a2f66b316cf4dedd9b669bacfed19fcbe6a5880cabb",
+      "text_merge": "clean"
+    },
+    {
+      "path": "gpui/crates/gpui-wgpu/src/wgpu_renderer.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "94c8143fa672e47a9891f96122ca657fb02dd5676ea87fdaa799d43e71703500",
+      "local": "d1fac86e64ecadfb3a0cc172a77787830536f039ef9ccdd728fcb91404f2497e",
+      "incoming": "788db1c24236499f3663108f4dba6b5fef6b478eae57254c850c8980a259dae4",
+      "text_merge": "conflict",
+      "conflict_regions": 5
+    },
+    {
+      "path": "gpui/crates/gpui-windows/Cargo.toml",
+      "kind": "cargo",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "ecfad8f19a78dabc639eb0dd88aba24f5b3f1ebbaf16653fa3412ce4fc3580e6",
+      "local": "80b31f8b3d53532eca08935daece4d58a4f2d092a8129d2a5b2953f2d254e0ad",
+      "incoming": "b4b0ec1d1868147de33b6ce45df26bf174a3daa1742e82ea54ee1f1d3f41cbf0"
+    },
+    {
+      "path": "gpui/crates/gpui-windows/README.md",
+      "kind": "metadata",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "9f8c368da7c6d1ced022094aaf6030398f66859c31367d7ee6fe17aaa996fc4c",
+      "local": "3f023d315ee08ce97485b1569e3811c766935fde4eb2225a0efda7716fdf15df",
+      "incoming": "559e75440651d7f5ac4e3255ed202b7f4322fb836352513e4b3b9ff40a71af6b"
+    },
+    {
+      "path": "gpui/crates/gpui-windows/build.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "c8090d2e5d9820f647da839ddaf69ccecf76d5401a5585861737899224630ece",
+      "local": "83faf3634248fa45c950981d42a4c197ac3c95e4859671eed8c8810a2ee789a2",
+      "incoming": "829097c26f9dca4f5d9cbefb222e5cf2643e221abdcac63433f11b127ade9c63",
+      "text_merge": "conflict",
+      "conflict_regions": 1
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/clipboard.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "eb68368598663c85916328d03582435d923e2b6eeae87a7a365a386848b87bf9",
+      "local": "eb68368598663c85916328d03582435d923e2b6eeae87a7a365a386848b87bf9",
+      "incoming": "0030b23748e06c9caf6e653e53357a73e238de5d69967313ade9c48a66c64e95"
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/custom_cursor.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "064751e26950f2b541566fe611ada65d1ec41115b1b87ddd722790a371a7c393",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/custom_draw.hlsl",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "4f215cd0c2b7c973bc5c98d270a5e2796fcb072cff760d3e487b90246edcbd0f",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/custom_draw.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "5f720f275036e9845a0a886c49e8c5c223da643cbb3d1a95c35bf8741caa2e06",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/custom_draw/backdrop.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "f7641b8a078f0e2b5f3e8ae30c63cccf7c8270fa53194398857da2551af2e36e",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/custom_draw/backdrop/groups.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "3fb08dae094c2711d3bfd6a2d2a5871994757291fc3da5cfcc11f4a226e177ee",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/custom_draw/coverage_cache.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "bca7b19c4969e612619c7ffe40ae26a914b706311d194a26be8b475c7f49a913",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/custom_draw/coverage_cache/tests.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "03e12a8d4552b095055071be5993975c7130bcf8b47d242a2a8218920d0401a7",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/custom_draw/dxgi.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "06bcc6355c296218e9feea4c8e4ad75172cab4393823f8222fcfe39e11ebef4b",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/custom_draw/instanced.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "0de819e4a62018e32340eb8d94712d01ebe678a14d3325e7803c1f7b4e111c5a",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/custom_draw/tests.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "4da866bf433c0c09820ed992947fc1608e633bbd117b57aee560bf3b6d2b4f2c",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/custom_draw/wide_output.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "497e622d364ee26cabc735f7db1399a56298b0c7a129bedc8380a1227a244d16",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/custom_draw/wide_output/tests.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "ea527d4f8f1fb7b1fb991163431ba01ee26a0d47726bda7535210b52cc6a5390",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/direct_write.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "ecac3afb76ab93fef713464cca43ef4326e4674f717cf0c2fb50427075e175e9",
+      "local": "aeb0b415ceb30d0f9ad956e78617e59d15e5efef7943c4825ba6bab2f7512499",
+      "incoming": "576b74f591ba8421921dc16231d7d2263040461b1fc7ce101f44243cc74eefd4",
+      "text_merge": "conflict",
+      "conflict_regions": 1
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/directx_atlas.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "eff897707e3b8b4e549cd247725a6cee9c14b6a8188e32d32ad6360d693ce455",
+      "local": "eff897707e3b8b4e549cd247725a6cee9c14b6a8188e32d32ad6360d693ce455",
+      "incoming": "e898d298532fd59de81a6fe035ba5eeae90f6013086754519dc980ff41ab1035"
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/directx_devices.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "83372170f6225db45033473d118fc43708942ec9687467de09e2b5215c835cf1",
+      "local": "09ca04e1d394cf6d98e5303eea78c35fe4da550d20b8f97aaf4bf46a59adeb45",
+      "incoming": "83372170f6225db45033473d118fc43708942ec9687467de09e2b5215c835cf1"
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/directx_renderer.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "74e341229b6b360bd2d7f732c2ef9a51a3765e17fda3d6c3d23085cd54567b05",
+      "local": "4ed6243069ada03b17a1f71b85fb80e6717106cf08fd1f218d274d14e94250dd",
+      "incoming": "2702971ff24d10dd90ca2442239ca1402a6b10e8f4f33e510173db086af8befe",
+      "text_merge": "conflict",
+      "conflict_regions": 2
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/directx_renderer/color_presentation.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "a463e2e7cfd5a34352131fb5d848d84bf7e0d571b5ae5e6e693d318b92aca9af",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/directx_renderer/color_presentation/display_info.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "46a8ac2cd1cbb17ccf2705d057f282a42a5ac0b4d9e69c6c53cd2779de00f2fb",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/directx_renderer/color_presentation/policy.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "00225d8de2c5b0ad5a17c38a5f5c8785d0a759aa069be99fb1b1bb06b8f123b9",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/directx_renderer/color_presentation/tests.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "bc379b6c0574fdba62d42712dc2612a84663b3efcb99bc90c73d27fdfa880661",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/directx_renderer/device_failure_tests.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "5ff633ce3efc8d3a6bd9e7425f300c9b474630e88dcfca0a25bec6d60e8692ca",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/directx_renderer/headless_retirement_tests.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "e3afed2c648306925329c053ea72d8878b8d368aaa7530447f044348b0f7e5d8",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/directx_renderer/retirement.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "57c7c0357a0fd6ccb540a65352075b6f23522c3224ae283a0c9122aa0b6048ef",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/directx_renderer/wide_sdr.hlsl",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "81332ac252b54955175a6bda71d676e7b6edc6e3b80fd520c75a7db82aedc413",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/directx_renderer/wide_sdr.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "d7a20f6b49f9f19e3aad19b525f2a4ac5f943b660b6a1b06671d68546c1c28fb",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/directx_renderer/wide_sdr/grayscale.hlsl",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "41ad48f3497902f990c3807dd072ea43c80bb4e859d3d178b99767d28b20f4fb",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/directx_renderer/wide_sdr/reference.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "75926044fe223fe28ca653d6d226aa3dab80f470e366f4c2a7215d2d29f9fff6",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/directx_renderer/wide_sdr/tests.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "98d73ad9458ea495827eb64c9614bfab2911e97dea7edaf428fdb8b052261d3b",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/events.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "bd23d64389b2ef57f4aac9643d56df0c3be64adb28078984a9b38653b6c720bd",
+      "local": "285bf935c3386e3d4326a346b27037d240ca294d5f58721dcc6f5b66674e55c5",
+      "incoming": "a146e9dbbe43755561621ce85154a3b6fc601597051ed6925e5f18cdefc230dc",
+      "text_merge": "conflict",
+      "conflict_regions": 1
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/gpu_fault.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "639e52804af8478e3b9397838bf90b9b80ae1fb98aa1be880e8a1cdb92f91695",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/gpui_windows.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "75343c98433a942fa1f4a700592e11361edb9a236a5523fd9a6327523b0c9b6a",
+      "local": "92983664a08db334184e26af8354835152bc85f173fab212635ddec9d882e680",
+      "incoming": "75343c98433a942fa1f4a700592e11361edb9a236a5523fd9a6327523b0c9b6a"
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/keyboard.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "4e373ce1a3f23b6527b1abb3051b59c96d5cc2b0f777d4d4097dd27dd1673516",
+      "local": "4e373ce1a3f23b6527b1abb3051b59c96d5cc2b0f777d4d4097dd27dd1673516",
+      "incoming": "0e0cd2cfc46987295f99ab243f7435c6c233bb2d050044f269845038011c835e"
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/platform.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "47fe6ab8cf2b8b52e9f1a29558e6f1f669335adf1d27ae4ad1334ff681f09872",
+      "local": "b34a8bed4eeddad35ffb89bf41a61a6306a05879358e8f9616be0d1aa0e93f04",
+      "incoming": "312f8561cce79a718765ec71e54e5f5e43c92666a07ba6a0e01f85faf17a646a",
+      "text_merge": "conflict",
+      "conflict_regions": 1
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/shaders.hlsl",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "fbfce2de66d9f28316e0ee91ea4d7af73055540d242804bab613ef2daa8d1588",
+      "local": "00b3dcc84e6042ec7a3f45f57532bc7fcc75358884eba91db0f698fd9d94e1e8",
+      "incoming": "fbfce2de66d9f28316e0ee91ea4d7af73055540d242804bab613ef2daa8d1588"
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/system_cursor.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "e70cc385c15047487549096fff45cde43a00100eb43e3bc7eeec2e4a92312f5a",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/system_notifications.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "d0159dbf6fd10622a5b106806ea2f57b3fe983eb6e2fc8635ab38bdf6529879d",
+      "local": "d0159dbf6fd10622a5b106806ea2f57b3fe983eb6e2fc8635ab38bdf6529879d",
+      "incoming": "435e272c82711e0e36f6800e06d88f16ccfd7a985677fa57b87e4808a4eb5646"
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/system_settings.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "a9d22571c2405f610d44b85d86fbcf0356f7cc6aeeffad269a534b42eeffbdd9",
+      "local": "6d390b90cfd5055e5a09740f22e84b42823467189103d335c24679db6a197c13",
+      "incoming": "a9d22571c2405f610d44b85d86fbcf0356f7cc6aeeffad269a534b42eeffbdd9"
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/util.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "e9bdd79c80149f7d60d2a35f4e86398343762a6c2549fd67de1de4de9ab65147",
+      "local": "470b0f6d95f7f0bf75bac17a9911035f1f3dbfc272688a4721e9b412b855c073",
+      "incoming": "e93fc7eacc37260c5cf98b4c83ab7d01842add1a266d36387762f7a6912a2c2d",
+      "text_merge": "clean"
+    },
+    {
+      "path": "gpui/crates/gpui-windows/src/window.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "f57b35718272a6feb67a49fd7a044eea3785605ceb6bcefbd7fc5fa54c649ca9",
+      "local": "03fbd140b0f250c51a1f58d959e135bf3bfe53ec47140ca2ec9c35276855635d",
+      "incoming": "01cc1a322eeb690f55d1b7cbb3dff0faefc0c35d210633b8e47bcbaa67ffa3a5",
+      "text_merge": "clean"
+    },
+    {
+      "path": "gpui/crates/gpui/.gitignore",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "9e7e5b8470baad143c828fe1f9e34ad2d856cf515e63ab8654a9eff82c591ce1",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui/Cargo.toml",
+      "kind": "cargo",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "687ad5a48222afb519c7a713651c8d85cfa37e96e51ba6787b6213899197f708",
+      "local": "a9c2e703d5747b44815cbc15ce1a99b806ad884b58d276a0c889c7f6fde8f7f5",
+      "incoming": "60476dbf210dfbe0e25022f88159e39b3290f881b8b6d0fb560629c360535214"
+    },
+    {
+      "path": "gpui/crates/gpui/README.md",
+      "kind": "metadata",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "8baea982cc3efe212b53c934941666262b1581ffcd728463c5d15c2cf21c8a53",
+      "local": "fc332425d548881b337b6cfca393f997630f625b999816e5c299921eac8ac37b",
+      "incoming": "a584b6566c301659d3414391791769b33631dd59c2ef779b188cf05fe4e2fd5a"
+    },
+    {
+      "path": "gpui/crates/gpui/bench-metrics-provenance.json",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "983e2a228fac901f5916e6eb67db040c6474d8f700efd383a4cd251bb62362ad",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui/examples/README.md",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "7fa416c24854b64f0e0bd5bfed7b39caffba2cf0cdefae01850c0ef805c1c32c",
+      "local": "805d6cfe6fbfefea0b5e2f0a6d9a3d047a06b54d5edd80a5ead34c4d1a86e1d7",
+      "incoming": "7fa416c24854b64f0e0bd5bfed7b39caffba2cf0cdefae01850c0ef805c1c32c"
+    },
+    {
+      "path": "gpui/crates/gpui/examples/animation.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "0c36449cf96c897e0520cef592933e86759471108c77f53a00cda4e21969df4b",
+      "local": "9e38aa07eedae3a2cce743d24b765a81da0a8b97b83230de436cbd35364c5174",
+      "incoming": "0c36449cf96c897e0520cef592933e86759471108c77f53a00cda4e21969df4b"
+    },
+    {
+      "path": "gpui/crates/gpui/examples/example_support/image_http.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "added",
+      "baseline": null,
+      "local": null,
+      "incoming": "0ffd2e46a0a07bd9f616df64bf8a466e926ef8cee7bb84a3fe0aaa5271ea215d"
+    },
+    {
+      "path": "gpui/crates/gpui/examples/image/image.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "6c7ff2a1af12586cf754406b5879ced9cd93a179974e950f898dfe24e308275a",
+      "local": "6c7ff2a1af12586cf754406b5879ced9cd93a179974e950f898dfe24e308275a",
+      "incoming": "a387de609c6af11cac94ccaa041b50db7491b0e369fbf44c39e7cc2626dbd476"
+    },
+    {
+      "path": "gpui/crates/gpui/examples/image_gallery.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "661ecbf91d9d20d147274a82bfe66e63f0f90f9c980b05881df79011820ff0f4",
+      "local": "661ecbf91d9d20d147274a82bfe66e63f0f90f9c980b05881df79011820ff0f4",
+      "incoming": "e966b3728d7f7a604e9f0d1e9ea25507fba2ca624ac01bb38c13ea76ef8ffff9"
+    },
+    {
+      "path": "gpui/crates/gpui/examples/input.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "0c2f9c60620f83896e78b24e46e0e3fadb5dcdcd712d470437e402406d178547",
+      "local": "1860fc0040f08ada49ca12249a6e2341f09232e9965c0610ccebe3e58055c991",
+      "incoming": "0c2f9c60620f83896e78b24e46e0e3fadb5dcdcd712d470437e402406d178547"
+    },
+    {
+      "path": "gpui/crates/gpui/examples/native_view.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "added",
+      "baseline": null,
+      "local": null,
+      "incoming": "36eb03c61b793846c615abd38699a40ae57631359d158d8116da238a876cd1f6"
+    },
+    {
+      "path": "gpui/crates/gpui/examples/native_view_appkit_field.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "added",
+      "baseline": null,
+      "local": null,
+      "incoming": "23a2bac57a79d6a13dfc50bffde757ae57ad7fab0815ea67bbcb7e56de4caf2d"
+    },
+    {
+      "path": "gpui/crates/gpui/examples/painting.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "cfae975dd27a063a16164ffc501bec7a3bbd65f25f13dae5fa33fbba3c9c1580",
+      "local": "fa856d8218217acfc6fc48a1c4c92883faca2f0b0cbf0b9e842d3d59bab558c2",
+      "incoming": "cfae975dd27a063a16164ffc501bec7a3bbd65f25f13dae5fa33fbba3c9c1580"
+    },
+    {
+      "path": "gpui/crates/gpui/examples/paths_bench.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "43be709ef01ed91e0dcdc900d315dc388e1dfd21f9b3d994a8dba681a40a2461",
+      "local": "936a02d1e82c1612abfcedbdd6c39596481d72e0179c79b021a182400afe28bd",
+      "incoming": "43be709ef01ed91e0dcdc900d315dc388e1dfd21f9b3d994a8dba681a40a2461"
+    },
+    {
+      "path": "gpui/crates/gpui/examples/svg_animation.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "5e5514798f9019f22f7bbd7a8d26c7b3ff4a65e247f6300d21136324f2587439",
+      "local": null,
+      "incoming": "5e5514798f9019f22f7bbd7a8d26c7b3ff4a65e247f6300d21136324f2587439"
+    },
+    {
+      "path": "gpui/crates/gpui/examples/system_notifications.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "498d896c196b705529ae79042a1888d60ad98a32b75249510f75a8f48198f130",
+      "local": "692166db2266fb434f565efe2bc2f8da8f2baa8b6ab75ebc027f1e3d4722d474",
+      "incoming": "498d896c196b705529ae79042a1888d60ad98a32b75249510f75a8f48198f130"
+    },
+    {
+      "path": "gpui/crates/gpui/src/action.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "d2f7236ab0d2085021391b3826f401865218a0e7790f759a7099d22f2ce7a4fa",
+      "local": "d2f7236ab0d2085021391b3826f401865218a0e7790f759a7099d22f2ce7a4fa",
+      "incoming": "2d5b4331abf9b234f23451527a43b44c20b665b6cb1035140cf972bd6bd5a58c"
+    },
+    {
+      "path": "gpui/crates/gpui/src/app.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "62d1d43b9577684b9297c8078eae2eeda0a30001e246177a40d55f238d321d8a",
+      "local": "a561d3d3feb94aa4386f4539da348f23a403a2f32735299b1a0073a68f9ee9f2",
+      "incoming": "1ced2d737910312fa0c6f8c1a1de3fb9afa3671f1ae929b4031dbbe0c9d7258f",
+      "text_merge": "conflict",
+      "conflict_regions": 1
+    },
+    {
+      "path": "gpui/crates/gpui/src/app/bench_context.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "2fe59222d05a2dead8cf3e12ed00f61e90362f7a04cadc468e1ef9b08f7c8e47",
+      "local": "211b9a3cede108f8cd0493e9d7e6abb7e0b7230bcc31a65f59dbaec6f24ea91a",
+      "incoming": "2fe59222d05a2dead8cf3e12ed00f61e90362f7a04cadc468e1ef9b08f7c8e47"
+    },
+    {
+      "path": "gpui/crates/gpui/src/app/entity_map.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "1d715e3bade069c1b0df15c4ffb73f9272e411cd268b540311c23c3bd93d7fe9",
+      "local": "1d715e3bade069c1b0df15c4ffb73f9272e411cd268b540311c23c3bd93d7fe9",
+      "incoming": "9acc6634ba1ed8a129d6e297dab3369dfd7fb33e8c7c35fc8634a53da526c988"
+    },
+    {
+      "path": "gpui/crates/gpui/src/app/headless_app_context.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "0025b8654b5f61be78f7ba16459a44c704f5c6ff4dc61b2652f2be0937fa01aa",
+      "local": "60bc469ff9de241e8d58f8d16d13f133d7adbd5aca4f69ce0aea08482bc245fe",
+      "incoming": "0025b8654b5f61be78f7ba16459a44c704f5c6ff4dc61b2652f2be0937fa01aa"
+    },
+    {
+      "path": "gpui/crates/gpui/src/app/test_context.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "a92b1bbbe96942bde4a9dcc75ec6cfce491b738c9c803d45015ddce253243452",
+      "local": "e56f4dfbe2acce339e1f8349a4212b33d188a8db2eb4bcec788aff84d7c11551",
+      "incoming": "a92b1bbbe96942bde4a9dcc75ec6cfce491b738c9c803d45015ddce253243452"
+    },
+    {
+      "path": "gpui/crates/gpui/src/asset_cache.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "cc1eb306523094d2d9a0e15538ce9a4fe29408288bd73e27781ea9a92c1b059e",
+      "local": "cc1eb306523094d2d9a0e15538ce9a4fe29408288bd73e27781ea9a92c1b059e",
+      "incoming": "5cc31a2a8aa1a74c2d507f0b3cce2c77a07ccfdd8045d15fdce4b0d7ca6a08a6"
+    },
+    {
+      "path": "gpui/crates/gpui/src/assets.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "44e116678b8b351ecb7fb45a3163b58288d551fbc72049ddc7a8d255d589bcff",
+      "local": "44e116678b8b351ecb7fb45a3163b58288d551fbc72049ddc7a8d255d589bcff",
+      "incoming": "b4395f139c047f69035371937790b66b25dd324cd15eb53139d7572e4c4f32b8"
+    },
+    {
+      "path": "gpui/crates/gpui/src/backdrop.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "16159a561d50f5167257fb79cf2d24c3202b0a7609a6b635582a658e1af87f35",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui/src/backdrop_cache.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "3d00a3414f0a0340170824928ef083cb3e9411411a8e13f69bf3e11b04128301",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui/src/bench_metrics.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "485608bf6634a8ef1b2c2a05bcd9a9003e88d155766022fd46a6b0ec69188273",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui/src/bounds_tree.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "450a00f08407bcb5e830b199b7734825eae2a26880197f0ffef9057cdf346bc0",
+      "local": "c3da5abcd110191eea8b7b73a88bb8d1fd89251549e889c9cd42d1a7857a1b4c",
+      "incoming": "fa15ecc28895b09a655958e342459064b2a2d5b22e3673f9a6026fc358475b10",
+      "text_merge": "conflict",
+      "conflict_regions": 15
+    },
+    {
+      "path": "gpui/crates/gpui/src/element.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "f0f2700a0db85315211a9e4d1c5f37d23ea630cb7a1a31be51ecc60977bb67b8",
+      "local": "f0f2700a0db85315211a9e4d1c5f37d23ea630cb7a1a31be51ecc60977bb67b8",
+      "incoming": "5616750b080529d867ef732895053f394addde9f292432e7714e0290df46eb66"
+    },
+    {
+      "path": "gpui/crates/gpui/src/elements/animation.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "5b8c44bb372d14a144c825be12491829604b2c71843c63231a51b08ff6437278",
+      "local": "f155b4a9da98cb5dbd47c46048facc6ec08089aa1ac5674a25d69e1ef28b5809",
+      "incoming": "cc20534ef8a4ce307176a432768c398f6a7b9626851e8623abd7427dcc286267",
+      "text_merge": "clean"
+    },
+    {
+      "path": "gpui/crates/gpui/src/elements/deferred.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "5c8f45f0d119c44b4475b23ad59db8b82a7a44c61556b79b988d6dc928257b97",
+      "local": "5c8f45f0d119c44b4475b23ad59db8b82a7a44c61556b79b988d6dc928257b97",
+      "incoming": "f2a4c4f53ba696121586b210b4fc1d926c238284491345f478ebb9b5830cef37"
+    },
+    {
+      "path": "gpui/crates/gpui/src/elements/div.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "ec082eb55cf2e039f08870b9fae829b0b153ee2b245c420767fee427897583c4",
+      "local": "4835963ebc2069901c1effb959578c0be7457c7e83c2aecb9b70fb8d5fca2a2a",
+      "incoming": "88c8a8a64978d289edeed0f26f7e5521f800b7f73483027acbf873bbb4a4e09f",
+      "text_merge": "clean"
+    },
+    {
+      "path": "gpui/crates/gpui/src/elements/image_cache.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "cace59dd20431df327c4029f7e59d53cd234f4d3f7d75fa3d2654f08795f6609",
+      "local": "cace59dd20431df327c4029f7e59d53cd234f4d3f7d75fa3d2654f08795f6609",
+      "incoming": "4b2a1735525b8954ddff8cb3460a66caf473146b0a75a38b0a1897557af87a2a"
+    },
+    {
+      "path": "gpui/crates/gpui/src/elements/img.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "0a35ee1fcfb5524c52641b38379f17e471e29b1da7e01b23e3aa81466c7fa5b1",
+      "local": "d8621d0b901ad5648da1e3c2930ffffec59ae432fd7b38a60164fb4823399260",
+      "incoming": "0a35ee1fcfb5524c52641b38379f17e471e29b1da7e01b23e3aa81466c7fa5b1"
+    },
+    {
+      "path": "gpui/crates/gpui/src/elements/list.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "86eab775ace0e02a43fa4acfcfc2846ee3ab6c6d8453ed4808494b6dc08526a2",
+      "local": "86eab775ace0e02a43fa4acfcfc2846ee3ab6c6d8453ed4808494b6dc08526a2",
+      "incoming": "2d56ee380ba0b78af54e65d1568982276622618d5b3ad606f7c9f4714f0bf8b3"
+    },
+    {
+      "path": "gpui/crates/gpui/src/elements/svg.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "2b769a2618a7d0fc00f9168d4a104b7b9d43e81d665ab2aac537e808dbd2fc49",
+      "local": "421e53af8fc5defbaffff2d37ca2624c0543d08800632f6567de5fa6a61a3015",
+      "incoming": "2b769a2618a7d0fc00f9168d4a104b7b9d43e81d665ab2aac537e808dbd2fc49"
+    },
+    {
+      "path": "gpui/crates/gpui/src/elements/text.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "53f6eec09ee71846b8e516b9b42de469efc36e57144d7db49575c8e89e6deb2d",
+      "local": "2c0afce881c7659d1b20e158776681597ddd8f7723bbddf344cb322244ab0f85",
+      "incoming": "2e564db90bea31c9f470a87d2783078fe06421468fd262b8d56f69c3dae41137",
+      "text_merge": "conflict",
+      "conflict_regions": 2
+    },
+    {
+      "path": "gpui/crates/gpui/src/elements/uniform_list.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "8c17496d2f8bdff01cc64bc53a44dd69dcb1af8cb8f28d956cefc70b79790430",
+      "local": "8c17496d2f8bdff01cc64bc53a44dd69dcb1af8cb8f28d956cefc70b79790430",
+      "incoming": "62ba0e24e6eb5d27a42f6d692cfc762ad60c5c17240f666f607b83ea0eb934bf"
+    },
+    {
+      "path": "gpui/crates/gpui/src/geometry.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "895d78320dbdfa353e9941ce3b78284cbdc6a4727a0359838720cc05d09e8c0b",
+      "local": "0d97c302d126a055555c6510cc340ed93ecc3be9fc5075ceccdadf6c6e5a0bbf",
+      "incoming": "247ef5ac27b41ddc340719fd33ca6335004739d0dae7a94f835e096d9542d880",
+      "text_merge": "clean"
+    },
+    {
+      "path": "gpui/crates/gpui/src/gpui.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "05e066b0294e08febde9737ea32cb589f06c160df3e610432acecc093fed4060",
+      "local": "06453e167bf6bcc1021a3e6214cd6deb0f2553d1cb1a9cf3876128d823c59bc0",
+      "incoming": "7cd408818843bcffe5077eaa7883b37adbb450c2049ee5af824da9749a153504",
+      "text_merge": "clean"
+    },
+    {
+      "path": "gpui/crates/gpui/src/image_texture.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "8700f295c6fdb4c68d89f8eefad6df586bbe405054fb2fba1e4cdc8e6851210c",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui/src/inspector.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "331dd6c7d1bc71ca979fe77fae00749abd2bdf3481738d6d5a25dc5f2d467a71",
+      "local": "331dd6c7d1bc71ca979fe77fae00749abd2bdf3481738d6d5a25dc5f2d467a71",
+      "incoming": "581a46fe9d8625893a8715e3668de55e26703cee83a8f1b6efddfe73dd24f853"
+    },
+    {
+      "path": "gpui/crates/gpui/src/interactive.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "1f6eda4a1113e968c42cd19e6927f490c34b27c4e74e17a3fdb383e9dbb2bb34",
+      "local": "26e20aa8702f0748f319dc5276863d61f4cd4dcd52b2b4d364a84f9726ac6203",
+      "incoming": "1f6eda4a1113e968c42cd19e6927f490c34b27c4e74e17a3fdb383e9dbb2bb34"
+    },
+    {
+      "path": "gpui/crates/gpui/src/key_dispatch.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "c1a77729ef0e7172fc526a7985623b651c2e39ea32626ee91ec200e3da724296",
+      "local": "c1a77729ef0e7172fc526a7985623b651c2e39ea32626ee91ec200e3da724296",
+      "incoming": "71fec6b948c1f997b4b3bf58e52b8d24ca5d9079c7341d73ce9154b83ebf81c4"
+    },
+    {
+      "path": "gpui/crates/gpui/src/keymap.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "0248bc25c4c5d34e46f7ce6ecbdab1d39c3fe8880c2ed75b7647c2dc4b8e88db",
+      "local": "0248bc25c4c5d34e46f7ce6ecbdab1d39c3fe8880c2ed75b7647c2dc4b8e88db",
+      "incoming": "638e2ff0c9a23b0139c081a50e00e0b3538a4ee83ded800b6397473de6a641d6"
+    },
+    {
+      "path": "gpui/crates/gpui/src/keymap/context.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "6a5ff896e384a712ab0b62916e18d7ac41f34e0a2a204aaa532f5e8a1d339d8e",
+      "local": "6a5ff896e384a712ab0b62916e18d7ac41f34e0a2a204aaa532f5e8a1d339d8e",
+      "incoming": "fa6541f7f65a0a00c8702531eacf03b62176604d162b766adffea2fff15bd584"
+    },
+    {
+      "path": "gpui/crates/gpui/src/layer_effect.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "fd61f3cc7a4b2035e98a20840aa40c17adfeedb81a7bb6ae4d1cc6ee19e54be6",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui/src/path_builder.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "8460e765368781c2b334708949c3ee574a438ceb575daa4f49076d951a0efac8",
+      "local": "9f93fa8c65aae2f06a8a657faac2193fe9421a7328af8bc5a0dce9170d37c878",
+      "incoming": "8460e765368781c2b334708949c3ee574a438ceb575daa4f49076d951a0efac8"
+    },
+    {
+      "path": "gpui/crates/gpui/src/path_winding.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "b094c5403b38f445b5384887e275d32fd1ca21ca6bf31aba49a04cf107ed1f5d",
+      "local": "b25befcd63c18d055d178c1117e8e5a1b161ee32cdf4446590f7b9d705dc6b2c",
+      "incoming": "6353c5487b4012b9518a5d78fd213657c4853e54c3ae8acfb28057ba6045a6fe",
+      "text_merge": "conflict",
+      "conflict_regions": 1
+    },
+    {
+      "path": "gpui/crates/gpui/src/platform.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "cb0984e7d9f451781f860cf3d1a5e6d6ef9432d71c122cbbe479b235881ffd99",
+      "local": "4e3b51f410b316a1f3cd184360af520416bf58252f1741ce2ea2946c5298e98a",
+      "incoming": "2352dfbb1957e0eb91bfd1a1fd19041cc29814eb87b4c7ca860cdde405a144bc",
+      "text_merge": "conflict",
+      "conflict_regions": 1
+    },
+    {
+      "path": "gpui/crates/gpui/src/platform/color_presentation.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "f507389541966de4bf6ac16b522e4a2dd3f02f01143afac7596e51b946a3a0e5",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui/src/platform/custom_cursor.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "fd829974dfd0eb087207441e1876ba7bb73a37ec808284e55912e8ed49144179",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui/src/platform/desktop_preferences.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "796edbe154941dfd9c134b8eefcd83e353d0477f586008b1e3ec730ff7543dce",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui/src/platform/keyboard.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "8de8d585f4238204fd14113abded703afa6bb0a532dacabdf400df8249390376",
+      "local": "8de8d585f4238204fd14113abded703afa6bb0a532dacabdf400df8249390376",
+      "incoming": "a62029e3541ab9e27aa57f5fbf56b991fce1f234f99dd45d6d806ddcee372c55"
+    },
+    {
+      "path": "gpui/crates/gpui/src/platform/test/platform.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "100dfe035f117b92485f03188081e77cdf030ca31528ead51294299ef870fe7d",
+      "local": "bf1126abea7624c141b98fa2bd0094bfb0e7bf405863107d89cfc41fb88cdd6c",
+      "incoming": "eeec6870309d0dc66b2611ce283918c745104541ffd3bc27a1f688e88597f240",
+      "text_merge": "clean"
+    },
+    {
+      "path": "gpui/crates/gpui/src/platform/test/window.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "3a60d9c5bc0882b8cdc569dd46a7176d706d240422ff10fb7f3f9b63147a8983",
+      "local": "27db819116c8405cd03f51298faaffc436a4d7aa870f5789ed1e6c3981f27949",
+      "incoming": "91dfa14cc88a6945be029a638e9261765dec09a44dd9debcff3c220c4ab0686e",
+      "text_merge": "conflict",
+      "conflict_regions": 1
+    },
+    {
+      "path": "gpui/crates/gpui/src/platform/visual_test.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "93d2a650c42546b469916ac8f5c6727da04522de58f5da1c44e6c3dd1506227f",
+      "local": "1f7368bb234f794ece63803c7d6f5116b0d603615a9024cf60d5ad406975e8c5",
+      "incoming": "93d2a650c42546b469916ac8f5c6727da04522de58f5da1c44e6c3dd1506227f"
+    },
+    {
+      "path": "gpui/crates/gpui/src/profiler.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "ca0fd3ef36d6ddb7dfa418a0d6298152beb250267fbf6be599d5938d886e7367",
+      "local": "ca0fd3ef36d6ddb7dfa418a0d6298152beb250267fbf6be599d5938d886e7367",
+      "incoming": "8c1c704fdf4ababa7451fed47e51125f4d78161578011849eec20cfc9bb3874d"
+    },
+    {
+      "path": "gpui/crates/gpui/src/profiler/journal.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "f3e4dd3ea6fbb101d1bd1a192345731629782cc42c91bae53caf99a0dc04d77f",
+      "local": "86e16e613eb58265e1fec097d980c403f611b61b3f0d1aea97c758cbf1539248",
+      "incoming": "0901feeefd010c6f3cfc872a308133d729fdcb18c4a50057975473b793d24ec9",
+      "text_merge": "clean"
+    },
+    {
+      "path": "gpui/crates/gpui/src/queue.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "222046376a0d51aea828546db4974b1ee58083e2230c8e6df2861ade5c99edeb",
+      "local": "222046376a0d51aea828546db4974b1ee58083e2230c8e6df2861ade5c99edeb",
+      "incoming": "bac722c7e46f0f3684a74ccd218399054b3aef5f2ffff2f4561e4c756c06d726"
+    },
+    {
+      "path": "gpui/crates/gpui/src/randomized_element_tree.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "b01f9293cba4f90f26ed2a3f1816aefb53e85db7e0a926260a2a80354187a7ae",
+      "local": "dc4d37e52c7311c5f7def5acb7441b34d1beb0be78a6ceab1adcb8102266a06c",
+      "incoming": "36a75e13d6f0a418b44b8dccc183757aaf91608c4551f8bc3eafda4463bb5fa9",
+      "text_merge": "clean"
+    },
+    {
+      "path": "gpui/crates/gpui/src/scene.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "c3dce7f0f23d5443b85b38315d26c8e068d480eda67079b6772b87edad380df8",
+      "local": "2c2863fd777d3d373eba04f37c2e9cad3a286d4d8384c5a84864c406f2499482",
+      "incoming": "ab0f7e206bf5895f3a76e4f26a6c160f7356a12768a7752cae70d4ec75fcc5b0",
+      "text_merge": "conflict",
+      "conflict_regions": 17
+    },
+    {
+      "path": "gpui/crates/gpui/src/scene/preparation_tests.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "dac752dcabbb782178f2ffe42d626a8480acb541ea4869828979c84defca3651",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui/src/style.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "27753a378e4b3a30f535f796a592d1f2191c0f77580c99436ed1bfcd7b6a8da9",
+      "local": "18f7df548bd46bb59ecca9b46435747381ee6fc737507a3af26c260f11759f2c",
+      "incoming": "3f90c0668df1b491003a97bc4043f990d8d0df66b03cc8ffba593e19532321a8",
+      "text_merge": "conflict",
+      "conflict_regions": 2
+    },
+    {
+      "path": "gpui/crates/gpui/src/styled.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "caa8f1f8b3cbb1ff4a2b53877f4ca5fabb848d63f7a561d46ec27113ec904f27",
+      "local": "1fb4a88e22121199ff56f964231f71450a471af0fa1fdc74a3f5b788cfb19522",
+      "incoming": "caa8f1f8b3cbb1ff4a2b53877f4ca5fabb848d63f7a561d46ec27113ec904f27"
+    },
+    {
+      "path": "gpui/crates/gpui/src/subscription.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "5c5ed44c12bd0ed777ae5f22a583602258c3455882c222a68f03d53deb2ffb40",
+      "local": "5c5ed44c12bd0ed777ae5f22a583602258c3455882c222a68f03d53deb2ffb40",
+      "incoming": "e60c45c816357b93100f0ad4604b5c5b72de2afc8eabae84121027721e8571a1"
+    },
+    {
+      "path": "gpui/crates/gpui/src/svg_renderer.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "15c72f16520f64e35535f007ae3341bf45266eeb6925b8440ae9e1af2a10418f",
+      "local": "44380391a1b231fb4a775edfa834dd6df767bafc9ecb985ae2fc81074c8edfaa",
+      "incoming": "a111a3b7aaf7c772a2d83710e1e57d68e9a57af1413028f15e60bf03993e7342",
+      "text_merge": "conflict",
+      "conflict_regions": 4
+    },
+    {
+      "path": "gpui/crates/gpui/src/tab_stop.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "7f6b1a95a1781dfdd72998491d7f35911a804ba46270a4b1b853b10fe0f50cbe",
+      "local": "7f6b1a95a1781dfdd72998491d7f35911a804ba46270a4b1b853b10fe0f50cbe",
+      "incoming": "8a26942711efbd3fe20de6a5d80416b4b1b1bbb1eadff39e6e74be897bc86b5b"
+    },
+    {
+      "path": "gpui/crates/gpui/src/taffy.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "48a3e432b8a28aaacca2ade807e3f69a80dec8eed9bc1e0e36be04edcfeb4f24",
+      "local": "48a3e432b8a28aaacca2ade807e3f69a80dec8eed9bc1e0e36be04edcfeb4f24",
+      "incoming": "05a8f9edd5b3e6247672a3879220d6b36433b5bc223cf8ff2c431830f2bc6e86"
+    },
+    {
+      "path": "gpui/crates/gpui/src/text_system.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "da9646a80df5b016ef39acc90c757b47f641a021bcc04aae1f608dbe35c62fc8",
+      "local": "b7aa35dd0bbc99b52a359c77cd02d2d073a0680d32e168d5b101f757c7d58723",
+      "incoming": "0b641613d3a59b5b88891e7e6f819833c5312702cb59280134f1f383fdb69073",
+      "text_merge": "clean"
+    },
+    {
+      "path": "gpui/crates/gpui/src/text_system/font_features.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": "cfd2af26dc7e269393858f2d7ce272380f7253a7f5eaa3a9a1f3fab4338623fc",
+      "local": "41337d7657ee34e0fd24045b5c7a18034295429ea09a36259da17f1d16621d1e",
+      "incoming": "cfd2af26dc7e269393858f2d7ce272380f7253a7f5eaa3a9a1f3fab4338623fc"
+    },
+    {
+      "path": "gpui/crates/gpui/src/text_system/font_inspection.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "4e48d75080f2a1842a1e6fa708307bb9da6dae3e152872851f7e35f3a0d0fb7f",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui/src/text_system/font_introspection.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "6928875f509f8d791c36a30f6dc3c9766c2ad49be2da040c131dd782860f9224",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui/src/text_system/font_variations.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "5f043ba399dbc8841126bef84bc11ffec890abca34c6e972656239169d997db6",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui/src/text_system/line.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "fefe71f0883144ad5e38ae6b63bf8ff99f283b15b6b27753825297d20e25b282",
+      "local": "1ee4f9fbebef1eb530a4d1fc1ec97480bb68bbc832039dea779b32df508afca1",
+      "incoming": "01d8ae325880fd49e6cc713d19afb348f75b15c69d48f384d76061aa53be32b6",
+      "text_merge": "clean"
+    },
+    {
+      "path": "gpui/crates/gpui/src/text_system/line_layout.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "79bc9f4779861ea7c0ff63f016dba0a7866623076b729f1b539d9bd92c2e6379",
+      "local": "dbcbcb69a896944620b48344e7132f36ac4028ebcbd812a6608c33d2b851a654",
+      "incoming": "ee85ce4328cbc878183b7f0594188755bcc2da7fcbc5179b8b1d23ab4f382da5",
+      "text_merge": "clean"
+    },
+    {
+      "path": "gpui/crates/gpui/src/text_system/line_wrapper.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "8912c5d16dc00bbcc1f19f56c2f2f4e3b826aa244b4f7c04c62a3934b22f7c4f",
+      "local": "f0843937333653e02b03e7d78b1ef2387e7980ff8d37ed75b4bb3f317fe19e65",
+      "incoming": "406db9c8f24ed87dbd7cab6a919def71e21f168226d8a3f5912b88394665e039",
+      "text_merge": "clean"
+    },
+    {
+      "path": "gpui/crates/gpui/src/text_system/paragraph.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "299ff32b4d074cff6d6394ab42c2aff21f588b37d1e8b5fa087c9deebd65825c",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui/src/text_system/paragraph_cache.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "cf371ba0ea027b6db5514671c322efe69f1d441968c3634df5916759cad42271",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui/src/text_system/paragraph_fallback.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "5bb18336a2ee70e18e75295684278ae95f6f32f141c540361361b064162ff1fc",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui/src/text_system/paragraph_fallback/tests.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "af124c49545e945fb44e3dac4c16525529aeb349ce484d1fc4446edd0865e2fe",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui/src/text_system/text_layout_provider.rs",
+      "kind": "code",
+      "disposition": "local-only",
+      "upstream_change": null,
+      "baseline": null,
+      "local": "097fe60a55ddebb5b9e87ce9ca22b9384ed52fc905e04bea02d5d83b5fcff44a",
+      "incoming": null
+    },
+    {
+      "path": "gpui/crates/gpui/src/view.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "0992f511a5b78384a130eb7671672256bd2d9601040e115d524d29933283fe5a",
+      "local": "811acc51aefa847498f1930b8be171dd2f7596adc94b3d03d4269ad8cb7d1105",
+      "incoming": "c4ba2f4584c5f9a2f4171f64f3133e6559f0da1f05f13cb9ef5a6bb1d29ca849",
+      "text_merge": "clean"
+    },
+    {
+      "path": "gpui/crates/gpui/src/window.rs",
+      "kind": "code",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "b6709248bc9c68da619f8b4c2aebaae93b53527643f5959a62bef5a1bd3f8fb6",
+      "local": "8ded0799b55c5712b0a00c25dfcb65cfa4ae4033e040c8be95795bad57c4adfb",
+      "incoming": "7cba699ee89861d232b232489faf9b2748b79ec33a0c95f542f6315e7616115e",
+      "text_merge": "conflict",
+      "conflict_regions": 6
+    },
+    {
+      "path": "gpui/crates/gpui/src/window/a11y.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "1579b5772038313635feda4ad5c32a46f5bd843396268c8b573d68e7c57488b5",
+      "local": "1579b5772038313635feda4ad5c32a46f5bd843396268c8b573d68e7c57488b5",
+      "incoming": "031ac1e0ce064259dbe94036b69cd1418790d47a288860422940264d633b106d"
+    },
+    {
+      "path": "gpui/crates/gpui/src/window/a11y/debug.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "2055ed9e63900a601a973191ff82ebbd91557178036826a4d2c04b09f5cf4dc2",
+      "local": "2055ed9e63900a601a973191ff82ebbd91557178036826a4d2c04b09f5cf4dc2",
+      "incoming": "821e42ef2c5657ef18e3e7c07e279c7eaee9619d7085f59ec9f4baec7bca5424"
+    },
+    {
+      "path": "gpui/crates/gpui/src/window/native_view.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "added",
+      "baseline": null,
+      "local": null,
+      "incoming": "b75b9f0c64f1898e9105d6e5bb097d30efd88f402f070f37c20ffe2fc56eb611"
+    },
+    {
+      "path": "gpui/crates/gpui/test_fonts/GpuiTestColor.ttf",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "added",
+      "baseline": null,
+      "local": null,
+      "incoming": "c5586fbea55574ae4accb0edfd7ccc5a59d08fb3919ff80486b36d92bb0c70b9"
+    },
+    {
+      "path": "gpui/crates/gpui/test_fonts/make_test_color_font.py",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "added",
+      "baseline": null,
+      "local": null,
+      "incoming": "8067447e99b7c21008dfc4d081c583b9b3278592544396af6c71035fea5bf6fa"
+    },
+    {
+      "path": "gpui/crates/gpui/tests/eq_hash.rs",
+      "kind": "code",
+      "disposition": "upstream-only",
+      "upstream_change": "added",
+      "baseline": null,
+      "local": null,
+      "incoming": "982c5e9108d0f9d2fec1a295c6999543e416897e034e38239ee8476239de720e"
+    },
+    {
+      "path": "gpui/crates/transform-metadata.json",
+      "kind": "metadata",
+      "disposition": "upstream-only",
+      "upstream_change": "modified",
+      "baseline": "280c5b783af48678f8b345ce8f8437f8296270904cd22c416f03d3f06d4a453a",
+      "local": "280c5b783af48678f8b345ce8f8437f8296270904cd22c416f03d3f06d4a453a",
+      "incoming": "d131ca08f533d82eddbe6b7c3c68a27c261d564e3286969966f5b252f82ae202"
+    },
+    {
+      "path": "upstream.json",
+      "kind": "metadata",
+      "disposition": "overlap",
+      "upstream_change": "modified",
+      "baseline": "d5d7f2a936d9067d76712c172bf860badcff7b512b5f47430b96b5655084b45a",
+      "local": "6f48fbd092cc7d4808073337ffa254299d0532b67035797d6d6ac6e74969f400",
+      "incoming": "77cceed43c7868ff74728891f86f2b255687713bf33e577f097f117e38cbfc84"
+    }
+  ]
+}
