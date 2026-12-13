@@ -216,6 +216,10 @@ impl ShaderRenderer {
                 ),
             );
             dc.DrawInstanced(6, range.len() as u32, 0, 0);
+            if glyph_texture.is_some() {
+                // Release the atlas view so a freed atlas texture isn't kept alive.
+                dc.PSSetShaderResources(0, Some(&[None]));
+            }
             pipeline.shader.device.GetDeviceRemovedReason()?;
         }
         Ok(())

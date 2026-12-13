@@ -1,5 +1,9 @@
-use super::{AtlasTextureHandle, AtlasUpload, MetalAtlasTexture, page_descriptor, size_to_etagere};
+use super::{
+    AtlasTextureHandle, AtlasUpload, DEFAULT_ATLAS_SIZE, MAX_ATLAS_SIZE, MetalAtlasTexture,
+    page_descriptor, size_to_etagere,
+};
 use anyhow::{Context as _, Result, ensure};
+use gpui::AtlasKey;
 use gpui::{
     AtlasTextureId, AtlasTextureKind, AtlasTile, DevicePixels, PreviewAtlasTile, RenderGlyphParams,
     Size,
@@ -58,6 +62,12 @@ impl PreviewPages {
         self.tiles.remove(params);
     }
 
+    /// Forgets every preview glyph whose key matches, as `forget` does.
+    pub(super) fn forget_where(&mut self, predicate: &mut dyn FnMut(&AtlasKey) -> bool) {
+        self.tiles
+            .retain(|params, _| !predicate(&AtlasKey::Glyph(params.clone())));
+    }
+
     pub(super) fn pin_for_submission(&self, scene: &gpui::Scene) -> Vec<Arc<()>> {
         if self.pages.is_empty() {
             return Vec::new();
@@ -113,10 +123,14 @@ impl PreviewPages {
                 return Self::upload(&mut self.tiles, page, tile, params, &upload);
             }
         }
-        if size.width.0 > 16384 || size.height.0 > 16384 {
+        if size.width > MAX_ATLAS_SIZE.width || size.height > MAX_ATLAS_SIZE.height {
             return Ok(PreviewAtlasTile::Deferred(Vec::new()));
         }
-        let descriptor = page_descriptor(size, kind, shared);
+        let descriptor = page_descriptor(
+            size.min(&MAX_ATLAS_SIZE).max(&DEFAULT_ATLAS_SIZE),
+            kind,
+            shared,
+        );
         // These are standalone CPU-visible textures. Metal's heap sizing API
         // can report an unsupported size for their storage mode. Reuse the
         // measured footprint for this page shape when it is already resident.
@@ -160,9 +174,16 @@ impl PreviewPages {
         let mut page = Page {
             texture: MetalAtlasTexture {
                 id,
-                allocator: etagere::BucketedAtlasAllocator::new(size_to_etagere(extent)),
+                // Preview pages retire whole; tile deallocation and the
+                // in-flight frame list never apply to them.
+                generation: 0,
+                dedicated: false,
+                is_image: false,
+                byte_size: actual,
+                allocator: etagere::AtlasAllocator::new(size_to_etagere(extent)),
                 metal_texture: AtlasTextureHandle(texture),
                 live_atlas_keys: 0,
+                allocated_tiles: 0,
             },
             scene: Arc::new(()),
             gpu: Arc::new(()),
