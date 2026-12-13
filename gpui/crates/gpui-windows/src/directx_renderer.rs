@@ -778,6 +778,9 @@ impl DirectXRenderer {
                     )
             }
             PrimitiveBatch::Surfaces(range) => self.draw_surfaces(&scene.surfaces[range]),
+            // Native views are only composited on macOS; Windows never
+            // attaches one, so scenes never hold any.
+            PrimitiveBatch::NativeViews(_) => Ok(()),
         }
     }
 

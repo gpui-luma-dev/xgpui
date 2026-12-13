@@ -2199,6 +2199,9 @@ impl WgpuRendererCore {
                         }
                     }
                     PrimitiveBatch::Surfaces(_surfaces) => {}
+                    // Native views are only composited by the Metal renderer;
+                    // no other platform attaches one, so scenes never hold any.
+                    PrimitiveBatch::NativeViews(_) => {}
                 }
             }
         }
