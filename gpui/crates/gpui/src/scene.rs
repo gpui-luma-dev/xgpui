@@ -2096,3 +2096,354 @@ mod preview_atlas_tests {
         assert!(observers[1].upgrade().is_none());
     }
 }
+
+/// Pin tests for the GPUI 1.32.0 port (gpui-luma-dev/xgpui#583).
+///
+/// Upstream 1.32.0 replaces `BoundsTree` with a kind-aware tree whose `insert`
+/// can return the same order twice. xgpui's backdrop and layer-capture fences
+/// insert their fence bounds twice to get two consecutive orders, and layers
+/// share one order across their children. These tests pin the exact draw
+/// orders and batch sequence the current scene produces so the port cannot
+/// silently drop a pass barrier or reorder batches.
+#[cfg(test)]
+mod draw_order_tests {
+    use super::*;
+    use crate::{LayerBlendMode, LayerBlurQuality, PathBuilder, px};
+
+    fn scaled(x: f32, y: f32, width: f32, height: f32) -> Bounds<ScaledPixels> {
+        Bounds::new(
+            point(ScaledPixels(x), ScaledPixels(y)),
+            Size {
+                width: ScaledPixels(width),
+                height: ScaledPixels(height),
+            },
+        )
+    }
+
+    fn viewport() -> Bounds<ScaledPixels> {
+        scaled(0., 0., 100., 100.)
+    }
+
+    fn quad(bounds: Bounds<ScaledPixels>) -> Quad {
+        quad_with_mask(bounds, viewport())
+    }
+
+    fn quad_with_mask(bounds: Bounds<ScaledPixels>, mask: Bounds<ScaledPixels>) -> Quad {
+        Quad {
+            bounds,
+            content_mask: ContentMask { bounds: mask },
+            ..Default::default()
+        }
+    }
+
+    fn program() -> Arc<SceneShaderProgram> {
+        let empty = || (String::new(), String::new(), String::new());
+        Arc::new(SceneShaderProgram::new(String::new(), empty(), empty()))
+    }
+
+    fn backdrop(bounds: Bounds<ScaledPixels>) -> crate::BackdropDraw {
+        crate::BackdropDraw {
+            order: 0,
+            bounds,
+            content_mask: ContentMask { bounds: viewport() },
+            surface_bounds: bounds,
+            clip: ContentMask { bounds: viewport() },
+            corner_radii: Corners::default(),
+            radius: 8.,
+            opacity: 1.,
+            program: program(),
+        }
+    }
+
+    fn capture() -> Arc<crate::LayerCapture> {
+        Arc::new(crate::LayerCapture {
+            blur_quality: LayerBlurQuality::Adaptive,
+            blur_radius: ScaledPixels(0.),
+            blend_mode: LayerBlendMode::Normal,
+            bounds: viewport(),
+            clip: None,
+            opacity: 1.,
+            saturation: 1.,
+            brightness: 1.,
+            contrast: 1.,
+            invert: 0.,
+            program: program(),
+        })
+    }
+
+    fn shader(bounds: Bounds<ScaledPixels>) -> ShaderDraw {
+        ShaderDraw {
+            order: 0,
+            bounds,
+            content_mask: ContentMask { bounds: viewport() },
+            opacity: 1.,
+            scale_factor: 1.,
+            program: program(),
+            glyph_mask: None,
+            path_mask: None,
+            data: [[0.; 4]; SHADER_DATA_SLOTS],
+        }
+    }
+
+    #[derive(Debug)]
+    struct NoContent;
+
+    impl CustomContent for NoContent {
+        fn prepare(
+            &self,
+            _: &dyn std::any::Any,
+            _: Size<crate::DevicePixels>,
+        ) -> anyhow::Result<Box<dyn std::any::Any>> {
+            anyhow::bail!("not prepared in scene order tests")
+        }
+    }
+
+    fn custom(bounds: Bounds<ScaledPixels>) -> CustomDraw {
+        CustomDraw {
+            order: 0,
+            bounds,
+            content_mask: ContentMask { bounds: viewport() },
+            corner_radii: Corners::default(),
+            opacity: 1.,
+            content: Arc::new(NoContent),
+            coverage: None,
+        }
+    }
+
+    /// A tessellated triangle without winding tiles (direct `Path::scale`).
+    fn stock_path(x: f32, y: f32, size: f32) -> Path<ScaledPixels> {
+        let mut path = Path::new(point(px(x), px(y)));
+        path.line_to(point(px(x + size), px(y)));
+        path.line_to(point(px(x), px(y + size)));
+        path.content_mask = ContentMask {
+            bounds: Bounds::new(point(px(0.), px(0.)), crate::size(px(100.), px(100.))),
+        };
+        path.scale(1.)
+    }
+
+    /// A filled rectangle painted the way `Window::paint_path` does, so it
+    /// carries winding tiles.
+    fn tiled_path(x: f32, y: f32, size: f32) -> Path<ScaledPixels> {
+        let mut builder = PathBuilder::fill();
+        builder.move_to(point(px(x), px(y)));
+        builder.line_to(point(px(x + size), px(y)));
+        builder.line_to(point(px(x + size), px(y + size)));
+        builder.line_to(point(px(x), px(y + size)));
+        builder.close();
+        let mut path = builder.build().unwrap();
+        path.content_mask = ContentMask {
+            bounds: Bounds::new(point(px(0.), px(0.)), crate::size(px(100.), px(100.))),
+        };
+        path.color = crate::black().into();
+        path.scale_for_stock_paint(1.)
+    }
+
+    fn labels(scene: &Scene) -> Vec<String> {
+        scene.batches().map(|batch| batch.label()).collect()
+    }
+
+    /// #583 pin: a backdrop fence outside any layer takes two consecutive
+    /// orders. Its own order follows everything painted before it, and every
+    /// later primitive inside its content mask (the fence) is ordered after
+    /// the second fence order, even when it overlaps nothing else.
+    #[test]
+    fn pin_583_backdrop_fence_outside_layer_orders() {
+        let mut scene = Scene::default();
+        scene.insert_primitive(quad(scaled(0., 0., 10., 10.)));
+        scene.insert_primitive(quad(scaled(50., 50., 10., 10.)));
+        scene.insert_primitive(Primitive::Backdrop(backdrop(scaled(20., 20., 10., 10.))));
+        // Overlaps a pre-fence quad and the fence.
+        scene.insert_primitive(quad(scaled(0., 0., 10., 10.)));
+        // Overlaps only the fence.
+        scene.insert_primitive(quad(scaled(80., 80., 5., 5.)));
+        // Outside the fence's content mask: not ordered after the fence.
+        let outside = scaled(200., 200., 10., 10.);
+        scene.insert_primitive(quad_with_mask(outside, outside));
+
+        assert_eq!(scene.backdrops.len(), 1);
+        // The fence took orders 2 (the barrier) and 3 (`after`); the first
+        // primitive after it gets 4, not 3.
+        assert_eq!(scene.backdrops[0].order, 2);
+        let orders: Vec<_> = scene.quads.iter().map(|quad| quad.order).collect();
+        assert_eq!(orders, [1, 1, 4, 4, 1]);
+
+        // An identical fence right after takes the next two orders.
+        scene.insert_primitive(Primitive::Backdrop(backdrop(scaled(20., 20., 10., 10.))));
+        assert_eq!(scene.backdrops[1].order, 5);
+        scene.insert_primitive(quad(scaled(90., 0., 5., 5.)));
+        assert_eq!(scene.quads.last().unwrap().order, 7);
+
+        scene.finish();
+        assert_eq!(
+            labels(&scene),
+            [
+                "quads (3)",
+                "backdrop (0)",
+                "quads (2)",
+                "backdrop (1)",
+                "quads (1)",
+            ]
+        );
+    }
+
+    /// #583 pin: layer-capture begin and end markers are fences too. Each
+    /// takes two consecutive orders and splits the quads into separate
+    /// batches around it.
+    #[test]
+    fn pin_583_layer_capture_fences_orders() {
+        let mut scene = Scene::default();
+        let capture = capture();
+        let mask = ContentMask { bounds: viewport() };
+        scene.insert_primitive(quad(scaled(0., 0., 10., 10.)));
+        scene.begin_layer_capture(capture.clone(), mask);
+        scene.insert_primitive(quad(scaled(10., 10., 10., 10.)));
+        scene.end_layer_capture(capture, mask);
+        scene.insert_primitive(quad(scaled(60., 60., 5., 5.)));
+
+        let boundaries: Vec<_> = scene
+            .layer_boundaries
+            .iter()
+            .map(|boundary| (boundary.order, boundary.begin))
+            .collect();
+        assert_eq!(boundaries, [(2, true), (5, false)]);
+        let orders: Vec<_> = scene.quads.iter().map(|quad| quad.order).collect();
+        assert_eq!(orders, [1, 4, 7]);
+
+        scene.finish();
+        assert_eq!(
+            labels(&scene),
+            [
+                "quads (1)",
+                "layer boundary (0)",
+                "quads (1)",
+                "layer boundary (1)",
+                "quads (1)",
+            ]
+        );
+    }
+
+    /// #583 pin: children of a pushed layer share the layer's order, nested
+    /// layers take a new order, children after a nested layer return to the
+    /// outer layer's order, and a fence inside nested layers advances the
+    /// order of every enclosing layer for the children that follow it.
+    #[test]
+    fn pin_583_nested_layers_share_orders_and_fence_advances_them() {
+        let mut scene = Scene::default();
+        scene.push_layer(scaled(0., 0., 50., 50.));
+        scene.insert_primitive(quad(scaled(0., 0., 10., 10.)));
+        scene.insert_primitive(quad(scaled(40., 40., 10., 10.)));
+        scene.push_layer(scaled(10., 10., 20., 20.));
+        scene.insert_primitive(quad(scaled(10., 10., 5., 5.)));
+        scene.pop_layer();
+        scene.insert_primitive(quad(scaled(0., 0., 5., 5.)));
+        scene.push_layer(scaled(20., 20., 10., 10.));
+        scene.insert_primitive(Primitive::Backdrop(backdrop(scaled(20., 20., 10., 10.))));
+        scene.insert_primitive(quad(scaled(20., 20., 5., 5.)));
+        scene.pop_layer();
+        scene.insert_primitive(quad(scaled(0., 0., 5., 5.)));
+        scene.pop_layer();
+        scene.insert_primitive(quad(scaled(0., 0., 10., 10.)));
+
+        // Layers: outer = 1, first nested = 2, second nested = 3.
+        // The fence inside the second nested layer takes 4 and 5; both open
+        // layers continue at 5; the top-level quad after them gets 6.
+        assert_eq!(scene.backdrops[0].order, 4);
+        let orders: Vec<_> = scene.quads.iter().map(|quad| quad.order).collect();
+        assert_eq!(orders, [1, 1, 2, 1, 5, 5, 6]);
+
+        scene.finish();
+        assert_eq!(labels(&scene), ["quads (4)", "backdrop (0)", "quads (3)"]);
+    }
+
+    /// #583 pin: outside layers, non-overlapping primitives share an order,
+    /// overlapping ones take the next order, shared edges do not count as
+    /// overlap, ordering uses the clipped bounds, and fully clipped
+    /// primitives are dropped.
+    #[test]
+    fn pin_583_overlap_decides_order() {
+        let mut scene = Scene::default();
+        scene.insert_primitive(quad(scaled(0., 0., 10., 10.)));
+        scene.insert_primitive(quad(scaled(20., 0., 10., 10.)));
+        // Shares an edge with the first quad.
+        scene.insert_primitive(quad(scaled(10., 0., 10., 10.)));
+        // Overlaps the first and third quads.
+        scene.insert_primitive(quad(scaled(5., 0., 10., 10.)));
+        // Overlaps the previous quad.
+        scene.insert_primitive(quad(scaled(5., 5., 2., 2.)));
+        // Its bounds overlap the first quad, but its clip keeps it clear.
+        scene.insert_primitive(quad_with_mask(
+            scaled(0., 0., 60., 60.),
+            scaled(40., 40., 20., 20.),
+        ));
+        // Fully clipped: not recorded at all.
+        scene.insert_primitive(quad_with_mask(
+            scaled(0., 0., 10., 10.),
+            scaled(50., 0., 10., 10.),
+        ));
+
+        let orders: Vec<_> = scene.quads.iter().map(|quad| quad.order).collect();
+        assert_eq!(orders, [1, 1, 1, 2, 3, 1]);
+        assert_eq!(scene.len(), 6);
+
+        scene.finish();
+        assert_eq!(labels(&scene), ["quads (6)"]);
+    }
+
+    /// #583 pin: golden batch sequence for a scene mixing quads, a stock
+    /// path, a tiled (winding) path, a shader draw, a custom draw, a backdrop
+    /// fence and a layer capture. Underlines, sprites and surfaces are not
+    /// covered here.
+    #[test]
+    fn pin_583_golden_batch_sequence() {
+        let mut scene = Scene::default();
+        let capture = capture();
+        let mask = ContentMask { bounds: viewport() };
+
+        scene.insert_primitive(quad(scaled(0., 0., 20., 20.)));
+        scene.insert_primitive(stock_path(30., 0., 20.));
+        scene.insert_primitive(quad(scaled(80., 0., 10., 10.)));
+        scene.insert_primitive(Primitive::Shader(shader(scaled(0., 0., 20., 20.))));
+        scene.insert_primitive(Primitive::Backdrop(backdrop(scaled(0., 0., 20., 20.))));
+        scene.insert_primitive(quad(scaled(0., 0., 20., 20.)));
+        let tiled = tiled_path(50., 50., 20.);
+        assert!(tiled.winding_tiles().is_some());
+        scene.insert_primitive(tiled);
+        scene.insert_primitive(Primitive::Custom(custom(scaled(0., 0., 20., 20.))));
+        scene.begin_layer_capture(capture.clone(), mask);
+        scene.insert_primitive(quad(scaled(10., 10., 10., 10.)));
+        scene.end_layer_capture(capture, mask);
+        scene.insert_primitive(quad(scaled(0., 0., 5., 5.)));
+
+        let quads: Vec<_> = scene.quads.iter().map(|quad| quad.order).collect();
+        assert_eq!(quads, [1, 1, 5, 9, 12]);
+        let paths: Vec<_> = scene.paths.iter().map(|path| path.order).collect();
+        assert_eq!(paths, [1, 5]);
+        assert_eq!(scene.shader_draws[0].order, 2);
+        assert_eq!(scene.backdrops[0].order, 3);
+        assert_eq!(scene.custom_draws[0].order, 6);
+        let boundaries: Vec<_> = scene
+            .layer_boundaries
+            .iter()
+            .map(|boundary| boundary.order)
+            .collect();
+        assert_eq!(boundaries, [7, 10]);
+
+        scene.finish();
+        assert_eq!(
+            labels(&scene),
+            [
+                "quads (2)",
+                "paths (1)",
+                "shaders (1)",
+                "backdrop (0)",
+                "quads (1)",
+                "paths (1)",
+                "custom (1)",
+                "layer boundary (0)",
+                "quads (1)",
+                "layer boundary (1)",
+                "quads (1)",
+            ]
+        );
+    }
+}

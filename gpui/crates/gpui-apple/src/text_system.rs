@@ -2375,4 +2375,168 @@ mod tests {
         assert_eq!(layout.len, 0);
         assert!(layout.runs.is_empty());
     }
+
+    const COLR_FONT: &[u8] = include_bytes!(
+        "../../../../extensions/crates/xgpui-parley/tests/fonts/test_glyphs-glyf_colr_1.ttf"
+    );
+    const COLR_FAMILY: &str = "COLRv1 Static Test Glyphs";
+
+    // The COLRv1 fixture has no 'm' glyph, so `load_family` refuses it as a
+    // primary family today. Reach it as a fallback of Roboto Flex instead and
+    // return the run font CoreText picked for its color glyphs.
+    fn colr_line(fonts: &AppleTextSystem, text: &str, size: gpui::Pixels) -> gpui::LineLayout {
+        fonts
+            .add_fonts(vec![std::borrow::Cow::Borrowed(COLR_FONT)])
+            .unwrap();
+        assert!(fonts.font_id(&font(COLR_FAMILY)).is_err());
+        let mut descriptor = font("Roboto Flex");
+        descriptor.fallbacks = Some(FontFallbacks::from_fonts(vec![COLR_FAMILY.into()]));
+        let primary = fonts.font_id(&descriptor).unwrap();
+        let layout = fonts.layout_line(
+            text,
+            size,
+            &[FontRun {
+                len: text.len(),
+                font_id: primary,
+            }],
+        );
+        for run in &layout.runs {
+            assert_ne!(run.font_id, primary);
+            let state = fonts.0.read();
+            assert_eq!(
+                state
+                    .postscript_names_by_font_id
+                    .get(&run.font_id)
+                    .map(String::as_str),
+                Some("COLRv1StaticTestGlyphs-Regular")
+            );
+        }
+        layout
+    }
+
+    fn tab_x_layout(fonts: &AppleTextSystem, font_id: FontId) -> gpui::LineLayout {
+        fonts.layout_line("\tX", px(16.), &[FontRun { len: 2, font_id }])
+    }
+
+    fn x_position(layout: &gpui::LineLayout) -> f32 {
+        let glyph = layout
+            .runs
+            .iter()
+            .flat_map(|run| run.glyphs.iter())
+            .find(|glyph| glyph.index == 1)
+            .expect("shaped X");
+        f32::from(glyph.position.x)
+    }
+
+    // Pins behaviour for the #583 port (A5): upstream 1.32.0 computes tab stops
+    // from `self.fonts[font_id.0]`, which would panic for PREVIEW_BIT ids. Laying
+    // out "\tX" must not panic for preview, frozen (static) and plain Roboto Flex,
+    // and X keeps today's CoreText default tab position. Measured at 16 px:
+    // preview 28.0, static 28.0, plain 28.0 (CoreText's default 28 pt tab
+    // interval, independent of the face; four spaces would be narrower).
+    // Package 05 ports upstream's four-space tabs and must change the 28.0
+    // deliberately; the no-panic checks for all three modes stay.
+    #[test]
+    fn tab_layout_keeps_x_position_for_preview_static_and_plain_variable_fonts() {
+        let fonts = flex_backend();
+        let plain = fonts.font_id(&font("Roboto Flex")).unwrap();
+        let mut descriptor = font("Roboto Flex");
+        descriptor.variations = static_axes(&[("wght", 700.), ("wdth", 75.)]);
+        let frozen = fonts.font_id(&descriptor).unwrap();
+        descriptor.variations = static_axes(&[("wght", 300.), ("slnt", -8.)]).into_preview();
+        let preview = fonts.font_id(&descriptor).unwrap();
+        assert!(fonts.is_preview_font(preview));
+        assert!(!fonts.is_preview_font(frozen));
+        assert!(fonts.0.read().frozen_variation_ids.contains(&frozen));
+
+        for (mode, id) in [("preview", preview), ("static", frozen), ("plain", plain)] {
+            let x = x_position(&tab_x_layout(&fonts, id));
+            assert!((x - 28.0).abs() < 0.01, "{mode}: X at {x}");
+        }
+        let preview_layout = tab_x_layout(&fonts, preview);
+        assert!(
+            preview_layout
+                .runs
+                .iter()
+                .all(|run| fonts.is_preview_font(run.font_id)),
+            "preview runs keep preview ids"
+        );
+    }
+
+    // Pins behaviour for the #583 port (A5): upstream 1.32.0 redefines `is_emoji`
+    // as "font has COLR/CBDT/sbix tables". Today it is true only for Apple Color
+    // Emoji by PostScript name, so Roboto Flex glyphs (preview, frozen, plain)
+    // and COLRv1 glyphs (reached as a fallback face) all shape with
+    // `is_emoji == false`.
+    #[test]
+    fn shaped_glyph_is_emoji_stays_false_for_variable_and_colr_fonts() {
+        let fonts = flex_backend();
+        let plain = fonts.font_id(&font("Roboto Flex")).unwrap();
+        let mut descriptor = font("Roboto Flex");
+        descriptor.variations = static_axes(&[("wght", 700.), ("wdth", 75.)]);
+        let frozen = fonts.font_id(&descriptor).unwrap();
+        descriptor.variations = static_axes(&[("wght", 300.), ("slnt", -8.)]).into_preview();
+        let preview = fonts.font_id(&descriptor).unwrap();
+        for id in [preview, frozen, plain] {
+            let layout = tab_x_layout(&fonts, id);
+            let glyphs: Vec<_> = layout.runs.iter().flat_map(|run| &run.glyphs).collect();
+            assert!(!glyphs.is_empty());
+            assert!(glyphs.iter().all(|glyph| !glyph.is_emoji), "{id:?}");
+        }
+
+        let layout = colr_line(&fonts, "\u{f0e01}\u{f0b00}\u{f0b06}", px(68.));
+        let colr_glyphs: Vec<_> = layout.runs.iter().flat_map(|run| &run.glyphs).collect();
+        assert_eq!(colr_glyphs.len(), 3);
+        assert!(colr_glyphs.iter().all(|glyph| !glyph.is_emoji));
+    }
+
+    // Pins behaviour for the #583 port (A6, decision D5): the native Apple
+    // rasterizer ignores `RenderGlyphParams.color_glyph`. A COLRv1 glyph drawn
+    // with a mint foreground and palette 1 comes back as the same single-channel
+    // alpha mask (1 byte per pixel, not RGBA) as with the default style, and the
+    // COLR family itself is rejected as a primary family (it has no 'm').
+    #[test]
+    fn colr_glyph_rasterizes_as_alpha_mask_ignoring_color_glyph_style() {
+        let fonts = flex_backend();
+        let layout = colr_line(&fonts, "\u{f0e01}", px(68.));
+        let colr = layout.runs[0].font_id;
+        let glyph = &layout.runs[0].glyphs[0];
+        assert!(!glyph.is_emoji);
+        let glyph_id = glyph.id;
+        assert_eq!(fonts.glyph_for_char(colr, '\u{f0e01}'), Some(glyph_id));
+        let mut params = gpui::RenderGlyphParams {
+            font_id: colr,
+            glyph_id,
+            font_size: px(68.),
+            scale_factor: 1.,
+            subpixel_variant: gpui::point(0, 0),
+            is_emoji: false,
+            color_glyph: gpui::ColorGlyphStyle {
+                palette: 1,
+                foreground: [0x68, 0xed, 0xbb, 0xff],
+            },
+            subpixel_rendering: false,
+            dilation: 0,
+        };
+        let bounds = fonts.glyph_raster_bounds(&params).unwrap();
+        let (size, mint) = fonts.rasterize_glyph(&params, bounds).unwrap();
+        // Measured at 68 px, scale 1: origin (9, -66), 50 x 50 device pixels.
+        assert_eq!(
+            bounds,
+            gpui::Bounds {
+                origin: gpui::point(gpui::DevicePixels(9), gpui::DevicePixels(-66)),
+                size: gpui::size(gpui::DevicePixels(50), gpui::DevicePixels(50)),
+            }
+        );
+        assert_eq!(size, bounds.size);
+        assert_eq!(mint.len(), size.width.0 as usize * size.height.0 as usize);
+        assert!(mint.iter().any(|&alpha| alpha != 0));
+
+        params.color_glyph = Default::default();
+        assert_eq!(fonts.glyph_raster_bounds(&params).unwrap(), bounds);
+        assert_eq!(
+            fonts.rasterize_glyph(&params, bounds).unwrap(),
+            (size, mint)
+        );
+    }
 }

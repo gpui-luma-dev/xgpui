@@ -1954,6 +1954,45 @@ mod synthetic_mouse_move_tests {
     }
 }
 
+#[cfg(test)]
+mod window_message_tests {
+    use super::*;
+
+    /// Pins behaviour for the #583 port (GPUI 1.32.0): every private
+    /// `WM_GPUI_*` message that the window procedure (`handle_msg` above)
+    /// matches must have its own value. A `match` with two equal constants
+    /// only warns about an unreachable arm, so a collision would silently
+    /// route one message to the other's handler. Upstream 1.32.0 adds
+    /// `WM_GPUI_PRESENTABILITY_CHANGED = WM_USER + 11`, which is already
+    /// xgpui's `WM_GPUI_REFRESH_SYSTEM_CURSOR`; add new window messages here.
+    ///
+    /// Messages posted only to the platform's message-only window
+    /// (`WM_GPUI_CLOSE_ONE_WINDOW`, `WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD`,
+    /// `WM_GPUI_DOCK_MENU_ACTION`, `WM_GPUI_KEYBOARD_LAYOUT_CHANGED`,
+    /// `WM_GPUI_DISPLAYS_CHANGED` and platform.rs's private
+    /// `WM_GPUI_DESKTOP_PREFERENCES_CHANGED`) go to a different HWND and
+    /// procedure, so they are left out here: platform.rs pins its own set.
+    #[test]
+    fn window_procedure_gpui_messages_are_distinct() {
+        let messages = [
+            ("WM_GPUI_CURSOR_STYLE_CHANGED", WM_GPUI_CURSOR_STYLE_CHANGED),
+            ("WM_GPUI_FORCE_UPDATE_WINDOW", WM_GPUI_FORCE_UPDATE_WINDOW),
+            ("WM_GPUI_GPU_DEVICE_LOST", WM_GPUI_GPU_DEVICE_LOST),
+            ("WM_GPUI_GPU_DEVICE_FAILED", WM_GPUI_GPU_DEVICE_FAILED),
+            (
+                "WM_GPUI_REFRESH_SYSTEM_CURSOR",
+                WM_GPUI_REFRESH_SYSTEM_CURSOR,
+            ),
+        ];
+        for (index, (name, value)) in messages.iter().enumerate() {
+            assert!(*value >= WM_USER, "{name} must be a WM_USER message");
+            for (other_name, other_value) in &messages[index + 1..] {
+                assert_ne!(value, other_value, "{name} collides with {other_name}");
+            }
+        }
+    }
+}
+
 fn current_pressed_button() -> Option<MouseButton> {
     if is_virtual_key_pressed(VK_LBUTTON) {
         Some(MouseButton::Left)

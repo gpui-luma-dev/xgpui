@@ -1441,9 +1441,10 @@ mod tests {
 
     mod provider {
         use crate::{
-            self as gpui, App, AvailableSpace, Bounds, ParentElement as _, Pixels, Point,
-            ProvidedTextLayout, Size, Styled as _, StyledText, TestAppContext, TextLayoutProvider,
-            TextLayoutRequest, TextOverflow, Window, div, point, px, size,
+            self as gpui, App, AppContext as _, AvailableSpace, Bounds, Context, IntoElement,
+            ParentElement as _, Pixels, Point, ProvidedTextLayout, Render, Size, Styled as _,
+            StyledText, TestAppContext, TextLayoutProvider, TextLayoutRequest, TextOverflow,
+            Window, div, point, px, size,
         };
         use std::{
             cell::{Cell, RefCell},
@@ -1596,6 +1597,149 @@ mod tests {
             assert!(fake.request.borrow().is_none(), "provider no longer asked");
             assert_eq!(layout.line_layouts().len(), 1);
             assert_eq!(layout.text(), "hello");
+        }
+
+        /// Lays every character out like [`Fake`], but puts index 0 at the
+        /// right edge while `rtl` is set, as a base-direction policy would.
+        /// `rtl` is provider-side state that the request doesn't carry.
+        #[derive(Default)]
+        struct Directional {
+            rtl: Cell<bool>,
+        }
+
+        struct DirectionalLayout {
+            len: usize,
+            rtl: bool,
+        }
+
+        impl TextLayoutProvider for Directional {
+            fn measure(
+                &self,
+                request: &TextLayoutRequest,
+                _: Size<Option<Pixels>>,
+                _: Size<AvailableSpace>,
+                _: &mut Window,
+                _: &mut App,
+            ) -> Option<Box<dyn ProvidedTextLayout>> {
+                Some(Box::new(DirectionalLayout {
+                    len: request.text.len(),
+                    rtl: self.rtl.get(),
+                }))
+            }
+        }
+
+        impl ProvidedTextLayout for DirectionalLayout {
+            fn size(&self) -> Size<Pixels> {
+                size(px(self.len as f32 * ADVANCE), px(HEIGHT))
+            }
+            fn prepaint(&mut self, _: Bounds<Pixels>, _: &mut Window, _: &mut App) {}
+            fn paint_background(
+                &self,
+                _: Point<Pixels>,
+                _: &mut Window,
+                _: &mut App,
+            ) -> anyhow::Result<()> {
+                Ok(())
+            }
+            fn paint_foreground(
+                &self,
+                _: Point<Pixels>,
+                _: &mut Window,
+                _: &mut App,
+            ) -> anyhow::Result<()> {
+                Ok(())
+            }
+            fn index_for_position(&self, _: Point<Pixels>) -> Result<usize, usize> {
+                Err(0)
+            }
+            fn position_for_index(&self, index: usize) -> Option<Point<Pixels>> {
+                let index = index.min(self.len);
+                let column = if self.rtl { self.len - index } else { index };
+                Some(point(px(column as f32 * ADVANCE), px(0.)))
+            }
+            fn wrapped_text(&self) -> String {
+                if self.rtl { "rtl" } else { "ltr" }.into()
+            }
+        }
+
+        /// Renders the same `StyledText` text and style every frame and
+        /// publishes that frame's layout.
+        struct SameText {
+            layout: Rc<RefCell<Option<super::TextLayout>>>,
+        }
+
+        impl Render for SameText {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let text = StyledText::new("hello");
+                self.layout.replace(Some(text.layout().clone()));
+                div().flex().items_start().text_size(px(16.)).child(text)
+            }
+        }
+
+        /// Pins behaviour for the #583 port (upstream keyed measured-layout
+        /// reuse, whose key omits the provider): in ONE window, with the same
+        /// text and style every frame, installing, changing, clearing and
+        /// reinstalling the provider each take effect on the next frame, and
+        /// a layout clone held across frames neither panics nor leaks into
+        /// later frames.
+        #[gpui::test]
+        fn provider_changes_apply_to_the_same_text_in_one_window(cx: &mut TestAppContext) {
+            let current = Rc::new(RefCell::new(None));
+            let window = cx.add_window({
+                let layout = current.clone();
+                move |_, _| SameText { layout }
+            });
+            let draw = |cx: &mut TestAppContext| -> super::TextLayout {
+                cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+                    .unwrap();
+                current.borrow().clone().expect("rendered")
+            };
+            let assert_provided = |layout: &super::TextLayout, rtl: bool, frame: &str| {
+                assert!(layout.line_layouts().is_empty(), "{frame}: provided");
+                let expected = if rtl { "rtl" } else { "ltr" };
+                assert_eq!(layout.wrapped_text(), expected, "{frame}");
+                let bounds = layout.bounds();
+                assert_eq!(bounds.size, size(px(50.), px(HEIGHT)), "{frame}");
+                let start = layout.position_for_index(0).unwrap();
+                let edge = if rtl { bounds.right() } else { bounds.left() };
+                assert_eq!(start, point(edge, bounds.top()), "{frame}");
+            };
+            let assert_flat = |layout: &super::TextLayout, frame: &str| {
+                assert_eq!(layout.line_layouts().len(), 1, "{frame}: flat lines");
+                assert_eq!(layout.wrapped_text(), "hello", "{frame}");
+                assert_eq!(layout.text(), "hello", "{frame}");
+                let bounds = layout.bounds();
+                assert_eq!(layout.position_for_index(0), Some(bounds.origin), "{frame}");
+            };
+
+            assert_flat(&draw(cx), "no provider");
+
+            let provider = Rc::new(Directional::default());
+            cx.update(|cx| cx.set_text_layout_provider(provider.clone()));
+            let held = draw(cx);
+            assert_provided(&held, false, "installed");
+
+            // Provider-side state changes; text, style and provider don't.
+            provider.rtl.set(true);
+            assert_provided(&draw(cx), true, "direction toggled");
+
+            cx.update(|cx| cx.clear_text_layout_provider());
+            assert_flat(&draw(cx), "cleared");
+
+            cx.update(|cx| cx.set_text_layout_provider(provider.clone()));
+            assert_provided(&draw(cx), true, "reinstalled");
+
+            provider.rtl.set(false);
+            assert_provided(&draw(cx), false, "direction toggled back");
+
+            provider.rtl.set(true);
+            assert_provided(&draw(cx), true, "toggled while a clone is held");
+
+            // Each render builds a fresh StyledText, so the held clone keeps
+            // answering with the layout of the frame it came from.
+            assert_provided(&held, false, "held clone");
+            assert_eq!(held.text(), "hello");
+            assert_eq!(held.len(), 5);
         }
     }
 }

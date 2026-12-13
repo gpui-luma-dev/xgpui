@@ -10094,6 +10094,128 @@ mod tests {
         assert!(callback_ran.get());
     }
 
+    /// A leaf whose measure closure owns `payload`.
+    struct MeasuredLeaf {
+        payload: Option<Rc<()>>,
+        measured: Rc<Cell<usize>>,
+    }
+
+    impl crate::Element for MeasuredLeaf {
+        type RequestLayoutState = ();
+        type PrepaintState = ();
+
+        fn id(&self) -> Option<crate::ElementId> {
+            None
+        }
+
+        fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+            None
+        }
+
+        fn request_layout(
+            &mut self,
+            _: Option<&crate::GlobalElementId>,
+            _: Option<&crate::InspectorElementId>,
+            window: &mut Window,
+            _: &mut crate::App,
+        ) -> (crate::LayoutId, ()) {
+            let payload = self.payload.take().expect("laid out once");
+            let measured = self.measured.clone();
+            let layout_id =
+                window.request_measured_layout(crate::Style::default(), move |_, _, _, _| {
+                    let _keep = &payload;
+                    measured.set(measured.get() + 1);
+                    size(px(10.), px(10.))
+                });
+            (layout_id, ())
+        }
+
+        fn prepaint(
+            &mut self,
+            _: Option<&crate::GlobalElementId>,
+            _: Option<&crate::InspectorElementId>,
+            _: Bounds<Pixels>,
+            _: &mut (),
+            _: &mut Window,
+            _: &mut crate::App,
+        ) {
+        }
+
+        fn paint(
+            &mut self,
+            _: Option<&crate::GlobalElementId>,
+            _: Option<&crate::InspectorElementId>,
+            _: Bounds<Pixels>,
+            _: &mut (),
+            _: &mut (),
+            _: &mut Window,
+            _: &mut crate::App,
+        ) {
+        }
+    }
+
+    /// Renders a [`MeasuredLeaf`] for the next frame only, then renders
+    /// without it.
+    struct MeasuredLeafView {
+        payload: Option<Rc<()>>,
+        measured: Rc<Cell<usize>>,
+    }
+
+    impl Render for MeasuredLeafView {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .flex()
+                .children(self.payload.take().map(|payload| MeasuredLeaf {
+                    payload: Some(payload),
+                    measured: self.measured.clone(),
+                }))
+        }
+    }
+
+    /// Pins behaviour for the #583 port: values captured by a
+    /// `request_measured_layout` closure are released at the end of the
+    /// frame that laid the element out, because the layout engine is
+    /// cleared when each frame finishes. Upstream 1.32.0 keeps layout nodes
+    /// and measure closures until the next frame's request, so captures
+    /// would live through one more draw (2 here). #583 package 04 must
+    /// decide consciously whether that longer lifetime is acceptable before
+    /// changing this number.
+    #[gpui::test]
+    fn measure_closure_captures_are_released_after_one_draw(cx: &mut TestAppContext) {
+        let measured = Rc::new(Cell::new(0));
+        let window = cx.add_window({
+            let measured = measured.clone();
+            move |_, _| MeasuredLeafView {
+                payload: None,
+                measured,
+            }
+        });
+
+        let payload = Rc::new(());
+        let weak = Rc::downgrade(&payload);
+        window
+            .update(cx, |view, _, _| view.payload = Some(payload))
+            .unwrap();
+        assert!(
+            weak.upgrade().is_some(),
+            "no draw has taken the payload yet"
+        );
+
+        // Draw 1 lays the leaf out; later draws render without it.
+        let mut draws = 0;
+        while weak.upgrade().is_some() {
+            assert!(draws < 5, "measure closure capture was never released");
+            cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap();
+            draws += 1;
+        }
+        assert!(measured.get() > 0, "the measure closure ran");
+        assert_eq!(
+            draws, 1,
+            "draws until a measure closure's captures are released"
+        );
+    }
+
     struct RootView {
         explicit_size: bool,
         child_bounds: Rc<Cell<Bounds<Pixels>>>,
