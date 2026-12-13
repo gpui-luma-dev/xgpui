@@ -1,4 +1,6 @@
-//! Real macOS window probe for #284 package 06: CAMetalDisplayLink delivery.
+//! Real macOS window probe for display-link frame delivery: #284 package 06
+//! added it for `CAMetalDisplayLink`; since #583 (D3) macOS 14+ windows are
+//! paced by their view's `CADisplayLink` and draw through `nextDrawable`.
 //!
 //! - An animating window must render at 45 fps or more (the old `nextDrawable`
 //!   stall capped animation at 30 fps).
@@ -16,6 +18,17 @@
 //!   `WindowColorMode::WideGamutSdr` (skipped when the mode is refused).
 //! - A native key down posted through AppKit presents a frame within about one
 //!   refresh interval.
+//!
+//! #583 package 07 (the `CADisplayLink` port) adds:
+//!
+//! - No main-thread stall while animating: the longest gap between rendered
+//!   frames stays under 250 ms (a starved `nextDrawable` now times out after
+//!   about a second instead of blocking forever).
+//! - Pacing follows the display: at least 75% of the reported refresh rate
+//!   (90 fps on a 120 Hz display), not every other vsync.
+//! - The window's frame source (`App::debug_state`) is a `CADisplayLink` on
+//!   macOS 14+, pauses when idle, is inactive while ordered out, and the
+//!   first frame after `orderFront` arrives within 500 ms.
 //!
 //! Frame limits are disabled so CI focus or power state can't throttle it.
 //! Exit codes: 0 passed, 1 failed, 2 inconclusive because macOS did not present
@@ -314,6 +327,44 @@ fn main() {
                     .unwrap_or_else(|e| fail(format!("window gone: {e:#}")));
             };
 
+            // The window's frame source from `App::debug_state` (diagnostic
+            // layout; this probe pins it for the #583 port).
+            let window_id = window.window_id().as_u64();
+            let frame_source = move |cx: &mut AsyncApp| -> serde_json::Value {
+                let state = cx.update(|cx| cx.debug_state());
+                state["windows"]
+                    .as_array()
+                    .and_then(|windows| windows.iter().find(|w| w["id"] == window_id))
+                    .map(|w| w["platform"]["frame_source"].clone())
+                    .unwrap_or(serde_json::Value::Null)
+            };
+            let macos_14 = {
+                let source = frame_source(cx);
+                match source["kind"].as_str() {
+                    Some("CADisplayLink") => true,
+                    Some("CVDisplayLink") => false,
+                    _ => fail(format!("unexpected frame source {source}")),
+                }
+            };
+            summary.push(format!(
+                "frame source {}",
+                if macos_14 { "CADisplayLink" } else { "CVDisplayLink" }
+            ));
+            let display_rate = window
+                .update(cx, |_, window, cx| window.refresh_interval(cx))
+                .ok()
+                .flatten()
+                .map(|interval| 1.0 / interval.as_secs_f64());
+            let max_gap_since = |since: Instant| {
+                let frames = frames.borrow();
+                let recent: Vec<_> = frames.iter().filter(|t| **t >= since).collect();
+                recent
+                    .windows(2)
+                    .map(|pair| pair[1].duration_since(*pair[0]))
+                    .max()
+                    .unwrap_or_default()
+            };
+
             // 1. Animate: warm up, then measure two seconds, sampling visibility.
             //    `label` names the check in failures.
             macro_rules! measure_animation {
@@ -352,6 +403,25 @@ fn main() {
                             $label
                         ));
                     }
+                    // #583 package 07: a drawable stall now times out after
+                    // about a second on the main thread instead of blocking.
+                    let max_gap = max_gap_since(start);
+                    if max_gap > Duration::from_millis(250) {
+                        fail(format!(
+                            "{}: the main thread stalled for {:.0} ms between animation frames (nextDrawable timeout?); frame source {}",
+                            $label,
+                            max_gap.as_secs_f64() * 1000.0,
+                            frame_source(cx)
+                        ));
+                    }
+                    if let Some(rate) = display_rate
+                        && fps < rate * 0.75
+                    {
+                        fail(format!(
+                            "{}: animation ran at {fps:.1} fps on a {rate:.0} Hz display; expected at least 75% of the display rate",
+                            $label
+                        ));
+                    }
                     fps
                 }};
             }
@@ -365,6 +435,16 @@ fn main() {
                     let idle = count_since(idle_start);
                     if idle > 2 {
                         fail(format!("{}: idle window kept rendering: {idle} frames in 1.5 s", $label));
+                    }
+                    // The view link pauses after an idle tick but stays active.
+                    if macos_14 {
+                        let source = frame_source(cx);
+                        if source["paused"] != true || source["active"] != true {
+                            fail(format!(
+                                "{}: an idle visible window's CADisplayLink should be active and paused: {source}",
+                                $label
+                            ));
+                        }
                     }
                     idle
                 }};
@@ -526,12 +606,36 @@ fn main() {
                 let hidden_at = Instant::now();
                 sleep(500).await;
                 let while_hidden = count_since(hidden_at);
+                if macos_14 {
+                    let source = frame_source(cx);
+                    if source["active"] != false || source["paused"] != true {
+                        fail(format!(
+                            "orderOut: an ordered-out window's CADisplayLink should be stopped: {source}"
+                        ));
+                    }
+                }
+                let ordered_in_at = Instant::now();
                 make_key_and_order_front(ns);
                 cx.update(|cx| cx.activate(true));
+                let mut waited = 0;
+                while count_since(ordered_in_at) == 0 {
+                    if waited >= 500 {
+                        if !visible(cx) {
+                            inconclusive("orderFront: the window was not visible again within 500 ms".into());
+                        }
+                        fail(format!(
+                            "orderFront: no frame within 500 ms of ordering the animating window back in; frame source {}",
+                            frame_source(cx)
+                        ));
+                    }
+                    sleep(10).await;
+                    waited += 10;
+                }
+                let first_frame_ms = waited;
                 let fps = measure_animation!("after orderOut/orderFront");
                 let idle = measure_idle!("after orderOut/orderFront");
                 summary.push(format!(
-                    "resumed at {fps:.1} fps after orderOut ({while_hidden} frames in 500 ms while ordered out), {idle} frames idle"
+                    "resumed at {fps:.1} fps after orderOut (first frame within {first_frame_ms} ms; {while_hidden} frames in 500 ms while ordered out), {idle} frames idle"
                 ));
             }
 

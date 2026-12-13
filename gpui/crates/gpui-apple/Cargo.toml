@@ -65,7 +65,7 @@ objc2-core-text = { version = "0.3.2", default-features = false, features = ["CT
 objc2-core-video = { version = "=0.3.2", default-features = false, features = ["CVBase", "CVBuffer", "CVImageBuffer", "CVMetalTexture", "CVMetalTextureCache", "CVPixelBuffer", "CVReturn", "objc2", "objc2-metal"] }
 objc2-metal = "0.3"
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSArray", "NSAttributedString", "NSBundle", "NSCoder", "NSData", "NSDate", "NSDictionary", "NSEnumerator", "NSError", "NSGeometry", "NSNotification", "NSNull", "NSObjCRuntime", "NSObject", "NSOperation", "NSProcessInfo", "NSRange", "NSRunLoop", "NSSet", "NSString", "NSThread", "NSURL", "NSValue", "block2", "objc2-core-foundation", "std"] }
-objc2-quartz-core = "=0.3.2"
+objc2-quartz-core = { version = "=0.3.2", features = ["CADisplayLink"] }
 objc2-security = { version = "0.3.2", default-features = false, features = ["SecBase", "SecItem", "std"] }
 parking_lot = { version = "0.12.1" }
 pathfinder_geometry = { version = "0.5", optional = true }
