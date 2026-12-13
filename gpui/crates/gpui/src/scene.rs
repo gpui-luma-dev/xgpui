@@ -2252,6 +2252,40 @@ mod draw_order_tests {
     /// orders. Its own order follows everything painted before it, and every
     /// later primitive inside its content mask (the fence) is ordered after
     /// the second fence order, even when it overlaps nothing else.
+    /// An inset shadow paints its element's box around the hole in `bounds`,
+    /// so the scene must cull it by the element's box. Before #583 package 04
+    /// (decision L5) an inset shadow whose hole fell outside the content mask
+    /// was dropped although its ring was still visible.
+    #[test]
+    fn inset_shadow_is_culled_by_its_element_box_not_its_hole() {
+        fn shadow(inset: u32) -> Shadow {
+            let element = scaled(10., 10., 50., 50.);
+            Shadow {
+                order: 0,
+                blur_radius: ScaledPixels(4.),
+                // Offset so far that the hole lies outside the element.
+                bounds: scaled(70., 70., 50., 50.),
+                corner_radii: Corners::default(),
+                content_mask: ContentMask { bounds: element },
+                color: Hsla::default(),
+                element_bounds: element,
+                element_corner_radii: Corners::default(),
+                inset,
+                pad: 0,
+            }
+        }
+
+        let mut scene = Scene::default();
+        scene.insert_primitive(shadow(1));
+        assert_eq!(scene.shadows.len(), 1);
+        assert_eq!(scene.shadows[0].order, 1);
+
+        // A drop shadow with the same bounds paints only outside its element,
+        // here entirely outside the mask, so it is still culled.
+        scene.insert_primitive(shadow(0));
+        assert_eq!(scene.shadows.len(), 1);
+    }
+
     #[test]
     fn pin_583_backdrop_fence_outside_layer_orders() {
         let mut scene = Scene::default();
