@@ -6,7 +6,7 @@ gpui-unofficial is xgpui's upstream. `main` contains xgpui's maintained code. Sy
 
 ## Review a release
 
-Imports run locally on an issue epic, as [#406](https://github.com/gpui-luma-dev/xgpui/issues/406) did for 1.29.3. Build the tool, then compare a release with xgpui's current tree:
+Imports run locally on an issue epic, as [#583](https://github.com/gpui-luma-dev/xgpui/issues/583) did for 1.32.0. Build the tool, then compare a release with xgpui's current tree:
 
 ```sh
 cargo build --locked --release --manifest-path tools/release-sync/Cargo.toml --target-dir target/release-sync
@@ -119,6 +119,6 @@ This checks local framework sources, pinned registry helpers, and accidental pul
 
 ## Downstream release identities
 
-`scripts/release-packages.json` defines downstream package identities and individual version overrides for ten framework/backend crates and seven extensions. Normalization applies those versions while keeping directory names, library names and dependency aliases stable. The helper package version follows the captured `release/1.29.3` provenance independently. `upstream.json` records both sets.
+`scripts/release-packages.json` defines downstream package identities and individual version overrides for ten framework/backend crates and ten extensions. Normalization applies those versions while keeping directory names, library names and dependency aliases stable. The helper package version follows the captured `release/1.32.0` provenance independently. `upstream.json` records both sets.
 
-For example, the local `gpui` crate is packaged as `xgpui`; applications retain `use gpui::*` through a Cargo alias. Internal dependencies use exact requirements from the release map. Supporting packages retain their upstream identities and `=1.29.3` requirements. The selected downstream family uses core 4.0.0, Apple 5.0.0 and macOS 5.0.0, with matching pins. Interactive iOS simulator/device validation remains pending.
+For example, the local `gpui` crate is packaged as `xgpui`; applications retain `use gpui::*` through a Cargo alias. Internal dependencies use exact requirements from the release map. Supporting packages retain their upstream identities and `=1.32.0` requirements. The selected downstream versions and matching pins are the ones in `scripts/release-packages.json`. Interactive iOS simulator/device validation remains pending.
