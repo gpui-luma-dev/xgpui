@@ -5,8 +5,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, Hsla, Pixels,
-    Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point,
+    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, HitboxId, Hsla,
+    NativeViewId, Pixels, Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point,
 };
 use std::{
     fmt::Debug,
@@ -83,15 +83,21 @@ impl From<bool> for PaddedBool32 {
 #[derive(Default)]
 #[expect(missing_docs)]
 pub struct Scene {
-    pub(crate) preview_pages: collections::FxHashMap<AtlasTextureId, Arc<()>>,
+    pub(crate) preview_pages: gpui_util::collections::FxHashMap<AtlasTextureId, Arc<()>>,
     pub(crate) deferred_preview: bool,
     pub(crate) retry_preview_upload: bool,
-    pub(crate) blocked_preview_pages: collections::FxHashSet<AtlasTextureId>,
+    pub(crate) blocked_preview_pages: gpui_util::collections::FxHashSet<AtlasTextureId>,
     pub(crate) paint_operations: Vec<PaintOperation>,
-    primitive_bounds: BoundsTree<ScaledPixels>,
+    /// Kind-free by design (#583 decision D2): insert only with
+    /// `BoundsTree::insert_kind_free`, so fences keep consecutive orders.
+    primitive_bounds: BoundsTree,
     layer_stack: Vec<DrawOrder>,
+    /// The bounds of each layer in `layer_stack`. A native view in a layer
+    /// fences them all, so what the layer paints after the view stays above
+    /// what is painted over the layer later.
+    layer_bounds_stack: Vec<Bounds<ScaledPixels>>,
     sort_keys: Vec<(u64, usize)>,
-    sprite_animations: collections::FxHashMap<u64, SpriteAnimation>,
+    sprite_animations: gpui_util::collections::FxHashMap<u64, SpriteAnimation>,
     pub shadows: Vec<Shadow>,
     pub quads: Vec<Quad>,
     pub paths: Vec<Path<ScaledPixels>>,
@@ -107,6 +113,8 @@ pub struct Scene {
     pub backdrops: Vec<crate::BackdropDraw>,
     /// Ordered begin/end markers for captured subtrees.
     pub layer_boundaries: Vec<crate::LayerBoundary>,
+    /// Where platform views show through the scene, in draw order.
+    pub native_views: Vec<PaintNativeView>,
 }
 
 #[expect(missing_docs)]
@@ -120,6 +128,7 @@ impl Scene {
         self.sprite_animations.clear();
         self.primitive_bounds.clear();
         self.layer_stack.clear();
+        self.layer_bounds_stack.clear();
         self.paths.clear();
         self.shadows.clear();
         self.quads.clear();
@@ -132,6 +141,7 @@ impl Scene {
         self.shader_draws.clear();
         self.backdrops.clear();
         self.layer_boundaries.clear();
+        self.native_views.clear();
     }
 
     pub fn len(&self) -> usize {
@@ -139,14 +149,16 @@ impl Scene {
     }
 
     pub fn push_layer(&mut self, bounds: Bounds<ScaledPixels>) {
-        let order = self.primitive_bounds.insert(bounds);
+        let order = self.primitive_bounds.insert_kind_free(bounds);
         self.layer_stack.push(order);
+        self.layer_bounds_stack.push(bounds);
         self.paint_operations
             .push(PaintOperation::StartLayer(bounds));
     }
 
     pub fn pop_layer(&mut self) {
         self.layer_stack.pop();
+        self.layer_bounds_stack.pop();
         self.paint_operations.push(PaintOperation::EndLayer);
     }
 
@@ -174,21 +186,37 @@ impl Scene {
         }
 
         // A backdrop is a global pass barrier, including inside a native layer
-        // whose children would otherwise share a draw order.
+        // whose children would otherwise share a draw order. Inserting the
+        // fence twice gives two consecutive orders, because the scene's tree
+        // never shares an order between intersecting bounds.
         let order = if matches!(
             primitive,
             Primitive::Backdrop(_) | Primitive::LayerBoundary(_)
         ) {
             let fence = primitive.content_mask().bounds;
-            let order = self.primitive_bounds.insert(fence);
-            let after = self.primitive_bounds.insert(fence);
+            let order = self.primitive_bounds.insert_kind_free(fence);
+            let after = self.primitive_bounds.insert_kind_free(fence);
+            self.layer_stack.fill(after);
+            order
+        } else if matches!(primitive, Primitive::NativeView(_)) && !self.layer_stack.is_empty() {
+            // A native view erases what was drawn before it within its bounds,
+            // so what its layers paint after it must be drawn after it, not
+            // with the layers' shared order. The fence covers the layers too:
+            // their later primitives take the order after the view, which is
+            // what overlapping primitives painted after the layers must exceed.
+            let fence = self
+                .layer_bounds_stack
+                .iter()
+                .fold(clipped_bounds, |fence, layer| fence.union(layer));
+            let order = self.primitive_bounds.insert_kind_free(fence);
+            let after = self.primitive_bounds.insert_kind_free(fence);
             self.layer_stack.fill(after);
             order
         } else {
             self.layer_stack
                 .last()
                 .copied()
-                .unwrap_or_else(|| self.primitive_bounds.insert(clipped_bounds))
+                .unwrap_or_else(|| self.primitive_bounds.insert_kind_free(clipped_bounds))
         };
         match &mut primitive {
             Primitive::LayerBoundary(draw) => {
@@ -239,6 +267,10 @@ impl Scene {
             Primitive::Surface(surface) => {
                 surface.order = order;
                 self.surfaces.push(surface.clone());
+            }
+            Primitive::NativeView(native_view) => {
+                native_view.order = order;
+                self.native_views.push(*native_view);
             }
         }
         self.paint_operations
@@ -437,6 +469,12 @@ impl Scene {
                     !matches!(primitive, Primitive::SubpixelSprite(_)),
                     "captured text requires grayscale glyph coverage"
                 );
+                // A platform view is composited by the window system beneath
+                // the rendered content, so it can't be captured into a texture.
+                ensure!(
+                    !matches!(primitive, Primitive::NativeView(_)),
+                    "native views inside captured groups are not supported"
+                );
             }
             for (_, slot) in &stack {
                 let plan = &mut plans[*slot];
@@ -512,6 +550,7 @@ impl Scene {
                     Primitive::Shader(p) => p.order,
                     Primitive::Backdrop(p) => p.order,
                     Primitive::LayerBoundary(p) => p.order,
+                    Primitive::NativeView(p) => p.order,
                 };
                 revision.push((self.visual_revision(*identity), order));
             } else {
@@ -570,6 +609,37 @@ impl Scene {
         self.shader_draws.sort_by_key(|draw| draw.order);
         self.backdrops.sort_by_key(|draw| draw.order);
         self.layer_boundaries.sort_by_key(|draw| draw.order);
+        self.native_views
+            .sort_by_key(|native_view| native_view.order);
+        self.keep_first_painted_native_views();
+    }
+
+    /// Drops every occurrence of a native view but the one painted first,
+    /// because a platform view can only be in one place.
+    ///
+    /// That is the occurrence whose hitbox takes the view's mouse input. It
+    /// isn't always the first in the drawing order, which depends on what each
+    /// occurrence overlaps.
+    fn keep_first_painted_native_views(&mut self) {
+        let native_views = &self.native_views;
+        let is_repeated = native_views.iter().enumerate().any(|(index, native_view)| {
+            native_views[..index]
+                .iter()
+                .any(|earlier| earlier.id == native_view.id)
+        });
+        if !is_repeated {
+            return;
+        }
+        let mut first_painted: Vec<(NativeViewId, HitboxId)> = Vec::new();
+        for operation in &self.paint_operations {
+            if let PaintOperation::Primitive(Primitive::NativeView(native_view), _) = operation
+                && !first_painted.iter().any(|(id, _)| *id == native_view.id)
+            {
+                first_painted.push((native_view.id, native_view.hitbox_id));
+            }
+        }
+        self.native_views
+            .retain(|native_view| first_painted.contains(&(native_view.id, native_view.hitbox_id)));
     }
 
     #[cfg_attr(
@@ -605,6 +675,8 @@ impl Scene {
             custom_iter: self.custom_draws.iter().peekable(),
             surfaces_start: 0,
             surfaces_iter: self.surfaces.iter().peekable(),
+            native_views_start: 0,
+            native_views_iter: self.native_views.iter().peekable(),
         }
     }
 }
@@ -674,6 +746,7 @@ pub(crate) enum PrimitiveKind {
     SubpixelSprite,
     PolychromeSprite,
     Surface,
+    NativeView,
     Custom,
     Shader,
     Backdrop,
@@ -697,6 +770,7 @@ pub enum Primitive {
     SubpixelSprite(SubpixelSprite),
     PolychromeSprite(PolychromeSprite),
     Surface(PaintSurface),
+    NativeView(PaintNativeView),
     Custom(CustomDraw),
     Shader(ShaderDraw),
     Backdrop(crate::BackdropDraw),
@@ -707,6 +781,8 @@ pub enum Primitive {
 impl Primitive {
     pub fn bounds(&self) -> &Bounds<ScaledPixels> {
         match self {
+            // An inset shadow paints its element's box around the hole in `bounds`.
+            Primitive::Shadow(shadow) if shadow.inset != 0 => &shadow.element_bounds,
             Primitive::Shadow(shadow) => &shadow.bounds,
             Primitive::Quad(quad) => &quad.bounds,
             Primitive::Path(path) => &path.bounds,
@@ -715,6 +791,7 @@ impl Primitive {
             Primitive::SubpixelSprite(sprite) => &sprite.bounds,
             Primitive::PolychromeSprite(sprite) => &sprite.bounds,
             Primitive::Surface(surface) => &surface.bounds,
+            Primitive::NativeView(native_view) => &native_view.bounds,
             Primitive::Custom(draw) => &draw.bounds,
             Primitive::Shader(draw) => &draw.bounds,
             Primitive::Backdrop(draw) => &draw.bounds,
@@ -732,6 +809,7 @@ impl Primitive {
             Primitive::SubpixelSprite(sprite) => &sprite.content_mask,
             Primitive::PolychromeSprite(sprite) => &sprite.content_mask,
             Primitive::Surface(surface) => &surface.content_mask,
+            Primitive::NativeView(native_view) => &native_view.content_mask,
             Primitive::Custom(draw) => &draw.content_mask,
             Primitive::Shader(draw) => &draw.content_mask,
             Primitive::Backdrop(draw) => &draw.content_mask,
@@ -772,6 +850,8 @@ struct BatchIterator<'a> {
     polychrome_sprites_iter: Peekable<slice::Iter<'a, PolychromeSprite>>,
     surfaces_start: usize,
     surfaces_iter: Peekable<slice::Iter<'a, PaintSurface>>,
+    native_views_start: usize,
+    native_views_iter: Peekable<slice::Iter<'a, PaintNativeView>>,
 }
 
 impl<'a> Iterator for BatchIterator<'a> {
@@ -820,6 +900,12 @@ impl<'a> Iterator for BatchIterator<'a> {
             (
                 self.surfaces_iter.peek().map(|s| s.order),
                 PrimitiveKind::Surface,
+            ),
+            (
+                self.native_views_iter
+                    .peek()
+                    .map(|native_view| native_view.order),
+                PrimitiveKind::NativeView,
             ),
         ];
         // Only the next batch and the first competing primitive constrain this batch.
@@ -1043,6 +1129,22 @@ impl<'a> Iterator for BatchIterator<'a> {
                 self.surfaces_start = surfaces_end;
                 Some(PrimitiveBatch::Surfaces(surfaces_start..surfaces_end))
             }
+            PrimitiveKind::NativeView => {
+                let native_views_start = self.native_views_start;
+                let mut native_views_end = native_views_start + 1;
+                self.native_views_iter.next();
+                while self
+                    .native_views_iter
+                    .next_if(|native_view| (native_view.order, batch_kind) < max_order_and_kind)
+                    .is_some()
+                {
+                    native_views_end += 1;
+                }
+                self.native_views_start = native_views_end;
+                Some(PrimitiveBatch::NativeViews(
+                    native_views_start..native_views_end,
+                ))
+            }
         }
     }
 }
@@ -1079,6 +1181,9 @@ pub enum PrimitiveBatch {
         range: Range<usize>,
     },
     Surfaces(Range<usize>),
+    /// Where native views show through: the renderer erases what was drawn
+    /// beneath them, so they are drawn opaque by the platform underneath.
+    NativeViews(Range<usize>),
     Custom(Range<usize>),
     /// A compatible run of fragment shader instances, in scene order.
     Shaders {
@@ -1121,6 +1226,7 @@ impl PrimitiveBatch {
             }
             Self::Custom(range) => format!("custom ({})", range.len()),
             Self::Surfaces(range) => format!("surfaces ({})", range.len()),
+            Self::NativeViews(range) => format!("native views ({})", range.len()),
         }
     }
 }
@@ -1372,6 +1478,34 @@ pub struct PaintSurface {
 impl From<PaintSurface> for Primitive {
     fn from(surface: PaintSurface) -> Self {
         Primitive::Surface(surface)
+    }
+}
+
+/// Where a platform view shows through the scene.
+///
+/// The view sits beneath the window's rendered content, so the renderer
+/// erases everything painted earlier within these bounds, and everything
+/// painted later covers the view. The view is therefore treated as opaque.
+#[derive(Clone, Copy, Debug)]
+pub struct PaintNativeView {
+    /// The view's position among the scene's other primitives.
+    pub order: DrawOrder,
+    /// The view these bounds belong to.
+    pub id: NativeViewId,
+    /// The hitbox that decides whether a mouse position reaches the view.
+    pub hitbox_id: HitboxId,
+    /// Where the view is laid out, before clipping.
+    pub bounds: Bounds<ScaledPixels>,
+    /// The clip applied to the view.
+    pub content_mask: ContentMask<ScaledPixels>,
+    /// The color to show where the view has not caught up with these bounds,
+    /// or a transparent color for none.
+    pub background: Hsla,
+}
+
+impl From<PaintNativeView> for Primitive {
+    fn from(native_view: PaintNativeView) -> Self {
+        Primitive::NativeView(native_view)
     }
 }
 
@@ -2094,5 +2228,514 @@ mod preview_atlas_tests {
         assert!(observers[1].upgrade().is_some());
         cached.clear();
         assert!(observers[1].upgrade().is_none());
+    }
+}
+
+/// Pin tests for the GPUI 1.32.0 port (gpui-luma-dev/xgpui#583).
+///
+/// Upstream 1.32.0's kind-aware `BoundsTree` can return the same order twice;
+/// the scene uses it only through `insert_kind_free` (D2). xgpui's backdrop and
+/// layer-capture fences insert their fence bounds twice to get two consecutive
+/// orders, and layers share one order across their children. These tests pin
+/// the exact draw orders and batch sequence the scene produces, so a later
+/// change cannot silently drop a pass barrier or reorder batches.
+#[cfg(test)]
+mod draw_order_tests {
+    use super::*;
+    use crate::{LayerBlendMode, LayerBlurQuality, PathBuilder, px};
+
+    fn scaled(x: f32, y: f32, width: f32, height: f32) -> Bounds<ScaledPixels> {
+        Bounds::new(
+            point(ScaledPixels(x), ScaledPixels(y)),
+            Size {
+                width: ScaledPixels(width),
+                height: ScaledPixels(height),
+            },
+        )
+    }
+
+    fn viewport() -> Bounds<ScaledPixels> {
+        scaled(0., 0., 100., 100.)
+    }
+
+    fn quad(bounds: Bounds<ScaledPixels>) -> Quad {
+        quad_with_mask(bounds, viewport())
+    }
+
+    fn quad_with_mask(bounds: Bounds<ScaledPixels>, mask: Bounds<ScaledPixels>) -> Quad {
+        Quad {
+            bounds,
+            content_mask: ContentMask { bounds: mask },
+            ..Default::default()
+        }
+    }
+
+    fn program() -> Arc<SceneShaderProgram> {
+        let empty = || (String::new(), String::new(), String::new());
+        Arc::new(SceneShaderProgram::new(String::new(), empty(), empty()))
+    }
+
+    fn backdrop(bounds: Bounds<ScaledPixels>) -> crate::BackdropDraw {
+        crate::BackdropDraw {
+            order: 0,
+            bounds,
+            content_mask: ContentMask { bounds: viewport() },
+            surface_bounds: bounds,
+            clip: ContentMask { bounds: viewport() },
+            corner_radii: Corners::default(),
+            radius: 8.,
+            opacity: 1.,
+            program: program(),
+        }
+    }
+
+    fn capture() -> Arc<crate::LayerCapture> {
+        Arc::new(crate::LayerCapture {
+            blur_quality: LayerBlurQuality::Adaptive,
+            blur_radius: ScaledPixels(0.),
+            blend_mode: LayerBlendMode::Normal,
+            bounds: viewport(),
+            clip: None,
+            opacity: 1.,
+            saturation: 1.,
+            brightness: 1.,
+            contrast: 1.,
+            invert: 0.,
+            program: program(),
+        })
+    }
+
+    fn shader(bounds: Bounds<ScaledPixels>) -> ShaderDraw {
+        ShaderDraw {
+            order: 0,
+            bounds,
+            content_mask: ContentMask { bounds: viewport() },
+            opacity: 1.,
+            scale_factor: 1.,
+            program: program(),
+            glyph_mask: None,
+            path_mask: None,
+            data: [[0.; 4]; SHADER_DATA_SLOTS],
+        }
+    }
+
+    #[derive(Debug)]
+    struct NoContent;
+
+    impl CustomContent for NoContent {
+        fn prepare(
+            &self,
+            _: &dyn std::any::Any,
+            _: Size<crate::DevicePixels>,
+        ) -> anyhow::Result<Box<dyn std::any::Any>> {
+            anyhow::bail!("not prepared in scene order tests")
+        }
+    }
+
+    fn custom(bounds: Bounds<ScaledPixels>) -> CustomDraw {
+        CustomDraw {
+            order: 0,
+            bounds,
+            content_mask: ContentMask { bounds: viewport() },
+            corner_radii: Corners::default(),
+            opacity: 1.,
+            content: Arc::new(NoContent),
+            coverage: None,
+        }
+    }
+
+    /// A tessellated triangle without winding tiles (direct `Path::scale`).
+    fn stock_path(x: f32, y: f32, size: f32) -> Path<ScaledPixels> {
+        let mut path = Path::new(point(px(x), px(y)));
+        path.line_to(point(px(x + size), px(y)));
+        path.line_to(point(px(x), px(y + size)));
+        path.content_mask = ContentMask {
+            bounds: Bounds::new(point(px(0.), px(0.)), crate::size(px(100.), px(100.))),
+        };
+        path.scale(1.)
+    }
+
+    /// A filled rectangle painted the way `Window::paint_path` does, so it
+    /// carries winding tiles.
+    fn tiled_path(x: f32, y: f32, size: f32) -> Path<ScaledPixels> {
+        let mut builder = PathBuilder::fill();
+        builder.move_to(point(px(x), px(y)));
+        builder.line_to(point(px(x + size), px(y)));
+        builder.line_to(point(px(x + size), px(y + size)));
+        builder.line_to(point(px(x), px(y + size)));
+        builder.close();
+        let mut path = builder.build().unwrap();
+        path.content_mask = ContentMask {
+            bounds: Bounds::new(point(px(0.), px(0.)), crate::size(px(100.), px(100.))),
+        };
+        path.color = crate::black().into();
+        path.scale_for_stock_paint(1.)
+    }
+
+    fn labels(scene: &Scene) -> Vec<String> {
+        scene.batches().map(|batch| batch.label()).collect()
+    }
+
+    /// #583 pin: a backdrop fence outside any layer takes two consecutive
+    /// orders. Its own order follows everything painted before it, and every
+    /// later primitive inside its content mask (the fence) is ordered after
+    /// the second fence order, even when it overlaps nothing else.
+    /// An inset shadow paints its element's box around the hole in `bounds`,
+    /// so the scene must cull it by the element's box. Before #583 package 04
+    /// (decision L5) an inset shadow whose hole fell outside the content mask
+    /// was dropped although its ring was still visible.
+    #[test]
+    fn inset_shadow_is_culled_by_its_element_box_not_its_hole() {
+        fn shadow(inset: u32) -> Shadow {
+            let element = scaled(10., 10., 50., 50.);
+            Shadow {
+                order: 0,
+                blur_radius: ScaledPixels(4.),
+                // Offset so far that the hole lies outside the element.
+                bounds: scaled(70., 70., 50., 50.),
+                corner_radii: Corners::default(),
+                content_mask: ContentMask { bounds: element },
+                color: Hsla::default(),
+                element_bounds: element,
+                element_corner_radii: Corners::default(),
+                inset,
+                pad: 0,
+            }
+        }
+
+        let mut scene = Scene::default();
+        scene.insert_primitive(shadow(1));
+        assert_eq!(scene.shadows.len(), 1);
+        assert_eq!(scene.shadows[0].order, 1);
+
+        // A drop shadow with the same bounds paints only outside its element,
+        // here entirely outside the mask, so it is still culled.
+        scene.insert_primitive(shadow(0));
+        assert_eq!(scene.shadows.len(), 1);
+    }
+
+    #[test]
+    fn pin_583_backdrop_fence_outside_layer_orders() {
+        let mut scene = Scene::default();
+        scene.insert_primitive(quad(scaled(0., 0., 10., 10.)));
+        scene.insert_primitive(quad(scaled(50., 50., 10., 10.)));
+        scene.insert_primitive(Primitive::Backdrop(backdrop(scaled(20., 20., 10., 10.))));
+        // Overlaps a pre-fence quad and the fence.
+        scene.insert_primitive(quad(scaled(0., 0., 10., 10.)));
+        // Overlaps only the fence.
+        scene.insert_primitive(quad(scaled(80., 80., 5., 5.)));
+        // Outside the fence's content mask: not ordered after the fence.
+        let outside = scaled(200., 200., 10., 10.);
+        scene.insert_primitive(quad_with_mask(outside, outside));
+
+        assert_eq!(scene.backdrops.len(), 1);
+        // The fence took orders 2 (the barrier) and 3 (`after`); the first
+        // primitive after it gets 4, not 3.
+        assert_eq!(scene.backdrops[0].order, 2);
+        let orders: Vec<_> = scene.quads.iter().map(|quad| quad.order).collect();
+        assert_eq!(orders, [1, 1, 4, 4, 1]);
+
+        // An identical fence right after takes the next two orders.
+        scene.insert_primitive(Primitive::Backdrop(backdrop(scaled(20., 20., 10., 10.))));
+        assert_eq!(scene.backdrops[1].order, 5);
+        scene.insert_primitive(quad(scaled(90., 0., 5., 5.)));
+        assert_eq!(scene.quads.last().unwrap().order, 7);
+
+        scene.finish();
+        assert_eq!(
+            labels(&scene),
+            [
+                "quads (3)",
+                "backdrop (0)",
+                "quads (2)",
+                "backdrop (1)",
+                "quads (1)",
+            ]
+        );
+    }
+
+    /// #583 pin: layer-capture begin and end markers are fences too. Each
+    /// takes two consecutive orders and splits the quads into separate
+    /// batches around it.
+    #[test]
+    fn pin_583_layer_capture_fences_orders() {
+        let mut scene = Scene::default();
+        let capture = capture();
+        let mask = ContentMask { bounds: viewport() };
+        scene.insert_primitive(quad(scaled(0., 0., 10., 10.)));
+        scene.begin_layer_capture(capture.clone(), mask);
+        scene.insert_primitive(quad(scaled(10., 10., 10., 10.)));
+        scene.end_layer_capture(capture, mask);
+        scene.insert_primitive(quad(scaled(60., 60., 5., 5.)));
+
+        let boundaries: Vec<_> = scene
+            .layer_boundaries
+            .iter()
+            .map(|boundary| (boundary.order, boundary.begin))
+            .collect();
+        assert_eq!(boundaries, [(2, true), (5, false)]);
+        let orders: Vec<_> = scene.quads.iter().map(|quad| quad.order).collect();
+        assert_eq!(orders, [1, 4, 7]);
+
+        scene.finish();
+        assert_eq!(
+            labels(&scene),
+            [
+                "quads (1)",
+                "layer boundary (0)",
+                "quads (1)",
+                "layer boundary (1)",
+                "quads (1)",
+            ]
+        );
+    }
+
+    /// #583 pin: children of a pushed layer share the layer's order, nested
+    /// layers take a new order, children after a nested layer return to the
+    /// outer layer's order, and a fence inside nested layers advances the
+    /// order of every enclosing layer for the children that follow it.
+    #[test]
+    fn pin_583_nested_layers_share_orders_and_fence_advances_them() {
+        let mut scene = Scene::default();
+        scene.push_layer(scaled(0., 0., 50., 50.));
+        scene.insert_primitive(quad(scaled(0., 0., 10., 10.)));
+        scene.insert_primitive(quad(scaled(40., 40., 10., 10.)));
+        scene.push_layer(scaled(10., 10., 20., 20.));
+        scene.insert_primitive(quad(scaled(10., 10., 5., 5.)));
+        scene.pop_layer();
+        scene.insert_primitive(quad(scaled(0., 0., 5., 5.)));
+        scene.push_layer(scaled(20., 20., 10., 10.));
+        scene.insert_primitive(Primitive::Backdrop(backdrop(scaled(20., 20., 10., 10.))));
+        scene.insert_primitive(quad(scaled(20., 20., 5., 5.)));
+        scene.pop_layer();
+        scene.insert_primitive(quad(scaled(0., 0., 5., 5.)));
+        scene.pop_layer();
+        scene.insert_primitive(quad(scaled(0., 0., 10., 10.)));
+
+        // Layers: outer = 1, first nested = 2, second nested = 3.
+        // The fence inside the second nested layer takes 4 and 5; both open
+        // layers continue at 5; the top-level quad after them gets 6.
+        assert_eq!(scene.backdrops[0].order, 4);
+        let orders: Vec<_> = scene.quads.iter().map(|quad| quad.order).collect();
+        assert_eq!(orders, [1, 1, 2, 1, 5, 5, 6]);
+
+        scene.finish();
+        assert_eq!(labels(&scene), ["quads (4)", "backdrop (0)", "quads (3)"]);
+    }
+
+    /// #583 pin: outside layers, non-overlapping primitives share an order,
+    /// overlapping ones take the next order, shared edges do not count as
+    /// overlap, ordering uses the clipped bounds, and fully clipped
+    /// primitives are dropped.
+    #[test]
+    fn pin_583_overlap_decides_order() {
+        let mut scene = Scene::default();
+        scene.insert_primitive(quad(scaled(0., 0., 10., 10.)));
+        scene.insert_primitive(quad(scaled(20., 0., 10., 10.)));
+        // Shares an edge with the first quad.
+        scene.insert_primitive(quad(scaled(10., 0., 10., 10.)));
+        // Overlaps the first and third quads.
+        scene.insert_primitive(quad(scaled(5., 0., 10., 10.)));
+        // Overlaps the previous quad.
+        scene.insert_primitive(quad(scaled(5., 5., 2., 2.)));
+        // Its bounds overlap the first quad, but its clip keeps it clear.
+        scene.insert_primitive(quad_with_mask(
+            scaled(0., 0., 60., 60.),
+            scaled(40., 40., 20., 20.),
+        ));
+        // Fully clipped: not recorded at all.
+        scene.insert_primitive(quad_with_mask(
+            scaled(0., 0., 10., 10.),
+            scaled(50., 0., 10., 10.),
+        ));
+
+        let orders: Vec<_> = scene.quads.iter().map(|quad| quad.order).collect();
+        assert_eq!(orders, [1, 1, 1, 2, 3, 1]);
+        assert_eq!(scene.len(), 6);
+
+        scene.finish();
+        assert_eq!(labels(&scene), ["quads (6)"]);
+    }
+
+    /// #583 pin: golden batch sequence for a scene mixing quads, a stock
+    /// path, a tiled (winding) path, a shader draw, a custom draw, a backdrop
+    /// fence and a layer capture. Underlines, sprites and surfaces are not
+    /// covered here.
+    #[test]
+    fn pin_583_golden_batch_sequence() {
+        let mut scene = Scene::default();
+        let capture = capture();
+        let mask = ContentMask { bounds: viewport() };
+
+        scene.insert_primitive(quad(scaled(0., 0., 20., 20.)));
+        scene.insert_primitive(stock_path(30., 0., 20.));
+        scene.insert_primitive(quad(scaled(80., 0., 10., 10.)));
+        scene.insert_primitive(Primitive::Shader(shader(scaled(0., 0., 20., 20.))));
+        scene.insert_primitive(Primitive::Backdrop(backdrop(scaled(0., 0., 20., 20.))));
+        scene.insert_primitive(quad(scaled(0., 0., 20., 20.)));
+        let tiled = tiled_path(50., 50., 20.);
+        assert!(tiled.winding_tiles().is_some());
+        scene.insert_primitive(tiled);
+        scene.insert_primitive(Primitive::Custom(custom(scaled(0., 0., 20., 20.))));
+        scene.begin_layer_capture(capture.clone(), mask);
+        scene.insert_primitive(quad(scaled(10., 10., 10., 10.)));
+        scene.end_layer_capture(capture, mask);
+        scene.insert_primitive(quad(scaled(0., 0., 5., 5.)));
+
+        let quads: Vec<_> = scene.quads.iter().map(|quad| quad.order).collect();
+        assert_eq!(quads, [1, 1, 5, 9, 12]);
+        let paths: Vec<_> = scene.paths.iter().map(|path| path.order).collect();
+        assert_eq!(paths, [1, 5]);
+        assert_eq!(scene.shader_draws[0].order, 2);
+        assert_eq!(scene.backdrops[0].order, 3);
+        assert_eq!(scene.custom_draws[0].order, 6);
+        let boundaries: Vec<_> = scene
+            .layer_boundaries
+            .iter()
+            .map(|boundary| boundary.order)
+            .collect();
+        assert_eq!(boundaries, [7, 10]);
+
+        scene.finish();
+        assert_eq!(
+            labels(&scene),
+            [
+                "quads (2)",
+                "paths (1)",
+                "shaders (1)",
+                "backdrop (0)",
+                "quads (1)",
+                "paths (1)",
+                "custom (1)",
+                "layer boundary (0)",
+                "quads (1)",
+                "layer boundary (1)",
+                "quads (1)",
+            ]
+        );
+    }
+
+    fn native_view(id: u64, hitbox_id: HitboxId, bounds: Bounds<ScaledPixels>) -> PaintNativeView {
+        PaintNativeView {
+            order: 0,
+            id: NativeViewId::for_test(id),
+            hitbox_id,
+            bounds,
+            content_mask: ContentMask { bounds: viewport() },
+            background: Hsla::default(),
+        }
+    }
+
+    /// Upstream (zed#67311), adapted to xgpui's kind-free layers: what a layer
+    /// paints after a native view is drawn after the view, which erases what
+    /// was drawn before it.
+    #[test]
+    fn a_native_view_in_a_layer_is_covered_by_what_the_layer_paints_after_it() {
+        let mut scene = Scene::default();
+        scene.push_layer(scaled(0., 0., 40., 40.));
+        scene.insert_primitive(quad(scaled(0., 0., 10., 10.)));
+        scene.insert_primitive(native_view(
+            1,
+            HitboxId::placeholder(),
+            scaled(0., 0., 10., 10.),
+        ));
+        scene.insert_primitive(quad(scaled(0., 0., 10., 10.)));
+        // A quad beside the view shares the layer's order after the view.
+        scene.insert_primitive(quad(scaled(20., 20., 10., 10.)));
+        scene.pop_layer();
+        scene.finish();
+        assert_eq!(
+            labels(&scene),
+            ["quads (1)", "native views (1)", "quads (2)"]
+        );
+    }
+
+    /// Upstream (zed#67316): a native view painted twice is kept where it was
+    /// painted first, which isn't always first in the drawing order.
+    #[test]
+    fn a_native_view_painted_twice_is_kept_where_it_was_painted_first() {
+        let first_hitbox = HitboxId::placeholder();
+        let second_hitbox = first_hitbox.next();
+        let mut scene = Scene::default();
+        scene.insert_primitive(quad(scaled(0., 0., 10., 10.)));
+        scene.insert_primitive(quad(scaled(0., 0., 10., 10.)));
+        scene.insert_primitive(native_view(1, first_hitbox, scaled(0., 0., 10., 10.)));
+        scene.insert_primitive(native_view(1, second_hitbox, scaled(20., 20., 10., 10.)));
+        scene.finish();
+
+        let shown: Vec<_> = scene
+            .native_views
+            .iter()
+            .map(|native_view| native_view.bounds)
+            .collect();
+        assert_eq!(shown, [scaled(0., 0., 10., 10.)]);
+    }
+
+    /// xgpui: outside layers a native view takes one order like any other
+    /// primitive, so scenes around it keep their orders.
+    #[test]
+    fn a_native_view_outside_layers_takes_one_order() {
+        let mut scene = Scene::default();
+        scene.insert_primitive(quad(scaled(0., 0., 10., 10.)));
+        scene.insert_primitive(native_view(
+            1,
+            HitboxId::placeholder(),
+            scaled(0., 0., 10., 10.),
+        ));
+        scene.insert_primitive(quad(scaled(5., 5., 10., 10.)));
+        let orders: Vec<_> = scene.quads.iter().map(|quad| quad.order).collect();
+        assert_eq!(orders, [1, 3]);
+        assert_eq!(scene.native_views[0].order, 2);
+        scene.finish();
+        assert_eq!(
+            labels(&scene),
+            ["quads (1)", "native views (1)", "quads (1)"]
+        );
+    }
+
+    /// xgpui: the fence of a native view in a layer covers the layer, so a
+    /// primitive painted over the layer later, even beside the view, is drawn
+    /// after what the layer painted after the view.
+    #[test]
+    fn a_native_view_fence_keeps_later_paint_above_its_layer() {
+        let mut scene = Scene::default();
+        scene.push_layer(scaled(0., 0., 60., 60.));
+        scene.insert_primitive(native_view(
+            1,
+            HitboxId::placeholder(),
+            scaled(0., 0., 10., 10.),
+        ));
+        scene.insert_primitive(quad(scaled(40., 40., 10., 10.)));
+        scene.pop_layer();
+        scene.insert_primitive(quad(scaled(40., 40., 10., 10.)));
+        let orders: Vec<_> = scene.quads.iter().map(|quad| quad.order).collect();
+        assert!(orders[0] < orders[1], "orders: {orders:?}");
+        assert!(scene.native_views[0].order < orders[0]);
+    }
+
+    /// xgpui: a platform view can't be captured into a texture.
+    #[test]
+    fn a_native_view_in_a_layer_capture_is_rejected() {
+        let mut scene = Scene::default();
+        let capture = capture();
+        let mask = ContentMask { bounds: viewport() };
+        scene.begin_layer_capture(capture.clone(), mask);
+        scene.insert_primitive(native_view(
+            1,
+            HitboxId::placeholder(),
+            scaled(10., 10., 10., 10.),
+        ));
+        scene.end_layer_capture(capture, mask);
+        scene.finish();
+        let error = scene
+            .layer_plans(Size {
+                width: crate::DevicePixels(100),
+                height: crate::DevicePixels(100),
+            })
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("native views"),
+            "unexpected error: {error}"
+        );
     }
 }

@@ -461,26 +461,26 @@ impl WgpuContext {
         }
 
         #[cfg(all(target_os = "linux", feature = "dma-buf"))]
-        if adapter.features().contains(wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF) {
+        if adapter
+            .features()
+            .contains(wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF)
+        {
             required_features |= wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF;
         }
         #[cfg(all(target_os = "linux", feature = "external-memory"))]
-        if adapter.features().contains(wgpu::Features::VULKAN_EXTERNAL_MEMORY_FD) {
+        if adapter
+            .features()
+            .contains(wgpu::Features::VULKAN_EXTERNAL_MEMORY_FD)
+        {
             required_features |= wgpu::Features::VULKAN_EXTERNAL_MEMORY_FD;
         }
         let color_atlas_texture_format = Self::select_color_texture_format(adapter)?;
-        #[cfg(target_family = "wasm")]
-        let required_limits = if adapter.get_info().backend == wgpu::Backend::Gl {
+        let base_limits = if Self::requires_texture_instance_data(adapter) {
             wgpu::Limits::downlevel_webgl2_defaults()
-                .using_resolution(adapter.limits())
-                .using_alignment(adapter.limits())
         } else {
             wgpu::Limits::downlevel_defaults()
-                .using_resolution(adapter.limits())
-                .using_alignment(adapter.limits())
         };
-        #[cfg(not(target_family = "wasm"))]
-        let required_limits = wgpu::Limits::downlevel_defaults()
+        let required_limits = base_limits
             .using_resolution(adapter.limits())
             .using_alignment(adapter.limits());
 
@@ -556,7 +556,9 @@ impl WgpuContext {
         let open = match open {
             Ok(open) => open,
             Err(error) => {
-                log::warn!("Vulkan device with external semaphores failed ({error:?}); retrying without");
+                log::warn!(
+                    "Vulkan device with external semaphores failed ({error:?}); retrying without"
+                );
                 return None;
             }
         };
@@ -564,7 +566,9 @@ impl WgpuContext {
         match unsafe { adapter.create_device_from_hal(open, descriptor) } {
             Ok(pair) => Some(pair),
             Err(error) => {
-                log::warn!("Vulkan device with external semaphores failed ({error}); retrying without");
+                log::warn!(
+                    "Vulkan device with external semaphores failed ({error}); retrying without"
+                );
                 None
             }
         }
@@ -762,10 +766,12 @@ impl WgpuContext {
         let (surface_config, _, _) =
             WgpuRenderer::surface_configuration(surface, adapter, &device, config)?;
         let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let out_of_memory_scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
 
         surface.configure(&device, &surface_config);
 
-        let error = error_scope.pop().await;
+        let out_of_memory_error = out_of_memory_scope.pop().await;
+        let error = error_scope.pop().await.or(out_of_memory_error);
         if let Some(e) = error {
             anyhow::bail!("surface configuration failed: {e}");
         }
@@ -820,8 +826,18 @@ impl WgpuContext {
         self.backend
     }
 
-    pub fn uses_webgl_instance_data(&self) -> bool {
-        matches!(self.backend, WgpuBackend::Gl) && cfg!(target_family = "wasm")
+    pub fn uses_texture_instance_data(&self) -> bool {
+        Self::requires_texture_instance_data(&self.adapter)
+    }
+
+    fn requires_texture_instance_data(adapter: &wgpu::Adapter) -> bool {
+        if adapter.get_info().backend != wgpu::Backend::Gl {
+            return false;
+        }
+        !adapter
+            .get_downlevel_capabilities()
+            .flags
+            .contains(wgpu::DownlevelFlags::VERTEX_STORAGE | wgpu::DownlevelFlags::FRAGMENT_STORAGE)
     }
 
     pub fn supports_dual_source_blending(&self) -> bool {

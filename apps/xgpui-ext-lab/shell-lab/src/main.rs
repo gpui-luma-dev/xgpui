@@ -3,7 +3,16 @@ mod cursor_gallery;
 mod custom_cursor_gallery;
 mod linux_cursor_gallery;
 mod macos_cursor_gallery;
+mod native_views;
 mod titlebar;
+// Reuse GPUI's example editor (as text-lab does) for the GPUI side of the
+// native-views keyboard demo; do not maintain a second editing implementation.
+// The file is captured upstream code, so the lab's rustfmt check skips it.
+#[cfg(target_os = "macos")]
+#[allow(dead_code)]
+#[rustfmt::skip]
+#[path = "../../../../gpui/crates/gpui/examples/input.rs"]
+mod input;
 use anyhow::{Context as _, Result};
 use clap::Parser;
 use gpui::{prelude::*, *};
@@ -67,6 +76,9 @@ struct Options {
     /// Open the gallery of custom SVG cursors.
     #[arg(long, conflicts_with_all = ["client_decorations", "fixed_size", "compare_caption_heights", "linux_cursor_gallery", "macos_cursor_gallery", "windows_cursor_gallery"])]
     custom_cursor_gallery: bool,
+    /// Open AppKit views composited into GPUI layout (macOS; a notice elsewhere).
+    #[arg(long, conflicts_with_all = ["client_decorations", "fixed_size", "compare_caption_heights", "linux_cursor_gallery", "macos_cursor_gallery", "windows_cursor_gallery", "custom_cursor_gallery"])]
+    native_views: bool,
     /// Open the Windows hover gallery for GPUI cursor styles.
     #[arg(long, alias = "cursor-gallery", conflicts_with_all = ["client_decorations", "fixed_size", "compare_caption_heights"])]
     windows_cursor_gallery: bool,
@@ -1470,7 +1482,9 @@ fn main() {
                 } else {
                     WindowDecorations::Server
                 };
-            let result = if options.custom_cursor_gallery {
+            let result = if options.native_views {
+                native_views::open(cx)
+            } else if options.custom_cursor_gallery {
                 custom_cursor_gallery::open(cx)
             } else if options.macos_cursor_gallery {
                 macos_cursor_gallery::open(cx)

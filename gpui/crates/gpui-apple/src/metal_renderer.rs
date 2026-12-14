@@ -122,13 +122,6 @@ impl InstanceBufferPool {
     }
 }
 
-enum DisplayLinkMode {
-    Detached,
-    Attached {
-        drawable: Option<Retained<ProtocolObject<dyn CAMetalDrawable>>>,
-    },
-}
-
 pub struct MetalRenderer {
     #[cfg(target_os = "macos")]
     wide_sdr: Option<wide_sdr::Compositor>,
@@ -140,9 +133,10 @@ pub struct MetalRenderer {
     is_apple_gpu: bool,
     is_unified_memory: bool,
     presents_with_transaction: bool,
-    display_link_mode: DisplayLinkMode,
     /// For headless rendering, tracks whether output should be opaque
     opaque: bool,
+    /// Whether the last scene drawn to the layer let native views show through it.
+    shows_native_views: bool,
     command_queue: CommandQueue,
     paths_rasterization_pipeline_state: metal::RenderPipelineState,
     path_tiles_pipeline_state: metal::RenderPipelineState,
@@ -157,6 +151,7 @@ pub struct MetalRenderer {
     polychrome_sprites_pipeline_state: metal::RenderPipelineState,
     surfaces_pipeline_state: metal::RenderPipelineState,
     bgra_surfaces_pipeline_state: metal::RenderPipelineState,
+    native_views_pipeline_state: metal::RenderPipelineState,
     unit_vertices: metal::Buffer,
     #[allow(clippy::arc_with_non_send_sync)]
     instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>,
@@ -282,9 +277,11 @@ impl MetalRenderer {
         // presentation cost, even when `test-support` is compiled in.
         #[cfg(all(feature = "test-support", debug_assertions))]
         layer.setFramebufferOnly(false);
-        // Configure drawable lifetime and backing-layer invalidation directly.
+        // Configure backing-layer invalidation directly. The drawable timeout
+        // keeps its default (`allowsNextDrawableTimeout` = true, #583 D3), so
+        // `nextDrawable` gives up after about a second instead of blocking
+        // the main thread while the compositor holds every drawable.
         let objc2_layer = layer;
-        objc2_layer.setAllowsNextDrawableTimeout(false);
         objc2_layer.setNeedsDisplayOnBoundsChange(true);
         // UIKit sizes a view's backing layer itself; only AppKit-hosted
         // layers need to track their superlayer's bounds.
@@ -493,6 +490,16 @@ impl MetalRenderer {
             "surface_bgra_fragment",
             MTLPixelFormat::BGRA8Unorm,
         )?;
+        // Blending is off so that the transparent output replaces what was
+        // drawn beneath it. BGRA8 only: WideGamutSdr refuses native views.
+        let native_views_pipeline_state = build_pipeline_state(
+            &device,
+            &library,
+            "native_views",
+            "native_view_vertex",
+            "native_view_fragment",
+            MTLPixelFormat::BGRA8Unorm,
+        )?;
         let command_queue = device
             .newCommandQueue()
             .context("allocating Metal command queue")?;
@@ -525,10 +532,10 @@ impl MetalRenderer {
             device,
             layer,
             presents_with_transaction: false,
-            display_link_mode: DisplayLinkMode::Detached,
             is_apple_gpu,
             is_unified_memory,
             opaque,
+            shows_native_views: false,
             command_queue,
             paths_rasterization_pipeline_state,
             path_tiles_pipeline_state,
@@ -543,6 +550,7 @@ impl MetalRenderer {
             polychrome_sprites_pipeline_state,
             surfaces_pipeline_state,
             bgra_surfaces_pipeline_state,
+            native_views_pipeline_state,
             unit_vertices: metal::Buffer(unit_vertices),
             instance_buffer_pool,
             sprite_atlas,
@@ -570,46 +578,6 @@ impl MetalRenderer {
         &self.sprite_atlas
     }
 
-    /// Draw the next frame into `drawable` instead of asking the layer for one.
-    ///
-    /// A `CAMetalDisplayLink` hands out each frame's drawable early enough for
-    /// the frame to reach the display on time; `nextDrawable` would instead
-    /// wait for the compositor to release one. Pass `None` once the frame is
-    /// done, so a drawable the frame did not use goes back to the layer.
-    ///
-    /// Returns the drawable this replaces: after a frame, `Some` means the
-    /// frame neither drew nor presented.
-    ///
-    /// This is a setter rather than a guard scoped to one frame because the
-    /// window releases its lock on the renderer while GPUI draws.
-    pub fn set_frame_drawable(
-        &mut self,
-        drawable: Option<Retained<ProtocolObject<dyn CAMetalDrawable>>>,
-    ) -> Option<Retained<ProtocolObject<dyn CAMetalDrawable>>> {
-        match &mut self.display_link_mode {
-            DisplayLinkMode::Attached { drawable: current } => mem::replace(current, drawable),
-            DisplayLinkMode::Detached => {
-                // Only a live link hands out drawables, and a link is detached
-                // only after it has been invalidated.
-                debug_assert!(
-                    drawable.is_none(),
-                    "received a display link drawable while detached"
-                );
-                None
-            }
-        }
-    }
-
-    /// Record whether a `CAMetalDisplayLink` drives the layer. While one
-    /// does, frames are drawn only into the drawables it hands out.
-    pub fn set_display_link_attached(&mut self, attached: bool) {
-        self.display_link_mode = if attached {
-            DisplayLinkMode::Attached { drawable: None }
-        } else {
-            DisplayLinkMode::Detached
-        };
-    }
-
     pub fn set_presents_with_transaction(&mut self, presents_with_transaction: bool) {
         self.presents_with_transaction = presents_with_transaction;
         if let Some(layer) = &self.layer {
@@ -634,8 +602,8 @@ impl MetalRenderer {
             return;
         }
 
-        // Called every frame with the drawable's size (a display link's drawable
-        // can lag a resize), so keep textures that already match.
+        // Called every frame with the drawable's size (a drawable can lag a
+        // resize), so keep textures that already match.
         if self
             .path_intermediate_texture
             .as_ref()
@@ -694,7 +662,7 @@ impl MetalRenderer {
         }
         self.opaque = !transparent;
         if let Some(layer) = &self.layer {
-            layer.setOpaque(!transparent);
+            layer.setOpaque(self.opaque && !self.shows_native_views);
         }
     }
 
@@ -712,27 +680,24 @@ impl MetalRenderer {
                 return;
             }
         };
-        let drawable = match &mut self.display_link_mode {
-            DisplayLinkMode::Attached { drawable } => {
-                let Some(drawable) = drawable.take() else {
-                    log::error!("skipped a frame drawn outside its display link's update");
-                    return;
-                };
-                drawable
-            }
-            DisplayLinkMode::Detached => {
-                let Some(drawable) = layer.nextDrawable() else {
-                    log::error!(
-                        "failed to retrieve next drawable, drawable size: {:?}",
-                        layer.drawableSize()
-                    );
-                    return;
-                };
-                drawable
-            }
+        // Native views sit beneath the layer, so it can only be opaque, and
+        // eligible for direct-to-display presentation, while none are showing.
+        // WideGamutSdr refuses native views in `render_frame`, and its layer
+        // stays opaque.
+        let shows_native_views = !scene.native_views.is_empty() && !self.uses_wide_sdr();
+        if shows_native_views != self.shows_native_views {
+            self.shows_native_views = shows_native_views;
+            layer.setOpaque(self.opaque && !shows_native_views);
+        }
+        let Some(drawable) = layer.nextDrawable() else {
+            log::error!(
+                "failed to retrieve next drawable, drawable size: {:?}",
+                layer.drawableSize()
+            );
+            return;
         };
-        // A display link's drawable was sized when the link handed it out,
-        // which can be before a resize the layer has since taken.
+        // The drawable was sized when the layer handed it out, which can be
+        // before a resize the layer has since taken.
         let texture = drawable.texture();
         let viewport_size: Size<DevicePixels> = size(
             (texture.width() as i32).into(),
@@ -767,12 +732,22 @@ impl MetalRenderer {
         viewport_size: Size<DevicePixels>,
     ) -> Result<metal::CommandBuffer> {
         let preview_pages = Cell::new(Some(self.sprite_atlas.pin_preview_pages(scene)));
+        // Every Metal submission encodes here. Packed tiles removed before its
+        // command buffer completes keep their space until this guard drops.
+        let atlas_frame = Cell::new(Some(self.sprite_atlas.begin_frame()));
         if scene.backdrops.is_empty() && scene.layer_boundaries.is_empty() {
             if let Some(effects) = &mut self.backdrops {
                 effects.clear();
             }
         }
 
+        // WideGamutSdr presents RGBA16Float into an opaque layer, and its
+        // compositor has no erase pass (#583 D1). Window paths refuse the
+        // combination earlier; this keeps a direct scene from reaching it.
+        anyhow::ensure!(
+            scene.native_views.is_empty() || !self.uses_wide_sdr(),
+            "native views require the Default color mode, not WideGamutSdr"
+        );
         #[cfg(target_os = "macos")]
         if let Some(lab) = &mut self.wide_sdr {
             wide_sdr::validate_viewport(viewport_size)?;
@@ -982,6 +957,7 @@ impl MetalRenderer {
         let block = RcBlock::new(
             move |_: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
                 drop(preview_pages.take());
+                drop(atlas_frame.take());
                 drop(content_lifetimes.take());
                 drop(surface_lifetimes.take());
                 if let Some(instance_buffer) = instance_buffer.take() {
@@ -1020,8 +996,8 @@ impl MetalRenderer {
             // four-byte reads from a Float16 drawable.
             return self.render_scene_to_image(scene, viewport_size);
         }
-        // A CAMetalDisplayLink owns the layer's drawables (`nextDrawable` would
-        // abort), so render into a texture we own. Nothing is presented.
+        // Taking a drawable would cost the window one of its few drawables,
+        // so render into a texture we own. Nothing is presented.
         self.render_offscreen(scene, viewport_size)
     }
 
@@ -1536,6 +1512,12 @@ impl MetalRenderer {
                         return Err(error);
                     }
                 }
+                PrimitiveBatch::NativeViews(range) => self.draw_native_views(
+                    range,
+                    instance_bindings,
+                    viewport_size,
+                    &command_encoder,
+                ),
                 PrimitiveBatch::SubpixelSprites { .. } => unreachable!(),
             }
         }
@@ -2349,6 +2331,60 @@ impl MetalRenderer {
     }
 }
 
+impl MetalRenderer {
+    fn uses_wide_sdr(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.wide_sdr.is_some()
+        }
+        #[cfg(not(target_os = "macos"))]
+        false
+    }
+
+    /// Erases what was drawn where native views show through the scene.
+    fn draw_native_views(
+        &self,
+        native_views: Range<usize>,
+        instance_bindings: &InstanceBindings,
+        viewport_size: Size<DevicePixels>,
+        command_encoder: &metal::RenderCommandEncoderRef,
+    ) {
+        if native_views.is_empty() {
+            return;
+        }
+        command_encoder.setRenderPipelineState(&self.native_views_pipeline_state);
+        // SAFETY: The SurfaceBounds instances match the shader layout and
+        // slots. Metal retains the buffers, and the writer publishes its writes.
+        unsafe {
+            command_encoder.setVertexBuffer_offset_atIndex(
+                Some(&self.unit_vertices),
+                0,
+                SurfaceInputIndex::Vertices as usize,
+            );
+            command_encoder.setVertexBuffer_offset_atIndex(
+                Some(&instance_bindings.native_views.buffer),
+                instance_bindings.native_views.offset,
+                SurfaceInputIndex::Surfaces as usize,
+            );
+            command_encoder.setVertexBytes_length_atIndex(
+                std::ptr::NonNull::new(
+                    &viewport_size as *const Size<DevicePixels> as *const _ as *mut _,
+                )
+                .expect("non-null bytes"),
+                mem::size_of_val(&viewport_size),
+                SurfaceInputIndex::ViewportSize as usize,
+            );
+            command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
+                metal::MTLPrimitiveType::Triangle,
+                0,
+                6,
+                native_views.len(),
+                native_views.start,
+            );
+        }
+    }
+}
+
 fn opaque_quad_run(quads: &[gpui::Quad]) -> bool {
     quads.len() >= 8
         && quads.iter().all(|quad| {
@@ -2474,7 +2510,9 @@ fn build_pipeline_state(
     }
     let color_attachment = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) };
     color_attachment.setPixelFormat(pixel_format);
-    color_attachment.setBlendingEnabled(true);
+    // The native view pass erases what is beneath a view, so it replaces
+    // the destination instead of blending over it.
+    color_attachment.setBlendingEnabled(vertex_fn_name != "native_view_vertex");
     color_attachment.setRgbBlendOperation(metal::MTLBlendOperation::Add);
     color_attachment.setAlphaBlendOperation(metal::MTLBlendOperation::Add);
     color_attachment.setSourceRGBBlendFactor(metal::MTLBlendFactor::SourceAlpha);
@@ -2578,6 +2616,7 @@ struct InstanceBindings {
     monochrome_sprites: InstanceBinding,
     polychrome_sprites: InstanceBinding,
     surfaces: InstanceBinding,
+    native_views: InstanceBinding,
 }
 
 fn write_instances(scene: &Scene, writer: &mut InstanceBufferWriter) -> Result<InstanceBindings> {
@@ -2591,6 +2630,12 @@ fn write_instances(scene: &Scene, writer: &mut InstanceBufferWriter) -> Result<I
         surfaces: writer.write_iter(scene.surfaces.iter().map(|surface| SurfaceBounds {
             bounds: surface.bounds,
             content_mask: surface.content_mask,
+        }))?,
+        native_views: writer.write_iter(scene.native_views.iter().map(|native_view| {
+            SurfaceBounds {
+                bounds: native_view.bounds,
+                content_mask: native_view.content_mask,
+            }
         }))?,
     })
 }
@@ -3080,48 +3125,118 @@ mod tests {
         Ok(())
     }
 
+    /// #583 D3: window layers keep `CAMetalLayer`'s default drawable timeout,
+    /// as upstream GPUI 1.32.0 does since `CADisplayLink` replaced
+    /// `CAMetalDisplayLink`. Every window frame now draws through
+    /// `nextDrawable`; with the timeout disabled, a window whose drawables the
+    /// compositor holds (hidden, occluded, asleep) would block the main thread
+    /// indefinitely instead of skipping the frame after about one second.
     #[test]
-    fn display_link_mode_consumes_and_clears_drawables() -> Result<()> {
+    fn window_layers_keep_the_next_drawable_timeout() -> Result<()> {
+        for transparent in [false, true] {
+            let renderer = MetalRenderer::new(Default::default(), transparent)?;
+            let layer = renderer.layer().context("window renderer has a layer")?;
+            assert!(
+                layer.allowsNextDrawableTimeout(),
+                "nextDrawable must time out rather than block (transparent: {transparent})"
+            );
+        }
+        Ok(())
+    }
+
+    fn native_view_scene(native_view: Bounds<ScaledPixels>, cover: Bounds<ScaledPixels>) -> Scene {
+        let viewport = Bounds::new(
+            point(ScaledPixels(0.), ScaledPixels(0.)),
+            size(ScaledPixels(32.), ScaledPixels(32.)),
+        );
+        let quad = |bounds: Bounds<ScaledPixels>, background: gpui::Hsla| gpui::Quad {
+            bounds,
+            content_mask: ContentMask { bounds: viewport },
+            background: background.into(),
+            ..Default::default()
+        };
+        let mut scene = Scene::default();
+        scene.insert_primitive(quad(viewport, gpui::red()));
+        scene.insert_primitive(gpui::PaintNativeView {
+            order: 0,
+            id: gpui::NativeViewId::for_test(1),
+            hitbox_id: gpui::HitboxId::placeholder(),
+            bounds: native_view,
+            content_mask: ContentMask { bounds: viewport },
+            background: gpui::Hsla::default(),
+        });
+        scene.insert_primitive(quad(cover, gpui::green()));
+        scene.finish();
+        scene
+    }
+
+    fn scaled(x: f32, y: f32, width: f32, height: f32) -> Bounds<ScaledPixels> {
+        Bounds::new(
+            point(ScaledPixels(x), ScaledPixels(y)),
+            size(ScaledPixels(width), ScaledPixels(height)),
+        )
+    }
+
+    /// #583 D1: the native view pass replaces what was drawn beneath a view
+    /// with transparent pixels, and what is painted after the view covers it.
+    #[test]
+    fn native_views_erase_what_was_drawn_beneath_them() -> Result<()> {
+        let mut renderer = MetalRenderer::new_headless(Default::default())?;
+        let scene = native_view_scene(scaled(8., 8., 16., 16.), scaled(20., 20., 8., 8.));
+        let image =
+            renderer.render_scene_to_image(&scene, size(DevicePixels(32), DevicePixels(32)))?;
+        assert_eq!(image.get_pixel(2, 2).0, [255, 0, 0, 255], "red background");
+        assert_eq!(
+            image.get_pixel(10, 10).0,
+            [0, 0, 0, 0],
+            "erased under the view"
+        );
+        assert_eq!(
+            image.get_pixel(22, 12).0,
+            [0, 0, 0, 0],
+            "erased under the view"
+        );
+        assert_eq!(
+            image.get_pixel(25, 25).0,
+            [0, 128, 0, 255],
+            "painted after the view, the cover is drawn over its hole"
+        );
+        Ok(())
+    }
+
+    /// #583 D1: WideGamutSdr has no erase pass and presents an opaque layer.
+    #[test]
+    fn wide_gamut_sdr_refuses_native_views() -> Result<()> {
+        let mut renderer = MetalRenderer::new_headless(Default::default())?;
+        renderer.set_color_mode(gpui::WindowColorMode::WideGamutSdr)?;
+        let scene = native_view_scene(scaled(8., 8., 16., 16.), scaled(20., 20., 8., 8.));
+        let error = renderer
+            .render_scene_to_image(&scene, size(DevicePixels(32), DevicePixels(32)))
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("native views"), "{error:#}");
+        Ok(())
+    }
+
+    /// #583 D1: an opaque window's layer is non-opaque only while a scene
+    /// shows a native view, and a transparent one stays non-opaque.
+    #[test]
+    fn window_layer_is_non_opaque_only_while_native_views_show() -> Result<()> {
         let mut renderer = MetalRenderer::new(Default::default(), false)?;
-        renderer.update_drawable_size(size(DevicePixels(64), DevicePixels(64)));
-        let drawable = renderer
-            .layer()
-            .and_then(|layer| layer.nextDrawable())
-            .context("window renderer must supply a drawable")?;
-
-        renderer.set_display_link_attached(true);
-        assert!(matches!(
-            renderer.display_link_mode,
-            DisplayLinkMode::Attached { drawable: None }
+        renderer.update_drawable_size(size(DevicePixels(32), DevicePixels(32)));
+        let is_opaque = |renderer: &MetalRenderer| renderer.layer().unwrap().isOpaque();
+        assert!(is_opaque(&renderer));
+        renderer.draw(&native_view_scene(
+            scaled(8., 8., 16., 16.),
+            scaled(20., 20., 8., 8.),
         ));
-        assert!(
-            renderer
-                .set_frame_drawable(Some(drawable.clone()))
-                .is_none()
-        );
-        assert!(matches!(
-            renderer.display_link_mode,
-            DisplayLinkMode::Attached { drawable: Some(_) }
-        ));
+        assert!(!is_opaque(&renderer));
+        renderer.update_transparency(false);
+        assert!(!is_opaque(&renderer), "still showing a native view");
         renderer.draw(&Scene::default());
-        assert!(matches!(
-            renderer.display_link_mode,
-            DisplayLinkMode::Attached { drawable: None }
-        ));
-        // A frame that drew consumed its drawable; one that didn't hands it back.
-        assert!(
-            renderer
-                .set_frame_drawable(Some(drawable.clone()))
-                .is_none()
-        );
-        assert!(renderer.set_frame_drawable(None).is_some());
-
-        renderer.set_frame_drawable(Some(drawable));
-        renderer.set_display_link_attached(false);
-        assert!(matches!(
-            renderer.display_link_mode,
-            DisplayLinkMode::Detached
-        ));
+        assert!(is_opaque(&renderer));
+        renderer.update_transparency(true);
+        renderer.draw(&Scene::default());
+        assert!(!is_opaque(&renderer));
         Ok(())
     }
 

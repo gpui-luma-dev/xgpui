@@ -1,5 +1,4 @@
 use anyhow::{Context as _, Ok, Result};
-use collections::HashMap;
 use cosmic_text::{
     Attrs, AttrsList, Ellipsize, Family, Font as CosmicTextFont,
     FontFeatures as CosmicFontFeatures, FontSystem, ShapeBuffer, ShapeLine, Stretch, Style, Weight,
@@ -11,6 +10,7 @@ use gpui::{
     SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ShapedGlyph, ShapedRun, SharedString, Size,
     TextRenderingMode, point, size,
 };
+use gpui_util::collections::FxHashMap;
 
 use itertools::Itertools;
 use parking_lot::RwLock;
@@ -51,13 +51,13 @@ struct CosmicTextSystemState {
     font_system: FontSystem,
     scratch: ShapeBuffer,
     swash_scale_context: ScaleContext,
-    pending_glyph_images: HashMap<RenderGlyphParams, swash::scale::image::Image>,
+    pending_glyph_images: FxHashMap<RenderGlyphParams, swash::scale::image::Image>,
     /// Contains all already loaded fonts, including all faces. Indexed by `FontId`.
     loaded_fonts: Vec<LoadedFont>,
-    loaded_font_ids_by_key: HashMap<LoadedFontKey, FontId>,
+    loaded_font_ids_by_key: FxHashMap<LoadedFontKey, FontId>,
     /// Caches the `FontId`s associated with a specific family to avoid iterating the font database
     /// for every font face in a family.
-    font_ids_by_family_cache: HashMap<FontKey, SmallVec<[FontId; 4]>>,
+    font_ids_by_family_cache: FxHashMap<FontKey, SmallVec<[FontId; 4]>>,
     system_font_fallback: String,
     missing_glyph_sink: Option<Arc<dyn MissingGlyphSink>>,
 }
@@ -65,7 +65,10 @@ struct CosmicTextSystemState {
 struct LoadedFont {
     font: Arc<CosmicTextFont>,
     features: CosmicFontFeatures,
-    is_known_emoji_font: bool,
+    /// Glyphs from this face take the polychrome path (`ShapedGlyph::is_emoji`).
+    /// Only color-bitmap emoji fonts qualify; COLR outlines stay text-colored
+    /// masks, as on native Apple (#583, D5).
+    is_emoji_font: bool,
     /// resolved at load time so `layout_line` shares one chain across faces.
     /// `Arc` keeps clone cheap on the per-run hot path.
     user_fallback_chain: Arc<[(FontId, SharedString)]>,
@@ -136,10 +139,10 @@ impl CosmicTextSystem {
             font_system,
             scratch: ShapeBuffer::default(),
             swash_scale_context: ScaleContext::new(),
-            pending_glyph_images: HashMap::default(),
+            pending_glyph_images: FxHashMap::default(),
             loaded_fonts: Vec::new(),
-            loaded_font_ids_by_key: HashMap::default(),
-            font_ids_by_family_cache: HashMap::default(),
+            loaded_font_ids_by_key: FxHashMap::default(),
+            font_ids_by_family_cache: FxHashMap::default(),
             system_font_fallback: system_font_fallback.to_string(),
             missing_glyph_sink: None,
         }))
@@ -155,10 +158,10 @@ impl CosmicTextSystem {
             font_system,
             scratch: ShapeBuffer::default(),
             swash_scale_context: ScaleContext::new(),
-            pending_glyph_images: HashMap::default(),
+            pending_glyph_images: FxHashMap::default(),
             loaded_fonts: Vec::new(),
-            loaded_font_ids_by_key: HashMap::default(),
-            font_ids_by_family_cache: HashMap::default(),
+            loaded_font_ids_by_key: FxHashMap::default(),
+            font_ids_by_family_cache: FxHashMap::default(),
             system_font_fallback: system_font_fallback.to_string(),
             missing_glyph_sink: None,
         }))
@@ -483,7 +486,10 @@ impl CosmicTextSystemState {
             self.loaded_fonts.push(LoadedFont {
                 font,
                 features: cosmic_features.clone(),
-                is_known_emoji_font: check_is_known_emoji_font(&postscript_name),
+                is_emoji_font: is_emoji_font(
+                    color_tables(self.font_system.db(), database_id),
+                    &postscript_name,
+                ),
                 user_fallback_chain: Arc::clone(&user_fallback_chain),
             });
             self.loaded_font_ids_by_key.insert(key, font_id);
@@ -510,7 +516,9 @@ impl CosmicTextSystemState {
     }
 
     fn raster_bounds(&mut self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
-        let image = self.render_glyph_image(params)?;
+        let Some(image) = self.render_glyph_image(params)? else {
+            return Ok(Bounds::default());
+        };
         let bounds = Bounds {
             origin: point(image.placement.left.into(), (-image.placement.top).into()),
             size: size(image.placement.width.into(), image.placement.height.into()),
@@ -533,7 +541,9 @@ impl CosmicTextSystemState {
 
         let mut image = match self.pending_glyph_images.remove(params) {
             Some(image) => image,
-            None => self.render_glyph_image(params)?,
+            None => self
+                .render_glyph_image(params)?
+                .context("no glyph image for nonempty raster bounds")?,
         };
         let bitmap_size = glyph_bounds.size;
         match image.content {
@@ -543,6 +553,30 @@ impl CosmicTextSystemState {
                     pixel.swap(0, 2);
                 }
                 Ok((bitmap_size, image.data))
+            }
+            swash::scale::image::Content::Mask if params.is_emoji => {
+                // A glyph without color data in an emoji face falls back to its
+                // outline. The polychrome atlas expects 4 bytes per pixel, so
+                // tint the coverage with the run's foreground (premultiplied
+                // BGRA, like swash's color output) instead of uploading a mask.
+                let [r, g, b, a] = params.color_glyph.foreground;
+                let tint = |channel: u8, coverage: u8| {
+                    ((channel as u32 * a as u32 * coverage as u32 + 255 * 255 / 2) / (255 * 255))
+                        as u8
+                };
+                let expanded = image
+                    .data
+                    .iter()
+                    .flat_map(|&coverage| {
+                        [
+                            tint(b, coverage),
+                            tint(g, coverage),
+                            tint(r, coverage),
+                            ((a as u32 * coverage as u32 + 127) / 255) as u8,
+                        ]
+                    })
+                    .collect();
+                Ok((bitmap_size, expanded))
             }
             swash::scale::image::Content::Mask => {
                 if params.subpixel_rendering {
@@ -559,7 +593,7 @@ impl CosmicTextSystemState {
     fn render_glyph_image(
         &mut self,
         params: &RenderGlyphParams,
-    ) -> Result<swash::scale::image::Image> {
+    ) -> Result<Option<swash::scale::image::Image>> {
         let loaded_font = &self.loaded_fonts[params.font_id.0];
         let font_ref = loaded_font.font.as_swash();
         let pixel_size = f32::from(params.font_size);
@@ -597,9 +631,7 @@ impl CosmicTextSystemState {
         }
 
         let glyph_id: u16 = params.glyph_id.0.try_into()?;
-        renderer
-            .render(&mut scaler, glyph_id)
-            .with_context(|| format!("unable to render glyph via swash for {params:?}"))
+        Ok(renderer.render(&mut scaler, glyph_id))
     }
 
     /// This is used when cosmic_text has chosen a fallback font instead of using the requested
@@ -627,12 +659,15 @@ impl CosmicTextSystemState {
                 .db()
                 .face(id)
                 .context("fallback font face not found in cosmic-text database")?;
-
+            let is_emoji_font = is_emoji_font(
+                color_tables(self.font_system.db(), id),
+                &face.post_script_name,
+            );
             let font_id = FontId(self.loaded_fonts.len());
             self.loaded_fonts.push(LoadedFont {
                 font,
                 features: CosmicFontFeatures::new(),
-                is_known_emoji_font: check_is_known_emoji_font(&face.post_script_name),
+                is_emoji_font,
                 user_fallback_chain: Arc::from(Vec::new()),
             });
 
@@ -853,13 +888,6 @@ impl CosmicTextSystemState {
                     }
                 }
             }
-            let is_emoji = loaded_font.is_known_emoji_font;
-
-            // HACK: Prevent crash caused by variation selectors.
-            if glyph.glyph_id == 3 && is_emoji {
-                continue;
-            }
-
             let shaped_glyph = ShapedGlyph {
                 id: GlyphId(glyph.glyph_id as u32),
                 position: point(
@@ -867,7 +895,7 @@ impl CosmicTextSystemState {
                     (glyph.y - glyph.y_offset * f32::from(font_size)).into(),
                 ),
                 index: glyph.start,
-                is_emoji,
+                is_emoji: loaded_font.is_emoji_font,
             };
 
             if let Some(last_run) = runs
@@ -1248,9 +1276,37 @@ fn face_info_into_properties(
     }
 }
 
-fn check_is_known_emoji_font(postscript_name: &str) -> bool {
-    // TODO: Include other common emoji fonts
-    postscript_name == "NotoColorEmoji"
+/// Embedded color glyph tables of a face, read from the font rather than
+/// guessed from its name (zed#67539).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct ColorTables {
+    /// `COLR` layered outlines.
+    outlines: bool,
+    /// `CBDT`/`CBLC` or `sbix` color bitmaps.
+    bitmaps: bool,
+}
+
+fn color_tables(db: &cosmic_text::fontdb::Database, id: cosmic_text::fontdb::ID) -> ColorTables {
+    db.with_face_data(id, |data, face_index| {
+        ttf_parser::Face::parse(data, face_index)
+            .map(|face| {
+                let tables = face.tables();
+                ColorTables {
+                    outlines: tables.colr.is_some(),
+                    bitmaps: tables.cbdt.is_some() || tables.sbix.is_some(),
+                }
+            })
+            .unwrap_or_default()
+    })
+    .unwrap_or_default()
+}
+
+/// Upstream treats every face with color tables as emoji. xgpui keeps COLR
+/// faces on the text-colored mask path (D5), so only color bitmaps qualify.
+/// The PostScript name keeps any `NotoColorEmoji` build (including COLR-only
+/// ones) where it was before table detection.
+fn is_emoji_font(tables: ColorTables, postscript_name: &str) -> bool {
+    tables.bitmaps || postscript_name == "NotoColorEmoji"
 }
 
 #[cfg(test)]
@@ -1282,6 +1338,165 @@ mod tests {
             Cow::Borrowed(include_bytes!("../assets/fonts/lilex/Lilex-Bold.ttf")),
         ])?;
         assert_eq!(text_system.all_font_names(), ["IBM Plex Sans", "Lilex"]);
+        Ok(())
+    }
+
+    const GPUI_TEST_COLOR: &[u8] = include_bytes!("../../gpui/test_fonts/GpuiTestColor.ttf");
+    const COLRV1: &[u8] = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../extensions/crates/xgpui-parley/tests/fonts/test_glyphs-glyf_colr_1.ttf"
+    ));
+
+    fn color_backend() -> Result<(CosmicTextSystem, FontId)> {
+        let backend = CosmicTextSystem::new_without_system_fonts("Lilex");
+        backend.add_fonts(vec![
+            Cow::Borrowed(LILEX),
+            Cow::Borrowed(GPUI_TEST_COLOR),
+            Cow::Borrowed(COLRV1),
+        ])?;
+        let color_id = backend.font_id(&gpui::font("GpuiTestColor"))?;
+        Ok((backend, color_id))
+    }
+
+    fn color_params(font_id: FontId, glyph_id: u32, is_emoji: bool) -> RenderGlyphParams {
+        RenderGlyphParams {
+            font_id,
+            glyph_id: GlyphId(glyph_id),
+            font_size: gpui::px(16.0),
+            subpixel_variant: Default::default(),
+            scale_factor: 1.0,
+            is_emoji,
+            subpixel_rendering: false,
+            dilation: 0,
+            color_glyph: gpui::ColorGlyphStyle {
+                palette: 0,
+                foreground: [0x68, 0xed, 0xbb, 0xff],
+            },
+        }
+    }
+
+    // zed#67539 reads color support from the font's tables, not its name.
+    #[test]
+    fn color_tables_are_read_from_the_font() -> Result<()> {
+        let (backend, color_id) = color_backend()?;
+        let lilex_id = backend.font_id(&gpui::font("Lilex"))?;
+        let state = backend.0.read();
+        let tables =
+            |id: FontId| color_tables(state.font_system.db(), state.loaded_font(id).font.id());
+        assert_eq!(tables(lilex_id), ColorTables::default());
+        assert_eq!(
+            tables(color_id),
+            ColorTables {
+                outlines: true,
+                bitmaps: false,
+            }
+        );
+        let bitmaps = ColorTables {
+            outlines: false,
+            bitmaps: true,
+        };
+        assert!(is_emoji_font(bitmaps, "AnyColorBitmapEmoji"));
+        assert!(!is_emoji_font(
+            ColorTables {
+                outlines: true,
+                bitmaps: false,
+            },
+            "Twemoji"
+        ));
+        assert!(is_emoji_font(ColorTables::default(), "NotoColorEmoji"));
+        Ok(())
+    }
+
+    // D5 on cosmic: COLR faces, primary or reached as a fallback, shape as
+    // ordinary text glyphs, so they keep today's text-colored mask rendering.
+    #[test]
+    fn colr_faces_shape_as_text_glyphs() -> Result<()> {
+        let (backend, color_id) = color_backend()?;
+        let layout = backend.layout_line(
+            "Am",
+            gpui::px(16.0),
+            &[gpui::FontRun {
+                font_id: color_id,
+                len: 2,
+            }],
+        );
+        let glyphs = layout
+            .runs
+            .iter()
+            .flat_map(|run| &run.glyphs)
+            .collect::<Vec<_>>();
+        // The fixture maps 'm' to glyph 3; no variation-selector hack drops it.
+        assert_eq!(
+            glyphs.iter().map(|glyph| glyph.id.0).collect::<Vec<_>>(),
+            [1, 3]
+        );
+        assert!(glyphs.iter().all(|glyph| !glyph.is_emoji));
+
+        let lilex_id = backend.font_id(&gpui::font("Lilex"))?;
+        let text = "\u{f0e01}\u{f0b00}";
+        let layout = backend.layout_line(
+            text,
+            gpui::px(68.0),
+            &[gpui::FontRun {
+                font_id: lilex_id,
+                len: text.len(),
+            }],
+        );
+        assert_eq!(layout.runs.len(), 1);
+        assert_ne!(layout.runs[0].font_id, lilex_id, "reached by fallback");
+        assert_eq!(layout.runs[0].glyphs.len(), 2);
+        assert!(layout.runs[0].glyphs.iter().all(|glyph| !glyph.is_emoji));
+        Ok(())
+    }
+
+    // #583: a glyph without color data in a color face. When it is drawn as an
+    // emoji, its outline must still come back as 4-byte polychrome pixels.
+    // Upstream returns the 1-byte mask, which overruns the polychrome upload.
+    #[test]
+    fn non_color_glyph_in_a_color_font_rasterizes_for_its_atlas() -> Result<()> {
+        let (backend, color_id) = color_backend()?;
+        let raster = |glyph_id, is_emoji| -> Result<(Bounds<DevicePixels>, Vec<u8>)> {
+            let params = color_params(color_id, glyph_id, is_emoji);
+            let bounds = backend.glyph_raster_bounds(&params)?;
+            if bounds.is_zero() {
+                return Ok((bounds, Vec::new()));
+            }
+            let (size, bytes) = backend.rasterize_glyph(&params, bounds)?;
+            assert_eq!(size, bounds.size);
+            Ok((bounds, bytes))
+        };
+        let area = |bounds: Bounds<DevicePixels>| {
+            bounds.size.width.0 as usize * bounds.size.height.0 as usize
+        };
+
+        // Glyph 2 ("layer0") has an outline but no COLR record.
+        let (bounds, mask) = raster(2, false)?;
+        assert!(!bounds.is_zero());
+        assert_eq!(mask.len(), area(bounds));
+        let (emoji_bounds, polychrome) = raster(2, true)?;
+        assert_eq!(emoji_bounds, bounds);
+        assert_eq!(polychrome.len(), area(bounds) * 4);
+        let center = (area(bounds) / 2 + bounds.size.width.0 as usize / 2) * 4;
+        assert_eq!(&polychrome[center..center + 4], &[0xbb, 0xed, 0x68, 0xff]);
+
+        // Glyph 1 ("A") is a COLRv0 glyph: palette 0 paints it red. Its base
+        // outline is empty, so the text path draws nothing for it.
+        let (bounds, color) = raster(1, true)?;
+        assert_eq!(color.len(), area(bounds) * 4);
+        let center = (area(bounds) / 2 + bounds.size.width.0 as usize / 2) * 4;
+        let [b, g, r, a] = color[center..center + 4] else {
+            unreachable!()
+        };
+        assert!(
+            b == 0 && g == 0 && r > 0xf0 && a > 0xf0,
+            "{:?}",
+            &color[center..center + 4]
+        );
+        assert!(raster(1, false)?.0.is_zero());
+
+        // Empty and missing glyphs have no image and no bounds (zed#67539).
+        assert!(raster(3, true)?.0.is_zero());
+        assert!(raster(999, true)?.0.is_zero());
         Ok(())
     }
 

@@ -279,7 +279,7 @@ suite svg all "run_tests xgpui-svg lib"
 suite shader all "run_tests xgpui-shader lib"
 suite shell all "run_tests xgpui-shell lib"
 # The shared build enables bench-support; its collectors run single-threaded below.
-suite gpui-core all "run_tests xgpui lib --skip bench_metrics:: --skip app::bench_context::"
+suite gpui-core all "run_tests xgpui lib,test:eq_hash --skip bench_metrics:: --skip app::bench_context::"
 # CRITERION_HOME stops Criterion's fallback `cargo metadata` call.
 suite gpui-bench-metrics all "CRITERION_HOME=$root/target/criterion-tests run_tests xgpui lib bench_metrics:: --test-threads=1"
 suite gpui-bench-context all "CRITERION_HOME=$root/target/criterion-tests run_tests xgpui lib app::bench_context:: --test-threads=1"

@@ -35,6 +35,9 @@ bin = "shell-lab"
 group = "Main interactive labs"
 title = "Shell / window controls"
 about = "Desktop preference inspector and per-window shell override and state controls"
+views = [
+  { name = "native-views", title = "Native AppKit views (macOS)", args = ["--native-views"] },
+]
 
 [[lab.task]]
 name = "custom-cursors"
@@ -603,6 +606,13 @@ profile = "dev"
 cargo = ["test", "--features", "windows-window-tests", "--test", "windows_close"]
 
 [[lab.task]]
+name = "presentability"
+about = "A cloaked window reports Hidden, then Visible, and resumes drawing (#583)"
+platforms = ["windows"]
+profile = "dev"
+cargo = ["test", "--features", "windows-window-tests", "--test", "windows_presentability"]
+
+[[lab.task]]
 name = "shader"
 about = "xgpui-shader custom paint read back from a live window"
 platforms = ["windows", "macos"]
@@ -618,10 +628,17 @@ cargo = ["test", "--features", "shader-window-tests", "--test", "shader_failure_
 
 [[lab.task]]
 name = "macos-frames"
-about = "CAMetalDisplayLink delivery: >30 fps animating, idle stops, live readback (exit 2 = window not visible; rerun)"
+about = "Display-link delivery: >=45 fps animating, idle stops, live readback; #565 idle appearance present, resume after orderOut, WideGamutSdr, native key down to frame (exit 2 = window not visible; rerun)"
 platforms = ["macos"]
 profile = "dev"
 cargo = ["test", "--features", "macos-window-tests", "--test", "macos_frames"]
+
+[[lab.task]]
+name = "macos-native-views"
+about = "Native views (#583 package 08): placement within 2 frames, window-server pixels (draw order, clipping, paint_layer), layer opacity, captured layers, hit testing, mouse, cursor precedence (moves the pointer), keyboard and IME, removal and window close, WideGamutSdr refusals, idle and animating frames (exit 2 = not key/visible, no capture or cursor; rerun)"
+platforms = ["macos"]
+profile = "dev"
+cargo = ["test", "--features", "macos-window-tests", "--test", "macos_native_views"]
 
 [[lab.task]]
 name = "macos-close"

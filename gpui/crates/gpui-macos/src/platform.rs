@@ -1129,18 +1129,15 @@ impl Platform for MacPlatform {
             .detach();
     }
 
-    fn dismiss_system_notification(&self, tag: &str) {
+    fn dismiss_system_notification(&self, tag: &str) -> Task<()> {
         let mut state = self.0.lock();
         let foreground = state.foreground_executor.clone();
         let background = state.background_executor.clone();
-        state
-            .system_notifications
-            .send(
-                &foreground,
-                &background,
-                crate::system_notifications::NotificationCommand::Dismiss(tag.into()),
-            )
-            .detach();
+        state.system_notifications.send(
+            &foreground,
+            &background,
+            crate::system_notifications::NotificationCommand::Dismiss(tag.into()),
+        )
     }
 
     fn on_system_notification_response(

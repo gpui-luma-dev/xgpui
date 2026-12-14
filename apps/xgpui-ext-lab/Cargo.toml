@@ -82,13 +82,15 @@ gpui-linux = { package = "xgpui-linux", path = "../../gpui/crates/gpui-linux", v
 
 [target.'cfg(target_os = "windows")'.dependencies]
 gpui-windows = { package = "xgpui-windows", path = "../../gpui/crates/gpui-windows", version = "6.0.0" }
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dwm", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
 raw-window-handle = { version = "0.6" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui-apple = { package = "xgpui-apple", path = "../../gpui/crates/gpui-apple", version = "8.0.0", features = ["test-support", "font-kit"] }
 gpui-macos = { package = "xgpui-macos", path = "../../gpui/crates/gpui-macos", version = "8.0.0" }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSString"] }
+# shell-lab's native-views view creates AppKit controls (#583 package 08).
+objc2 = "0.6"
 
 objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "CFDictionary", "CFBase"] }
 objc2-core-video = { version = "=0.3.2", default-features = false, features = ["CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"] }
@@ -100,8 +102,8 @@ futures = "0.3"
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 core-foundation = "0.10"
 core-text = "21"
-# Real-window close probe (tests/macos_close.rs).
-objc2 = "0.6"
+# Real-window probes (tests/macos_close.rs, macos_frames.rs, macos_native_views.rs);
+# objc2 itself is a regular macOS dependency (shell-lab native views).
 raw-window-handle = "0.6"
 
 [target.'cfg(target_family = "wasm")'.dependencies]
@@ -260,6 +262,12 @@ harness = false
 required-features = ["windows-window-tests"]
 
 [[test]]
+name = "windows_presentability"
+path = "tests/windows_presentability.rs"
+harness = false
+required-features = ["windows-window-tests"]
+
+[[test]]
 name = "shader_window"
 path = "tests/shader_window.rs"
 harness = false
@@ -280,6 +288,12 @@ required-features = ["macos-window-tests"]
 [[test]]
 name = "macos_frames"
 path = "tests/macos_frames.rs"
+harness = false
+required-features = ["macos-window-tests"]
+
+[[test]]
+name = "macos_native_views"
+path = "tests/macos_native_views.rs"
 harness = false
 required-features = ["macos-window-tests"]
 

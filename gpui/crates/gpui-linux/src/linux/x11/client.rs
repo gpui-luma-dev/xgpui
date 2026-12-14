@@ -4,16 +4,16 @@ use calloop::{
     LoopHandle, RegistrationToken,
     generic::{FdWrapper, Generic},
 };
-use collections::HashMap;
 use core::str;
 use gpui::{Capslock, GraphicalEnvironment};
 use gpui_util::ResultExt as _;
+use gpui_util::collections::{FxHashMap, FxHashSet};
 use http_client::Url;
 use log::Level;
 use smallvec::SmallVec;
 use std::{
     cell::{RefCell, RefMut},
-    collections::{BTreeMap, HashSet},
+    collections::BTreeMap,
     ops::Deref,
     path::PathBuf,
     rc::{Rc, Weak},
@@ -208,7 +208,7 @@ pub struct X11ClientState {
     pub(crate) x_root_index: usize,
     pub(crate) resource_database: Database,
     pub(crate) atoms: XcbAtoms,
-    pub(crate) windows: HashMap<xproto::Window, WindowRef>,
+    pub(crate) windows: FxHashMap<xproto::Window, WindowRef>,
     pub(crate) mouse_focused_window: Option<xproto::Window>,
     pub(crate) keyboard_focused_window: Option<xproto::Window>,
     pub(crate) xkb: xkbc::State,
@@ -227,10 +227,10 @@ pub struct X11ClientState {
     pub(crate) composing: bool,
     pub(crate) pre_key_char_down: Option<Keystroke>,
     pub(crate) cursor_handle: cursor::Handle,
-    pub(crate) cursor_styles: HashMap<xproto::Window, CursorStyle>,
-    pub(crate) cursor_cache: HashMap<CursorStyle, Option<xproto::Cursor>>,
-    system_cursors: HashMap<xproto::Window, LinuxSystemCursor>,
-    system_cursor_cache: HashMap<LinuxSystemCursor, Option<(&'static str, xproto::Cursor)>>,
+    pub(crate) cursor_styles: FxHashMap<xproto::Window, CursorStyle>,
+    pub(crate) cursor_cache: FxHashMap<CursorStyle, Option<xproto::Cursor>>,
+    system_cursors: FxHashMap<xproto::Window, LinuxSystemCursor>,
+    system_cursor_cache: FxHashMap<LinuxSystemCursor, Option<(&'static str, xproto::Cursor)>>,
     pub(crate) invisible_cursor_cache: Option<xproto::Cursor>,
     pub(crate) cursor_hidden_window: Option<xproto::Window>,
 
@@ -532,7 +532,7 @@ impl X11Connection {
                 x_root_index,
                 resource_database,
                 atoms,
-                windows: HashMap::default(),
+                windows: FxHashMap::default(),
                 mouse_focused_window: None,
                 keyboard_focused_window: None,
                 xkb: xkb_state,
@@ -546,10 +546,10 @@ impl X11Connection {
                 composing: false,
 
                 cursor_handle,
-                cursor_styles: HashMap::default(),
-                cursor_cache: HashMap::default(),
-                system_cursors: HashMap::default(),
-                system_cursor_cache: HashMap::default(),
+                cursor_styles: FxHashMap::default(),
+                cursor_cache: FxHashMap::default(),
+                system_cursors: FxHashMap::default(),
+                system_cursor_cache: FxHashMap::default(),
                 cursor_hidden_window: None,
                 invisible_cursor_cache: None,
 
@@ -668,7 +668,7 @@ impl X11Client {
     ) -> Result<(), EventHandlerError> {
         loop {
             let mut events = Vec::new();
-            let mut windows_to_refresh = HashSet::new();
+            let mut windows_to_refresh = FxHashSet::default();
 
             let mut last_key_release = None;
 
@@ -818,7 +818,7 @@ impl X11Client {
                     window.refresh(RequestFrameOptions {
                         require_presentation: true,
                         force_render: false,
-                        signal_at: None,
+                        signal_at: PlatformFrameSignal::capture(Instant::now),
                         signal_source: FrameRequestSource::NativeCallback,
                     });
                 }
@@ -967,7 +967,7 @@ impl X11Client {
                         state.xcb_connection.query_pointer(event.window),
                     ) {
                         state.xdnd_state.position =
-                            Point::new(px(pos.win_x as f32), px(pos.win_y as f32));
+                            xdnd_position(pos.win_x, pos.win_y, state.scale_factor);
                     }
                     if !state.xdnd_state.retrieved {
                         check_reply(
@@ -2723,6 +2723,15 @@ fn make_scroll_wheel_event(
     }
 }
 
+/// Converts a drag-and-drop pointer position, which X11 reports in device pixels, into the
+/// window's logical pixels.
+fn xdnd_position(win_x: i16, win_y: i16, scale_factor: f32) -> Point<Pixels> {
+    Point::new(
+        px(win_x as f32 / scale_factor),
+        px(win_y as f32 / scale_factor),
+    )
+}
+
 fn create_invisible_cursor(
     connection: &XCBConnection,
 ) -> anyhow::Result<crate::linux::x11::client::xproto::Cursor> {
@@ -2900,8 +2909,8 @@ fn legacy_get_randr_scale_factor(connection: &XCBConnection, root: u32) -> Optio
         }
     }
 
-    let mut crtc_infos: HashMap<randr::Crtc, randr::GetCrtcInfoReply> = HashMap::default();
-    let mut valid_outputs: HashSet<randr::Output> = HashSet::new();
+    let mut crtc_infos: FxHashMap<randr::Crtc, randr::GetCrtcInfoReply> = FxHashMap::default();
+    let mut valid_outputs: FxHashSet<randr::Output> = FxHashSet::default();
     for (crtc, cookie) in crtc_cookies {
         if let Ok(reply) = cookie.reply()
             && reply.width > 0
@@ -2923,7 +2932,8 @@ fn legacy_get_randr_scale_factor(connection: &XCBConnection, root: u32) -> Optio
             output_cookies.push((output, cookie));
         }
     }
-    let mut output_infos: HashMap<randr::Output, randr::GetOutputInfoReply> = HashMap::default();
+    let mut output_infos: FxHashMap<randr::Output, randr::GetOutputInfoReply> =
+        FxHashMap::default();
     for (output, cookie) in output_cookies {
         if let Ok(reply) = cookie.reply() {
             output_infos.insert(output, reply);
@@ -3341,6 +3351,21 @@ mod tests {
 
         // Assert pressing space while on the Czech layout still types a space.
         assert_eq!(key_event_state.key_get_utf8(space), " ");
+    }
+
+    #[test]
+    fn xdnd_position_is_in_logical_pixels() {
+        for (scale_factor, expected) in [
+            (1.0, point(px(300.), px(150.))),
+            (1.5, point(px(200.), px(100.))),
+            (2.0, point(px(150.), px(75.))),
+        ] {
+            assert_eq!(
+                xdnd_position(300, 150, scale_factor),
+                expected,
+                "scale {scale_factor}"
+            );
+        }
     }
 }
 

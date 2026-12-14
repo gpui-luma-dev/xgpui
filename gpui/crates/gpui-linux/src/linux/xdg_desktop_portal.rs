@@ -152,10 +152,8 @@ impl Snapshot {
                 value::<String>(values, "org.kde.kdeglobals.KDE", "AnimationDurationFactor")
                     .and_then(|s| desktop_settings::reduced_motion(&s))
             });
-        let text_scale = value::<f64>(values, interface, "text-scaling-factor")
-            .filter(|v| v.is_finite() && *v > 0.0 && *v <= f32::MAX as f64)
-            .map(|v| v as f32)
-            .filter(|v| *v > 0.0);
+        let text_scale =
+            value::<f64>(values, interface, "text-scaling-factor").and_then(text_scale_factor);
         Self {
             preferences: gpui::DesktopPreferences {
                 accent_color: accent,
@@ -258,6 +256,20 @@ fn value<T: TryFrom<ashpd::zbus::zvariant::OwnedValue>>(
         .ok()?
         .try_into()
         .ok()
+}
+
+const MIN_TEXT_SCALE_FACTOR: f32 = 0.5;
+const MAX_TEXT_SCALE_FACTOR: f32 = 3.;
+
+/// A desktop text scale clamped to a usable range, or `None` when it isn't a positive number.
+///
+/// The same range as core's `Platform::text_scale_factor`, so that
+/// `DesktopPreferences::text_scale` and `App::text_scale_factor` report the same value.
+fn text_scale_factor(value: f64) -> Option<f32> {
+    if !value.is_finite() || value <= 0. {
+        return None;
+    }
+    Some((value as f32).clamp(MIN_TEXT_SCALE_FACTOR, MAX_TEXT_SCALE_FACTOR))
 }
 
 fn preference(value: Option<u32>) -> Option<bool> {
@@ -501,6 +513,59 @@ mod tests {
             assert_eq!(s.cursor_size, None);
         }
         assert_eq!(action(Some("unsupported".into())), None);
+    }
+
+    #[test]
+    fn text_scale_factor_is_clamped_to_a_usable_range() {
+        assert_eq!(text_scale_factor(1.0), Some(1.0));
+        assert_eq!(text_scale_factor(1.25), Some(1.25));
+        assert_eq!(text_scale_factor(2.0), Some(2.0));
+        assert_eq!(text_scale_factor(0.1), Some(0.5), "clamped up");
+        assert_eq!(text_scale_factor(10.0), Some(3.0), "clamped down");
+        assert_eq!(text_scale_factor(0.0), None, "not a factor");
+        assert_eq!(text_scale_factor(-1.0), None);
+        assert_eq!(text_scale_factor(f64::NAN), None);
+        assert_eq!(text_scale_factor(f64::INFINITY), None);
+    }
+
+    /// The portal's `text-scaling-factor` is clamped to 0.5..=3.0 (#583, decision D6), so
+    /// `DesktopPreferences::text_scale` and `App::text_scale_factor` agree. A value that isn't
+    /// a positive number is ignored so the native fallback can supply one.
+    #[test]
+    fn text_scaling_factor_is_clamped() {
+        fn text_scale(scale: f64) -> Option<f32> {
+            let values = HashMap::from([(
+                NAMESPACES[1].into(),
+                HashMap::from([("text-scaling-factor".into(), owned(scale))]),
+            )]);
+            Snapshot::from_values(&values).preferences.text_scale
+        }
+        assert_eq!(text_scale(1.25), Some(1.25));
+        assert_eq!(text_scale(10.0), Some(3.0));
+        assert_eq!(text_scale(0.1), Some(0.5));
+        // Rejected rather than clamped.
+        assert_eq!(text_scale(f64::NAN), None);
+        assert_eq!(text_scale(f64::INFINITY), None);
+        assert_eq!(text_scale(0.0), None);
+        assert_eq!(text_scale(-1.25), None);
+        // Above f32::MAX, or so small it rounds to 0.0 as f32: positive, so clamped.
+        assert_eq!(text_scale(1e300), Some(3.0));
+        assert_eq!(text_scale(1e-50), Some(0.5));
+
+        // A rejected portal value reveals the native fallback's value.
+        let fallback = Snapshot {
+            preferences: gpui::DesktopPreferences {
+                text_scale: Some(1.5),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let values = HashMap::from([(
+            NAMESPACES[1].into(),
+            HashMap::from([("text-scaling-factor".into(), owned(f64::NAN))]),
+        )]);
+        let snapshot = Snapshot::from_values(&values).with_fallback(&fallback);
+        assert_eq!(snapshot.preferences.text_scale, Some(1.5));
     }
 
     #[test]

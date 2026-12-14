@@ -106,6 +106,11 @@ jobs:
           shared-key: epic-284-windows-v1
       - name: Windows backend tests (DirectWrite, input, renderer)
         run: cargo test --locked --config .cargo/validation.toml -p xgpui-windows --features test-support --lib -- --test-threads=1
+      # Labs default to release builds; this runs build.rs (fxc) and the
+      # include! of the compiled shaders in release mode (#583).
+      - name: Windows backend release check (compiled shaders)
+        if: ${{ !cancelled() }}
+        run: cargo check --release --locked --config .cargo/validation.toml -p xgpui-windows
       - name: Paint lab path readback and retained replay
         if: ${{ !cancelled() }}
         run: cargo test --locked --config .cargo/validation.toml -p xgpui-ext-lab --bin paint-lab --features wgpu path_paints
@@ -121,6 +126,9 @@ jobs:
       - name: Closing a window logs no errors (#277)
         if: ${{ !cancelled() && hashFiles('apps/xgpui-ext-lab/tests/windows_close.rs') != '' }}
         run: cargo test --locked --config .cargo/validation.toml --manifest-path apps/xgpui-ext-lab/Cargo.toml --features windows-window-tests --test windows_close
+      - name: A cloaked window reports Hidden and resumes drawing (#583)
+        if: ${{ !cancelled() && hashFiles('apps/xgpui-ext-lab/tests/windows_presentability.rs') != '' }}
+        run: cargo test --locked --config .cargo/validation.toml --manifest-path apps/xgpui-ext-lab/Cargo.toml --features windows-window-tests --test windows_presentability
       - name: xgpui-shader custom paint in a real window (DirectX 11)
         if: ${{ !cancelled() && hashFiles('apps/xgpui-ext-lab/tests/shader_window.rs') != '' }}
         run: cargo test --locked --config .cargo/validation.toml --manifest-path apps/xgpui-ext-lab/Cargo.toml --features shader-window-tests --test shader_window

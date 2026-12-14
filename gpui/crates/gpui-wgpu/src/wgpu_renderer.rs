@@ -3,11 +3,11 @@ mod surface_frame;
 use crate::{CompositorGpuHint, DeviceErrorState, WgpuAtlas, WgpuContext};
 use anyhow::{Context as _, Result};
 use bytemuck::{Pod, Zeroable};
-use collections::FxHashMap;
 use gpui::{
     AtlasTextureId, Background, Bounds, DevicePixels, GpuSpecs, Path, Point, PrimitiveBatch,
     ScaledPixels, Scene, Size, get_gamma_correction_ratios,
 };
+use gpui_util::collections::FxHashMap;
 use log::warn;
 #[cfg(not(target_family = "wasm"))]
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
@@ -30,20 +30,27 @@ const STORAGE_BUFFER_SHADERS: &str = concat!(
     include_str!("shaders_storage.wgsl"),
 );
 
-/// Shader variant for WebGL2, which has no storage buffers: the shared shader
-/// logic plus the texture-based instance transport.
+/// Shader variant for adapters without storage buffers (WebGL2 and some OpenGL
+/// ES drivers): the shared shader logic plus the texture-based instance transport.
 const WEBGL_SHADERS: &str = concat!(
     include_str!("shaders.wgsl"),
     include_str!("shaders_webgl.wgsl"),
 );
 
-/// Subpixel text rendering requires dual-source blending, which WebGL2 lacks, so
-/// this variant only ever runs with the storage-buffer transport. The `enable`
-/// directive must precede all declarations.
-const SUBPIXEL_SHADERS: &str = concat!(
+/// Subpixel text rendering requires dual-source blending, so it gets its own
+/// variant for each instance transport. The `enable` directive must precede all
+/// declarations.
+const SUBPIXEL_STORAGE_BUFFER_SHADERS: &str = concat!(
     "enable dual_source_blending;\n",
     include_str!("shaders.wgsl"),
     include_str!("shaders_storage.wgsl"),
+    include_str!("shaders_subpixel.wgsl"),
+);
+
+const SUBPIXEL_WEBGL_SHADERS: &str = concat!(
+    "enable dual_source_blending;\n",
+    include_str!("shaders.wgsl"),
+    include_str!("shaders_webgl.wgsl"),
     include_str!("shaders_subpixel.wgsl"),
 );
 
@@ -189,7 +196,7 @@ struct InstanceBinding {
     bind_group: wgpu::BindGroup,
     /// Index of the allocation's first instance within the bound data. Always
     /// zero on the storage-buffer path, where the binding offset already
-    /// positions the array; on the WebGL texture path the shader indexes the
+    /// positions the array; on the texture path the shader indexes the
     /// shared instance texture absolutely, so draws must offset their
     /// instance (or vertex) ranges by this value.
     first_instance: u32,
@@ -217,8 +224,8 @@ pub type GpuContext = Rc<RefCell<Option<WgpuContext>>>;
 
 enum InstanceData {
     Storage(wgpu::Buffer),
-    // WebGL2 has no storage buffers. A uint texture keeps the records available to both shader
-    // stages while preserving integer and floating-point bit patterns exactly.
+    // Used when storage buffers are unavailable. A uint texture keeps the records available to
+    // both shader stages while preserving integer and floating-point bit patterns exactly.
     Texture {
         texture: wgpu::Texture,
         view: wgpu::TextureView,
@@ -272,7 +279,7 @@ struct WgpuRendererCore {
     instance_data_capacity: u64,
     max_instance_data_size: u64,
     instance_data_alignment: u64,
-    uses_webgl_instance_data: bool,
+    uses_texture_instance_data: bool,
     rendering_params: RenderingParameters,
     is_bgr: bool,
     dual_source_blending: bool,
@@ -558,7 +565,7 @@ impl WgpuRenderer {
             atlas.clone(),
             surface_format,
             alpha_mode,
-            context.uses_webgl_instance_data(),
+            context.uses_texture_instance_data(),
         );
 
         Ok(Self {
@@ -583,7 +590,7 @@ impl WgpuRenderer {
 impl WgpuRendererCore {
     fn create_bind_group_layouts(
         device: &wgpu::Device,
-        uses_webgl_instance_data: bool,
+        uses_texture_instance_data: bool,
     ) -> WgpuBindGroupLayouts {
         let globals =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -619,7 +626,7 @@ impl WgpuRendererCore {
         let instance_data_entry = wgpu::BindGroupLayoutEntry {
             binding: 0,
             visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-            ty: if uses_webgl_instance_data {
+            ty: if uses_texture_instance_data {
                 wgpu::BindingType::Texture {
                     sample_type: wgpu::TextureSampleType::Uint,
                     view_dimension: wgpu::TextureViewDimension::D2,
@@ -706,7 +713,7 @@ impl WgpuRendererCore {
             ],
         });
 
-        let path_tiles = (!uses_webgl_instance_data).then(|| {
+        let path_tiles = (!uses_texture_instance_data).then(|| {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("path_tiles_layout"),
                 entries: &[0, 1, 2].map(|binding| wgpu::BindGroupLayoutEntry {
@@ -780,7 +787,7 @@ impl WgpuRendererCore {
         alpha_mode: wgpu::CompositeAlphaMode,
         path_sample_count: u32,
         dual_source_blending: bool,
-        uses_webgl_instance_data: bool,
+        uses_texture_instance_data: bool,
     ) -> WgpuPipelines {
         // Diagnostic guard: verify the device actually has
         // DUAL_SOURCE_BLENDING. We have a crash report (ZED-5G1) where a
@@ -802,13 +809,12 @@ impl WgpuRendererCore {
                 device.features(),
             );
         }
-        let dual_source_blending =
-            dual_source_blending && device_has_feature && !uses_webgl_instance_data;
+        let dual_source_blending = dual_source_blending && device_has_feature;
 
-        let shader_source = if uses_webgl_instance_data {
-            WEBGL_SHADERS
+        let (shader_source, subpixel_shader_source) = if uses_texture_instance_data {
+            (WEBGL_SHADERS, SUBPIXEL_WEBGL_SHADERS)
         } else {
-            STORAGE_BUFFER_SHADERS
+            (STORAGE_BUFFER_SHADERS, SUBPIXEL_STORAGE_BUFFER_SHADERS)
         };
         let shader_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("gpui_shaders"),
@@ -818,7 +824,7 @@ impl WgpuRendererCore {
         let subpixel_shader_module = if dual_source_blending {
             Some(device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("gpui_subpixel_shaders"),
-                source: wgpu::ShaderSource::Wgsl(SUBPIXEL_SHADERS.into()),
+                source: wgpu::ShaderSource::Wgsl(subpixel_shader_source.into()),
             }))
         } else {
             None
@@ -909,7 +915,7 @@ impl WgpuRendererCore {
             &shader_module,
         );
 
-        let opaque_quads = (!uses_webgl_instance_data).then(|| {
+        let opaque_quads = (!uses_texture_instance_data).then(|| {
             create_pipeline(
                 "opaque_quads",
                 "vs_opaque_quad",
@@ -1026,7 +1032,7 @@ impl WgpuRendererCore {
 
             Some(create_pipeline(
                 "subpixel_sprites",
-                "vs_subpixel_sprite",
+                "vs_mono_sprite",
                 "fs_subpixel_sprite",
                 &layouts.globals,
                 &layouts.instances,
@@ -1222,7 +1228,7 @@ impl WgpuRenderer {
             new_alpha_mode,
             core.rendering_params.path_sample_count,
             core.dual_source_blending,
-            core.uses_webgl_instance_data,
+            core.uses_texture_instance_data,
         );
 
         if let RendererState::Ready { surface, core } = &self.state {
@@ -1368,6 +1374,10 @@ impl WgpuRenderer {
         }
 
         core.resources.queue.present(frame);
+        #[cfg(not(target_family = "wasm"))]
+        if core.atlas.take_dropped_textures() {
+            core.atlas.schedule_reclaim_poll();
+        }
         true
     }
 }
@@ -1378,14 +1388,14 @@ impl WgpuRendererCore {
         atlas: Arc<WgpuAtlas>,
         target_format: wgpu::TextureFormat,
         alpha_mode: wgpu::CompositeAlphaMode,
-        uses_webgl_instance_data: bool,
+        uses_texture_instance_data: bool,
     ) -> Self {
         let device = Arc::clone(&context.device);
         let queue = Arc::clone(&context.queue);
         let rendering_params = RenderingParameters::new(&context.adapter, target_format);
-        let dual_source_blending =
-            context.supports_dual_source_blending() && !uses_webgl_instance_data;
-        let bind_group_layouts = Self::create_bind_group_layouts(&device, uses_webgl_instance_data);
+        let dual_source_blending = context.supports_dual_source_blending();
+        let bind_group_layouts =
+            Self::create_bind_group_layouts(&device, uses_texture_instance_data);
         let pipelines = Self::create_pipelines(
             &device,
             &bind_group_layouts,
@@ -1393,7 +1403,7 @@ impl WgpuRendererCore {
             alpha_mode,
             rendering_params.path_sample_count,
             dual_source_blending,
-            uses_webgl_instance_data,
+            uses_texture_instance_data,
         );
         let atlas_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("atlas_sampler"),
@@ -1417,7 +1427,7 @@ impl WgpuRendererCore {
             instance_data_capacity,
             max_instance_data_size,
             instance_data_alignment,
-        ) = if uses_webgl_instance_data {
+        ) = if uses_texture_instance_data {
             let max_texture_dimension = device.limits().max_texture_dimension_2d;
             let max_instance_data_size = (u64::from(max_texture_dimension).pow(2)
                 * INSTANCE_TEXTURE_TEXEL_SIZE)
@@ -1525,7 +1535,7 @@ impl WgpuRendererCore {
             instance_data_capacity,
             max_instance_data_size,
             instance_data_alignment,
-            uses_webgl_instance_data,
+            uses_texture_instance_data,
             rendering_params,
             is_bgr: false,
             dual_source_blending,
@@ -2189,6 +2199,9 @@ impl WgpuRendererCore {
                         }
                     }
                     PrimitiveBatch::Surfaces(_surfaces) => {}
+                    // Native views are only composited by the Metal renderer;
+                    // no other platform attaches one, so scenes never hold any.
+                    PrimitiveBatch::NativeViews(_) => {}
                 }
             }
         }
@@ -2335,7 +2348,7 @@ impl WgpuRendererCore {
         PathTileUpload::new(
             tiles.tiles().len(),
             tiles.curves().len(),
-            self.uses_webgl_instance_data,
+            self.uses_texture_instance_data,
             self.instance_data_alignment,
         )
     }
@@ -2637,7 +2650,7 @@ impl WgpuRendererCore {
         // reserve the 16-byte minimum.
         let size = (data.len() as u64).max(16);
         let stride = (std::mem::size_of::<T>() as u64).max(1);
-        let (alignment, allocation_size) = if self.uses_webgl_instance_data {
+        let (alignment, allocation_size) = if self.uses_texture_instance_data {
             // The texture transport has no binding offset: the shader indexes
             // the instance texture absolutely, so each allocation must start on
             // a whole instance (a stride multiple) and a whole texel, and must
@@ -2657,7 +2670,7 @@ impl WgpuRendererCore {
         }
         *instance_offset = offset + allocation_size;
 
-        let first_instance = if self.uses_webgl_instance_data {
+        let first_instance = if self.uses_texture_instance_data {
             u32::try_from(offset / stride).context("instance index exceeds u32 range")?
         } else {
             0
@@ -2805,9 +2818,9 @@ impl WgpuRendererCore {
         // Bind groups created earlier in the frame keep the previous buffer or
         // texture alive, so allocations written before the grow remain valid;
         // only subsequent writes land in the new allocation.
-        let uses_webgl_instance_data = self.uses_webgl_instance_data;
+        let uses_texture_instance_data = self.uses_texture_instance_data;
         let resources = self.resources_mut();
-        if uses_webgl_instance_data {
+        if uses_texture_instance_data {
             let max_texture_dimension = resources.device.limits().max_texture_dimension_2d;
             let (instance_data, actual_capacity) =
                 Self::create_instance_texture(&resources.device, capacity, max_texture_dimension);
@@ -3501,7 +3514,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     const BLACK: [u8; 4] = [0, 0, 0, 255];
 
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
     #[test]
     fn webgl_texture_transport_draws_paths_at_distinct_offsets() -> anyhow::Result<()> {
         use gpui::{
@@ -3546,6 +3559,112 @@ mod tests {
         assert_eq!(image.get_pixel(8, 12).0, [255, 0, 0, 255]);
         assert_eq!(image.get_pixel(18, 12).0, [0, 0, 0, 255]);
         assert_eq!(image.get_pixel(30, 12).0, [0, 0, 255, 255]);
+        Ok(())
+    }
+
+    /// Subpixel text used to need the storage-buffer transport. Adapters without
+    /// storage buffers now draw it from the instance texture whenever they support
+    /// dual-source blending (zed#67323), through `vs_mono_sprite`.
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    #[test]
+    fn texture_transport_draws_subpixel_sprites() -> anyhow::Result<()> {
+        use gpui::{
+            AtlasKey, ColorGlyphStyle, DevicePixels, FontId, GlyphId, PlatformAtlas as _,
+            PlatformHeadlessRenderer as _, RenderGlyphParams, ScaledPixels, Scene,
+            TransformationMatrix, point, px,
+        };
+        use std::borrow::Cow;
+
+        let scaled = |x: f32, y: f32, width: f32, height: f32| Bounds {
+            origin: point(ScaledPixels(x), ScaledPixels(y)),
+            size: Size {
+                width: ScaledPixels(width),
+                height: ScaledPixels(height),
+            },
+        };
+        for texture_transport in [false, true] {
+            let mut renderer = WgpuHeadlessRenderer::new_with_texture_transport(texture_transport)?;
+            if !renderer.context.supports_dual_source_blending() {
+                eprintln!("skipping: adapter lacks dual-source blending");
+                return Ok(());
+            }
+            assert!(renderer.core.dual_source_blending);
+            assert!(
+                renderer
+                    .core
+                    .resources()
+                    .pipelines
+                    .subpixel_sprites
+                    .is_some()
+            );
+
+            let key = AtlasKey::Glyph(RenderGlyphParams {
+                font_id: FontId(0),
+                glyph_id: GlyphId(1),
+                font_size: px(16.),
+                subpixel_variant: Point::default(),
+                scale_factor: 1.,
+                is_emoji: false,
+                subpixel_rendering: true,
+                dilation: 0,
+                color_glyph: ColorGlyphStyle::default(),
+            });
+            let tile_size = Size {
+                width: DevicePixels(8),
+                height: DevicePixels(8),
+            };
+            let tile = renderer
+                .core
+                .atlas
+                .get_or_insert_with(key, &mut || {
+                    Ok(Some((tile_size, Cow::Owned(vec![255; 8 * 8 * 4]))))
+                })?
+                .expect("tile");
+
+            // The quad gives the sprite allocation a nonzero first instance on the
+            // texture path.
+            let background = scaled(0., 0., 24., 16.);
+            let mut scene = Scene::default();
+            scene.insert_primitive(Quad {
+                order: 0,
+                border_style: BorderStyle::Solid,
+                bounds: background,
+                content_mask: ContentMask { bounds: background },
+                background: gpui::blue().into(),
+                border_color: gpui::blue(),
+                corner_radii: Corners::default(),
+                border_widths: Edges::default(),
+            });
+            let sprite = scaled(8., 4., 8., 8.);
+            scene.insert_primitive(SubpixelSprite {
+                order: 0,
+                pad: 0,
+                tile,
+                bounds: sprite,
+                content_mask: ContentMask { bounds: background },
+                color: gpui::red(),
+                transformation: TransformationMatrix::unit(),
+            });
+            scene.finish();
+
+            let image = renderer.render_scene_to_image(
+                &scene,
+                Size {
+                    width: DevicePixels(24),
+                    height: DevicePixels(16),
+                },
+            )?;
+            let mut observed = renderer.observed_error_generation;
+            assert_eq!(renderer.context.errors().observe_error(&mut observed), None);
+            for (x, y, expected) in [(12, 8, [255, 0, 0, 255]), (2, 8, [0, 0, 255, 255])] {
+                let actual = image.get_pixel(x, y).0;
+                assert!(
+                    actual.iter().zip(expected).all(|(a, e)| a.abs_diff(e) <= 3),
+                    "texture_transport={texture_transport}: pixel ({x}, {y}) was {actual:?}, \
+                     expected {expected:?}"
+                );
+            }
+        }
         Ok(())
     }
 
@@ -3658,9 +3777,18 @@ mod tests {
     }
 
     #[test]
-    fn subpixel_shader_is_valid_wgsl() {
+    fn subpixel_storage_buffer_shader_is_valid_wgsl() {
         validate_wgsl(
-            SUBPIXEL_SHADERS,
+            SUBPIXEL_STORAGE_BUFFER_SHADERS,
+            naga::valid::Capabilities::DUAL_SOURCE_BLENDING,
+        );
+    }
+
+    #[test]
+    fn subpixel_webgl_shader_is_valid_wgsl_without_storage_buffers() {
+        assert!(!SUBPIXEL_WEBGL_SHADERS.contains("var<storage"));
+        validate_wgsl(
+            SUBPIXEL_WEBGL_SHADERS,
             naga::valid::Capabilities::DUAL_SOURCE_BLENDING,
         );
     }

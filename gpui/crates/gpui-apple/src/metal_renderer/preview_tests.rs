@@ -251,3 +251,159 @@ fn retained_shaped_line_repaints_after_its_page_is_reclaimed() -> Result<()> {
     assert_eq!(draw(Some(committed))?, before);
     Ok(())
 }
+
+fn image_key(id: usize) -> gpui::AtlasKey {
+    gpui::AtlasKey::Image(gpui::RenderImageParams {
+        image_id: gpui::ImageId(id),
+        frame_index: 0,
+    })
+}
+
+fn insert_square(
+    atlas: &MetalAtlas,
+    key: gpui::AtlasKey,
+    side: i32,
+    bytes_per_pixel: usize,
+) -> Result<gpui::AtlasTile> {
+    use gpui::PlatformAtlas as _;
+    let extent = size(DevicePixels(side), DevicePixels(side));
+    let bytes = vec![255; side as usize * side as usize * bytes_per_pixel];
+    atlas
+        .get_or_insert_with(key, &mut || {
+            Ok(Some((extent, std::borrow::Cow::Borrowed(bytes.as_slice()))))
+        })?
+        .context("atlas tile should be allocated")
+}
+
+/// B2 (#583): every Metal submission passes through `render_frame`, which must
+/// hold the atlas frame guard until the command buffer completes. A packed
+/// tile removed in between keeps its space; reusing it would overwrite pixels
+/// the GPU has yet to sample.
+#[test]
+fn packed_tile_removed_during_a_pending_submission_keeps_its_space() -> Result<()> {
+    use gpui::PlatformAtlas as _;
+    let mut renderer = MetalHeadlessRenderer::new()?;
+    let atlas = renderer.renderer.sprite_atlas().clone();
+    let keeper = insert_square(&atlas, image_key(1), 64, 4)?;
+    let sampled = insert_square(&atlas, image_key(2), 500, 4)?;
+    let neighbour = insert_square(&atlas, image_key(3), 500, 4)?;
+    assert_eq!(sampled.texture_id, keeper.texture_id);
+    assert_eq!(neighbour.texture_id, keeper.texture_id);
+
+    let mut scene = Scene::default();
+    let bounds = Bounds::new(
+        point(ScaledPixels(0.), ScaledPixels(0.)),
+        size(ScaledPixels(8.), ScaledPixels(8.)),
+    );
+    scene.insert_primitive(gpui::PolychromeSprite {
+        order: 0,
+        pad: 0,
+        tile: sampled,
+        bounds,
+        content_mask: ContentMask { bounds },
+        grayscale: false.into(),
+        opacity: 1.,
+        corner_radii: Default::default(),
+    });
+    scene.finish();
+    let frame =
+        renderer.prepare_validation_frame(&scene, size(DevicePixels(8), DevicePixels(8)))?;
+
+    atlas.remove(&image_key(2));
+    let during = insert_square(&atlas, image_key(4), 500, 4)?;
+    assert_ne!(
+        during.texture_id, keeper.texture_id,
+        "a tile sampled by a pending submission was reused"
+    );
+    atlas.remove(&image_key(4));
+
+    frame.command.commit();
+    frame.command.waitUntilCompleted();
+    // Completion handlers may still be running when the wait returns.
+    let mut reused = false;
+    for _ in 0..200 {
+        if insert_square(&atlas, image_key(5), 500, 4)?.texture_id == keeper.texture_id {
+            reused = true;
+            break;
+        }
+        atlas.remove(&image_key(5));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(
+        reused,
+        "the space never returned after the submission completed"
+    );
+    Ok(())
+}
+
+/// B2 (#583): preview glyph pages live beside the new packed and dedicated
+/// pages. They report their bytes, a scale-change sweep forgets preview glyphs
+/// as it does ordinary ones, and an open atlas frame doesn't affect them.
+#[test]
+fn preview_pages_coexist_with_packed_and_dedicated_pages() -> Result<()> {
+    use gpui::{
+        AtlasKey, FontId, GlyphId, PlatformAtlas as _, PreviewAtlasTile, RenderGlyphParams,
+    };
+    let renderer = MetalHeadlessRenderer::new()?;
+    let atlas = renderer.renderer.sprite_atlas().clone();
+    let glyph = |id| RenderGlyphParams {
+        font_id: FontId(1),
+        glyph_id: GlyphId(id),
+        font_size: gpui::px(16.),
+        scale_factor: 1.,
+        subpixel_variant: Default::default(),
+        is_emoji: false,
+        color_glyph: Default::default(),
+        subpixel_rendering: false,
+        dilation: 0,
+    };
+    let builds = Cell::new(0);
+    let preview = |id| {
+        atlas.preview_glyph(&glyph(id), &mut || {
+            builds.set(builds.get() + 1);
+            Ok((size(DevicePixels(16), DevicePixels(16)), vec![255; 256]))
+        })
+    };
+    let PreviewAtlasTile::Resident(preview_tile, Some(_pin)) = preview(1)? else {
+        anyhow::bail!("expected a resident preview glyph");
+    };
+    let ordinary = insert_square(&atlas, AtlasKey::Glyph(glyph(2)), 16, 1)?;
+    let image = insert_square(&atlas, image_key(1), 600, 4)?;
+    let ids = [
+        preview_tile.texture_id,
+        ordinary.texture_id,
+        image.texture_id,
+    ];
+    assert!(ids[0] != ids[1] && ids[0] != ids[2] && ids[1] != ids[2]);
+    let preview_page = atlas
+        .metal_texture(preview_tile.texture_id)
+        .context("preview page")?;
+    assert_eq!(
+        atlas.texture_bytes(preview_tile.texture_id),
+        objc2_metal::MTLResource::allocatedSize(&*preview_page)
+    );
+    let image_page = atlas
+        .metal_texture(image.texture_id)
+        .context("image page")?;
+    assert_eq!((image_page.width(), image_page.height()), (600, 600));
+    assert!(atlas.texture_bytes(image.texture_id) >= 600 * 600 * 4);
+
+    let frame = atlas.begin_frame();
+    atlas.remove_where(
+        &mut |key| matches!(key, AtlasKey::Glyph(params) if params.scale_factor != 2.),
+    );
+    assert!(atlas.metal_texture(ordinary.texture_id).is_none());
+    // The preview page retires whole, so it stays until reclaimed.
+    assert!(atlas.metal_texture(preview_tile.texture_id).is_some());
+    let calls = builds.get();
+    assert!(matches!(preview(1)?, PreviewAtlasTile::Resident(..)));
+    assert_eq!(
+        builds.get(),
+        calls + 1,
+        "the sweep must forget preview glyphs"
+    );
+    atlas.remove(&image_key(1));
+    assert!(atlas.metal_texture(image.texture_id).is_none());
+    drop(frame);
+    Ok(())
+}

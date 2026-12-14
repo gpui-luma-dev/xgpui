@@ -20,6 +20,7 @@ use windows::{
 use crate::*;
 use gpui::*;
 
+// Upstream GPUI's private messages keep upstream's numbers.
 pub(crate) const WM_GPUI_CURSOR_STYLE_CHANGED: u32 = WM_USER + 1;
 pub(crate) const WM_GPUI_CLOSE_ONE_WINDOW: u32 = WM_USER + 2;
 pub(crate) const WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD: u32 = WM_USER + 3;
@@ -27,10 +28,19 @@ pub(crate) const WM_GPUI_DOCK_MENU_ACTION: u32 = WM_USER + 4;
 pub(crate) const WM_GPUI_FORCE_UPDATE_WINDOW: u32 = WM_USER + 5;
 pub(crate) const WM_GPUI_KEYBOARD_LAYOUT_CHANGED: u32 = WM_USER + 6;
 pub(crate) const WM_GPUI_GPU_DEVICE_LOST: u32 = WM_USER + 7;
-/// Device recovery failed. On the platform window, `lparam` owns a `Box<String>` reason.
-pub(crate) const WM_GPUI_GPU_DEVICE_FAILED: u32 = WM_USER + 8;
 pub(crate) const WM_GPUI_DISPLAYS_CHANGED: u32 = WM_USER + 10;
-pub(crate) const WM_GPUI_REFRESH_SYSTEM_CURSOR: u32 = WM_USER + 11;
+pub(crate) const WM_GPUI_PRESENTABILITY_CHANGED: u32 = WM_USER + 11;
+
+/// xgpui's own private messages start well above upstream GPUI's, so a message
+/// that a later upstream release adds can keep its upstream number. Every
+/// `WM_GPUI_*` message must be distinct: `window_message_tests` checks this.
+const WM_XGPUI_FIRST: u32 = WM_USER + 0x100;
+/// Device recovery failed. On the platform window, `lparam` owns a `Box<String>` reason.
+pub(crate) const WM_GPUI_GPU_DEVICE_FAILED: u32 = WM_XGPUI_FIRST;
+pub(crate) const WM_GPUI_REFRESH_SYSTEM_CURSOR: u32 = WM_XGPUI_FIRST + 1;
+/// Posted to the platform window to deliver desktop preference changes after
+/// the message that reported them returns.
+pub(crate) const WM_GPUI_DESKTOP_PREFERENCES_CHANGED: u32 = WM_XGPUI_FIRST + 2;
 
 const SIZE_MOVE_LOOP_TIMER_ID: usize = 1;
 
@@ -171,6 +181,7 @@ impl WindowsWindowInner {
             WM_SHOWWINDOW => self.handle_window_visibility_changed(handle, wparam),
             DM_POINTERHITTEST => self.handle_dm_pointer_hit_test(wparam),
             WM_GETOBJECT => self.handle_wm_getobject(wparam, lparam),
+            WM_GPUI_PRESENTABILITY_CHANGED => self.handle_presentability_changed(wparam),
             WM_GPUI_CURSOR_STYLE_CHANGED
             | WM_GPUI_FORCE_UPDATE_WINDOW
             | WM_GPUI_GPU_DEVICE_LOST
@@ -1383,6 +1394,17 @@ impl WindowsWindowInner {
         None
     }
 
+    /// The vsync thread saw the window become presentable or stop being so.
+    /// Cloaking, e.g. switching virtual desktops, sends the window no message
+    /// of its own.
+    fn handle_presentability_changed(self: &Rc<Self>, wparam: WPARAM) -> Option<isize> {
+        if wparam.0 != self.validation_number {
+            return None;
+        }
+        self.report_visibility();
+        Some(0)
+    }
+
     // The window procedure can run while GPUI is updating this window (e.g.
     // `ShowWindow` from an action handler), so deliver observers after that
     // update completes, as activation does. The state is read at delivery so
@@ -1951,6 +1973,105 @@ mod synthetic_mouse_move_tests {
         assert!(!is_synthetic_mouse_move(None, None, at));
         // The first move after the window opens at the origin reports.
         assert!(!is_synthetic_mouse_move(None, None, point(px(0.), px(0.))));
+    }
+}
+
+#[cfg(test)]
+mod window_message_tests {
+    // Not `use super::*`: that brings in `gpui::test`, which shadows the
+    // built-in `#[test]` and recurses without limit.
+    use super::{
+        WM_GPUI_CLOSE_ONE_WINDOW, WM_GPUI_CURSOR_STYLE_CHANGED,
+        WM_GPUI_DESKTOP_PREFERENCES_CHANGED, WM_GPUI_DISPLAYS_CHANGED, WM_GPUI_DOCK_MENU_ACTION,
+        WM_GPUI_FORCE_UPDATE_WINDOW, WM_GPUI_GPU_DEVICE_FAILED, WM_GPUI_GPU_DEVICE_LOST,
+        WM_GPUI_KEYBOARD_LAYOUT_CHANGED, WM_GPUI_PRESENTABILITY_CHANGED,
+        WM_GPUI_REFRESH_SYSTEM_CURSOR, WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{WM_APP, WM_USER};
+
+    /// Every private `WM_GPUI_*` message, wherever it is defined or handled.
+    const MESSAGES: [(&str, u32); 12] = [
+        ("WM_GPUI_CURSOR_STYLE_CHANGED", WM_GPUI_CURSOR_STYLE_CHANGED),
+        ("WM_GPUI_CLOSE_ONE_WINDOW", WM_GPUI_CLOSE_ONE_WINDOW),
+        (
+            "WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD",
+            WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD,
+        ),
+        ("WM_GPUI_DOCK_MENU_ACTION", WM_GPUI_DOCK_MENU_ACTION),
+        ("WM_GPUI_FORCE_UPDATE_WINDOW", WM_GPUI_FORCE_UPDATE_WINDOW),
+        (
+            "WM_GPUI_KEYBOARD_LAYOUT_CHANGED",
+            WM_GPUI_KEYBOARD_LAYOUT_CHANGED,
+        ),
+        ("WM_GPUI_GPU_DEVICE_LOST", WM_GPUI_GPU_DEVICE_LOST),
+        ("WM_GPUI_DISPLAYS_CHANGED", WM_GPUI_DISPLAYS_CHANGED),
+        (
+            "WM_GPUI_PRESENTABILITY_CHANGED",
+            WM_GPUI_PRESENTABILITY_CHANGED,
+        ),
+        ("WM_GPUI_GPU_DEVICE_FAILED", WM_GPUI_GPU_DEVICE_FAILED),
+        (
+            "WM_GPUI_REFRESH_SYSTEM_CURSOR",
+            WM_GPUI_REFRESH_SYSTEM_CURSOR,
+        ),
+        (
+            "WM_GPUI_DESKTOP_PREFERENCES_CHANGED",
+            WM_GPUI_DESKTOP_PREFERENCES_CHANGED,
+        ),
+    ];
+
+    /// Every private `WM_GPUI_*` message has its own number, even across the
+    /// window and platform procedures. A `match` with two equal constants only
+    /// warns about an unreachable arm, so a collision silently routes one
+    /// message to the other's handler, and `WM_GPUI_GPU_DEVICE_FAILED` owns a
+    /// `Box` in its `lparam`. Upstream 1.32.0 numbered its new
+    /// `WM_GPUI_PRESENTABILITY_CHANGED` `WM_USER + 11`, which xgpui already
+    /// used twice (#583, risk 1).
+    #[test]
+    fn gpui_messages_are_distinct() {
+        for (index, (name, value)) in MESSAGES.iter().enumerate() {
+            assert!(
+                (WM_USER..WM_APP).contains(value),
+                "{name} must be a WM_USER message"
+            );
+            for (other_name, other_value) in &MESSAGES[index + 1..] {
+                assert_ne!(value, other_value, "{name} collides with {other_name}");
+            }
+        }
+    }
+
+    /// `MESSAGES` lists every `WM_GPUI_*` constant in this crate, so a
+    /// message added by an upstream merge can't skip the check above.
+    #[test]
+    fn every_gpui_message_is_checked() {
+        fn visit(dir: &std::path::Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    visit(&path, found);
+                } else if path.extension().is_some_and(|extension| extension == "rs") {
+                    let source = std::fs::read_to_string(&path).unwrap();
+                    found.extend(source.lines().filter_map(|line| {
+                        let line = line.trim_start();
+                        let line = ["pub(crate) ", "pub "]
+                            .iter()
+                            .find_map(|visibility| line.strip_prefix(visibility))
+                            .unwrap_or(line);
+                        let (name, _) = line.strip_prefix("const WM_GPUI_")?.split_once(':')?;
+                        Some(format!("WM_GPUI_{}", name.trim()))
+                    }));
+                }
+            }
+        }
+        let mut found = Vec::new();
+        visit(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut found,
+        );
+        found.sort();
+        let mut listed: Vec<String> = MESSAGES.iter().map(|(name, _)| name.to_string()).collect();
+        listed.sort();
+        assert_eq!(found, listed);
     }
 }
 
