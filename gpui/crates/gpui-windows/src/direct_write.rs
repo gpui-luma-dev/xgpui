@@ -2894,8 +2894,19 @@ mod font_variation_tests {
         let flex = interval_for("Roboto Flex", None)?;
         assert_eq!(interval_for("Roboto Flex", Some(("wdth", 25.0)))?, flex);
         assert_eq!(interval_for("Roboto Flex", Some(("wdth", 151.0)))?, flex);
-        let inter = interval_for("Inter Variable", None)?;
-        let inter_display = interval_for("Inter Variable", Some(("opsz", 32.0)))?;
+        // DirectWrite names a variable font's family from its STAT table.
+        // Inter's default `opsz` value ("Text") isn't elidable, so the family
+        // isn't plain "Inter Variable" here; use the name DirectWrite lists.
+        let names = super::get_font_names_from_collection(
+            &fonts.state.read().custom_font_collection,
+            &fonts.components.locale,
+        );
+        let inter_family = names
+            .iter()
+            .find(|name| name.starts_with("Inter Variable") && !name.contains("Display"))
+            .with_context(|| format!("no Inter text family in {names:?}"))?;
+        let inter = interval_for(inter_family, None)?;
+        let inter_display = interval_for(inter_family, Some(("opsz", 32.0)))?;
         assert!((inter - px(size * 4.0 * 576.0 / 2048.0)).abs() < px(0.01));
         assert!((inter_display - px(size * 4.0 * 512.0 / 2048.0)).abs() < px(0.01));
         Ok(())
