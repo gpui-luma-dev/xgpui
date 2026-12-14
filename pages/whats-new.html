@@ -20,6 +20,38 @@
 </aside>
 <main id="content" tabindex="-1">
 <p><a href="index.html">← Overview</a></p><article class="extension-document"><h1 id="whats-new">What's new</h1>
+<h2 id="xgpui-8-0-0">XGPUI 8.0.0 — GPUI 1.32.0, native macOS views and the atlas leak fix</h2>
+<p>XGPUI now tracks gpui-unofficial 1.32.0 (Zed <code>v1.32.0</code>), its last release. Later imports come from zed-industries/gpui.</p>
+<ul>
+<li><strong>Native views on macOS.</strong> Put an AppKit <code>NSView</code> in GPUI’s scene with <code>NativeView</code>. GPUI places, clips, orders and hides it, and routes focus, keys and hit testing. Try it with <code>just shell native-views</code>.</li>
+<li><strong>Smoother macOS frames.</strong> Frames are driven by <code>CADisplayLink</code>, and a key press can draw at once instead of waiting for the next tick.</li>
+<li><strong>Atlas leak fix.</strong> Dropped images are evicted once no frame paints them, inactive images over a 64 MiB budget are evicted least recently used, and a scale change evicts stale glyphs.</li>
+<li><strong>Text.</strong> Truncation keeps grapheme clusters whole, tabs are four spaces of the line’s font, and Linux follows the desktop’s text scale.</li>
+<li><strong>Platform fixes.</strong> Windows reports cloaked windows as hidden and dismisses toasts reliably; X11 drops use logical pixels; the web supports transparent backgrounds.</li>
+</ul>
+<p><strong>Breaking:</strong> the <a href="gpui-1.32-migration.html">GPUI 1.32 migration guide</a> lists the 13 compile breaks and their fixes, among them new <code>Primitive</code> variants for exhaustive matches, two required <code>PlatformAtlas</code> methods and <code>dismiss_system_notification</code> returning a <code>Task</code>. The <a href="gpui-public-api.html#core-8-gpui-1-32-0">core 8 API changes</a> summarize the additions. Every other crate in the family takes a new version because it exchanges core types with your code, so upgrade them together. Track publication in <a href="https://github.com/gpui-luma-dev/xgpui/issues/596">release issue #596</a> and the <a href="https://github.com/gpui-luma-dev/xgpui/releases">GitHub releases</a>.</p>
+<details><summary>Crate versions for XGPUI 8</summary><table><thead><tr><th>Crate</th><th>Previous</th><th>This release</th></tr></thead><tbody>
+<tr><td><code>xgpui</code></td><td>7.0.0</td><td>8.0.0</td></tr>
+<tr><td><code>xgpui-apple</code></td><td>8.0.0</td><td>9.0.0</td></tr>
+<tr><td><code>xgpui-canvas</code></td><td>0.8.0</td><td>0.9.0</td></tr>
+<tr><td><code>xgpui-color</code></td><td>0.5.1</td><td>0.5.1</td></tr>
+<tr><td><code>xgpui-curve</code></td><td>0.7.0</td><td>0.8.0</td></tr>
+<tr><td><code>xgpui-gamut</code></td><td>0.9.0</td><td>0.10.0</td></tr>
+<tr><td><code>xgpui-gpu-interop</code></td><td>0.7.0</td><td>0.8.0</td></tr>
+<tr><td><code>xgpui-ios</code></td><td>5.0.0</td><td>6.0.0</td></tr>
+<tr><td><code>xgpui-linux</code></td><td>6.0.0</td><td>7.0.0</td></tr>
+<tr><td><code>xgpui-macos</code></td><td>8.0.0</td><td>9.0.0</td></tr>
+<tr><td><code>xgpui-macros</code></td><td>1.0.7</td><td>1.0.8</td></tr>
+<tr><td><code>xgpui-media</code></td><td>0.11.0</td><td>0.12.0</td></tr>
+<tr><td><code>xgpui-parley</code></td><td>0.12.0</td><td>0.13.0</td></tr>
+<tr><td><code>xgpui-platform</code></td><td>6.0.0</td><td>7.0.0</td></tr>
+<tr><td><code>xgpui-shader</code></td><td>0.8.0</td><td>0.9.0</td></tr>
+<tr><td><code>xgpui-shell</code></td><td>0.7.0</td><td>0.8.0</td></tr>
+<tr><td><code>xgpui-svg</code></td><td>0.7.0</td><td>0.8.0</td></tr>
+<tr><td><code>xgpui-web</code></td><td>6.0.0</td><td>7.0.0</td></tr>
+<tr><td><code>xgpui-wgpu</code></td><td>6.0.0</td><td>7.0.0</td></tr>
+<tr><td><code>xgpui-windows</code></td><td>6.0.0</td><td>7.0.0</td></tr>
+</tbody></table></details>
 <h2 id="xgpui-7-0-0">XGPUI 7.0.0 — custom cursors from images</h2>
 <p>Apps can show their own cursor images, built as real OS cursors on macOS, Windows, Linux (X11 and Wayland) and the web. Draw one from an SVG, register it once, and use it with <code>CursorStyle::Custom</code> like any built-in cursor. Each platform picks or resamples the bitmap for the display’s scale, so cursors stay sharp on high-DPI screens. See <a href="shell.html#custom-cursors">custom cursors</a> for an example, and try the shell lab’s <code>custom-cursors</code> task.</p>
 <p><strong>Breaking:</strong> <code>CursorStyle</code> gains a variant, so an exhaustive <code>match</code> on it needs a new arm; see the <a href="gpui-public-api.html#core-7-custom-cursors">core 7 migration</a>. Every other crate in the family takes a new version because it exchanges core types with your code, so upgrade them together; their own APIs don’t change. Track publication in <a href="https://github.com/gpui-luma-dev/xgpui/issues/577">release issue #577</a> and the <a href="https://github.com/gpui-luma-dev/xgpui/releases">GitHub releases</a>.</p>

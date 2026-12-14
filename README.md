@@ -11,16 +11,17 @@ which captures GPUI and its supporting crates from
 
 ## Latest release
 
-**XGPUI 7.0.0**, released December 12, 2026, tracks upstream
-**gpui-unofficial 1.30.2** (Zed `v1.30.2`). `main` now tracks
-**gpui-unofficial 1.32.0** (Zed `v1.32.0`), which is not yet released. The
-captured upstream release and commit are recorded in [`upstream.json`](upstream.json);
-XGPUI crates keep their own version numbers, independent of the upstream version.
+**XGPUI 8.0.0**, released December 2026, tracks upstream
+**gpui-unofficial 1.32.0** (Zed `v1.32.0`), its last release; later imports come
+from zed-industries/gpui. The captured upstream release and commit are recorded in
+[`upstream.json`](upstream.json); XGPUI crates keep their own version numbers,
+independent of the upstream version.
 
-- Highlights: custom cursors from images, as real OS cursors on macOS, Windows,
-  Linux (X11 and Wayland) and the web.
-- Upgrading from 6.x: the [core 7 migration](https://xgpui.dev/gpui-public-api.html#core-7-custom-cursors)
-  covers the new `CursorStyle::Custom` arm. Update the GPUI family together.
+- Highlights: native AppKit views in GPUI's scene on macOS, `CADisplayLink`
+  frames, the atlas leak fix with image eviction, grapheme-safe truncation,
+  four-space tabs, Linux text scale, and Windows, X11 and web fixes.
+- Upgrading from 7.x: the [GPUI 1.32 migration guide](https://xgpui.dev/gpui-1.32-migration.html)
+  lists the 13 compile breaks and their fixes. Update the GPUI family together.
 - [Release notes](https://github.com/gpui-luma-dev/xgpui/releases/latest) ·
   [What's new](https://xgpui.dev/whats-new.html) ·
   [All migration guides](https://xgpui.dev/migration-guides.html)
