@@ -11,7 +11,7 @@ which captures GPUI and its supporting crates from
 
 ## Latest release
 
-**XGPUI 8.0.0**, released December 2026, tracks upstream
+**XGPUI 8.0.0**, released December 14, 2026, tracks upstream
 **gpui-unofficial 1.32.0** (Zed `v1.32.0`), its last release; later imports come
 from zed-industries/gpui. The captured upstream release and commit are recorded in
 [`upstream.json`](upstream.json); XGPUI crates keep their own version numbers,
