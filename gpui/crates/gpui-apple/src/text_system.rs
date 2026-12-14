@@ -2655,14 +2655,15 @@ mod tests {
         };
         let bounds = fonts.glyph_raster_bounds(&params).unwrap();
         let (size, mint) = fonts.rasterize_glyph(&params, bounds).unwrap();
-        // Measured at 68 px, scale 1: origin (9, -66), 50 x 50 device pixels.
-        assert_eq!(
-            bounds,
-            gpui::Bounds {
-                origin: gpui::point(gpui::DevicePixels(9), gpui::DevicePixels(-66)),
-                size: gpui::size(gpui::DevicePixels(50), gpui::DevicePixels(50)),
-            }
+        // Core Text's bounds for this glyph differ between macOS releases (50 x 50
+        // at (9, -66) on macOS 27, 70 x 70 at (-1, -69) on CI's macOS), so pin
+        // only that they are a plausible, non-empty box above the baseline.
+        let extent = 1..=2 * 68;
+        assert!(
+            extent.contains(&bounds.size.width.0) && extent.contains(&bounds.size.height.0),
+            "{bounds:?}"
         );
+        assert!(bounds.origin.y.0 < 0, "{bounds:?}");
         assert_eq!(size, bounds.size);
         assert_eq!(mint.len(), size.width.0 as usize * size.height.0 as usize);
         assert!(mint.iter().any(|&alpha| alpha != 0));
