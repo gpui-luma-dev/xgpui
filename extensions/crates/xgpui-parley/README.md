@@ -9,7 +9,7 @@ paragraph layout. GPUI retains native input, frame caches and glyph atlas owners
 ```toml
 [dependencies]
 gpui = { package = "xgpui", version = "8.0.0" }
-xgpui-parley = "0.13.0"
+xgpui-parley = "0.13.1"
 ```
 
 ## Select the backend
