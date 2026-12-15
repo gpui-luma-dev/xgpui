@@ -31,11 +31,10 @@
 <h2 id="example">Example</h2>
 <p>A complete app: Parley as the text system, plain GPUI text whose direction comes from the text, and <code>typeset(…).rtl()</code> for a Latin-first string in a right-to-left UI.</p>
 <p><span class="code-legend">Highlighted lines</span> are what XGPUI adds to a standard GPUI app; everything else is ordinary GPUI. The <code>gpui</code> and <code>gpui-platform</code> dependencies are XGPUI's packages of them (<code>xgpui</code>, <code>xgpui-platform</code>).</p>
-<pre data-highlight="4-5"><code class="language-toml">[dependencies]
-gpui = { package = "xgpui", version = "8.1.0" }
+<pre data-highlight="4"><code class="language-toml">[dependencies]
+gpui = { package = "xgpui", version = "8.1.1" }
 gpui-platform = { package = "xgpui-platform", version = "7.0.0" }
-xgpui-parley = "0.13.1"
-parley = { version = "=0.12.0", default-features = false, features = ["std", "complex-scripts"] }
+xgpui-parley = "0.14.0"
 anyhow = "1"
 </code></pre>
 <pre data-highlight="6,8,20-34,36-42,44-45,84-85,87"><code class="language-rust">use anyhow::Context as _;
@@ -43,9 +42,9 @@ use gpui::{
     App, Application, Bounds, Context, SharedString, Window, WindowBounds, WindowOptions, div,
     prelude::*, px, rgb, size,
 };
-use parley::fontique::{Blob, Script};
+use xgpui_parley::parley::fontique::{Blob, Script};
 use std::sync::Arc;
-use xgpui_parley::{ParleyTextSystem, install_text_layout, typeset};
+use xgpui_parley::{ParleyTextSystem, install_text_layout, parley, typeset};
 
 // The app's fonts: a Latin UI font and a font that covers Hebrew.
 const FONTS: [&amp;[u8]; 2] = [
