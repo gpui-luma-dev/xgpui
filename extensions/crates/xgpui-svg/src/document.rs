@@ -145,6 +145,7 @@ mod tests {
         let full_width = i32::from(full.size(0).width) as usize;
         let mut sum = 0u64;
         let mut differing = 0;
+        let mut largest = 0;
 
         for y in 8..112 {
             for x in 8..152 {
@@ -163,14 +164,16 @@ mod tests {
                         premultiplied(full_bytes, a).abs_diff(premultiplied(crop_bytes, b));
                     sum += difference as u64;
                     differing += usize::from(difference > 2);
+                    largest = largest.max(difference);
                 }
             }
         }
-        // tiny-skia's translated curve tessellation can change a few edge
-        // coverage samples. A shifted crop or lost shadow affects far more.
+        // resvg anti-aliases thin strokes a little differently in a translated crop: the sample's
+        // hairlines give a sum near 3400 over some 330 channels, none off by more than 42. A crop
+        // shifted by one device pixel gives a sum near 100 000 and errors above 150.
         assert!(
-            sum <= 1000 && differing <= 64,
-            "crop error sum={sum}, differing channels={differing}"
+            sum <= 8000 && differing <= 700 && largest <= 64,
+            "crop error sum={sum}, differing channels={differing}, largest={largest}"
         );
     }
 
