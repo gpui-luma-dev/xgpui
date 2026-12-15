@@ -1,5 +1,6 @@
 use super::*;
 use crate::test_support::fonts;
+use crate::{TextPosition, VisualDirection};
 use gpui::{
     InteractiveElement as _, ParentElement as _, PlatformParagraphLayout as _,
     PlatformTextSystem as _, Styled as _, TestAppContext, TestDispatcher, VisualTestContext, div,
@@ -706,6 +707,54 @@ fn inline_boxes_align_wrap_and_hit_the_source_boundary() {
         }
         assert!(narrow.icons[0].bounds.top() > wide.icons[0].bounds.top());
     }
+}
+
+/// Parley shapes a placeholder per icon; no position that comes back may show it.
+#[test]
+fn icons_sharing_a_boundary_are_not_caret_stops_or_source_bytes() {
+    let fixture = Fixture::new();
+    let text = "ab cd";
+    let mut spec = fixture.spec(text);
+    let icon = |slot, index| IconBox {
+        index,
+        slot,
+        size: size(px(12.), px(12.)),
+        baseline: px(12.),
+    };
+    spec.icons = Arc::new([icon(0, 0), icon(1, 3), icon(2, 3), icon(3, text.len())]);
+    let fit = fixture.fit(&spec, AvailableSpace::MaxContent);
+    let layout = prepare(&fixture.engine, &fit, fit.size.width)
+        .unwrap()
+        .layout;
+    assert_eq!(layout.source(), text);
+    assert_eq!(layout.icons.len(), 4);
+
+    for (direction, mut at, expected) in [
+        (VisualDirection::Right, 0, [1, 2, 3, 4, 5]),
+        (VisualDirection::Left, 5, [4, 3, 2, 1, 0]),
+    ] {
+        for next in expected {
+            let from = TextPosition {
+                byte_index: at,
+                affinity: gpui::TextAffinity::Downstream,
+            };
+            at = layout.move_visual(from, direction).unwrap().byte_index;
+            assert_eq!(at, next, "{direction:?}");
+        }
+    }
+    for icon in &layout.icons {
+        let hit = layout.hit_test(icon.bounds.center()).unwrap();
+        assert_eq!(hit.byte_index, icon.index);
+    }
+    // A caret leaning upstream stays before the icons at its position.
+    let caret = |affinity| {
+        let position = TextPosition {
+            byte_index: 3,
+            affinity,
+        };
+        layout.caret_bounds(position).unwrap().left()
+    };
+    assert!(caret(gpui::TextAffinity::Upstream) < caret(gpui::TextAffinity::Downstream));
 }
 
 #[test]

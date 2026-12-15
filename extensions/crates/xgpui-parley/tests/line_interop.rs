@@ -23,8 +23,8 @@ fn shape(text: &str, width: Option<f32>) -> Layout<()> {
         "IBM Plex Sans",
     )));
     let mut layout = builder.build(text);
+    layout.set_alignment(Alignment::Start, AlignmentOptions::default());
     layout.break_all_lines(width);
-    layout.align(Alignment::Start, AlignmentOptions::default());
     layout
 }
 

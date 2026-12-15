@@ -10,6 +10,7 @@ use parley::{Alignment, Layout, PositionedLayoutItem, Run};
 #[cfg(feature = "native-test")]
 use gpui_platform as _;
 
+mod placeholders;
 mod preview;
 pub use preview::VariationPreview;
 

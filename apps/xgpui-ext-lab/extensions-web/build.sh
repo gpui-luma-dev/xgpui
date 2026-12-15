@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 out=pages/examples/extensions
-expected_bindgen=0.2.129
+expected_bindgen=0.2.130
 actual_bindgen=$(wasm-bindgen --version | cut -d ' ' -f 2)
 if [[ "$actual_bindgen" != "$expected_bindgen" ]]; then
     echo "wasm-bindgen $expected_bindgen is required (found $actual_bindgen)." >&2

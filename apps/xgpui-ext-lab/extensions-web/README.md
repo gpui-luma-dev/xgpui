@@ -36,7 +36,7 @@ From the repository root:
 ```sh
 rustup target add wasm32-unknown-unknown
 # Match the version recorded for wasm-bindgen in this app's Cargo.lock.
-cargo install wasm-bindgen-cli --version 0.2.129 --locked
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
 bash apps/xgpui-ext-lab/extensions-web/build.sh
 just pages-serve
 ```

@@ -333,7 +333,10 @@ impl ProvidedTextLayout for Laid {
             .parley_layout()
             .lines()
             .take(shown)
-            .map(|line| text[line.text_range()].trim_end_matches(LINE_SEPARATOR))
+            .map(|line| {
+                let range = prepared.layout.line_source_range(&line);
+                text[range].trim_end_matches(LINE_SEPARATOR)
+            })
             .collect::<Vec<_>>()
             .join("\n")
     }
