@@ -38,6 +38,13 @@ existing APIs. That integration is awaiting final public API approval. Its
 links the original GPUI commits and pull requests.</p>
 <p>The maintained XGPUI feature changes below are compared with pre-feature main
 <code>9b64657</code>.</p>
+<h2 id="core-8-1-overflow-wrap">Overflow wrap in core 8.1 (#604)</h2>
+<p>Added in <a href="https://github.com/gpui-luma-dev/xgpui/pull/605">#605</a> for <a href="https://github.com/gpui-luma-dev/xgpui/issues/604">#604</a>, so a word with no break opportunity can break instead of overflowing. It lives in core because it is a text style.</p>
+<table><thead><tr><th>Area</th><th>Public surface</th></tr></thead><tbody>
+<tr><td>Style</td><td>The <code>OverflowWrap</code> enum (<code>Normal</code> by default, <code>Anywhere</code>, <code>BreakWord</code>), <code>TextStyle::overflow_wrap</code> and the builders <code>overflow_wrap_normal</code>, <code>overflow_wrap_anywhere</code> and <code>overflow_wrap_break_word</code>.</td></tr>
+<tr><td>Text providers</td><td><code>TextLayoutRequest::overflow_wrap</code>. The struct is <code>#[non_exhaustive]</code>.</td></tr>
+</tbody></table>
+<p><strong>Compatibility:</strong> a <code>TextStyle { .. }</code> literal without <code>..Default::default()</code> no longer compiles. Serialized styles gain an <code>overflow_wrap</code> field with a default. Platform text systems ignore the value: they always break an over-long word.</p>
 <h2 id="core-8-gpui-1-32-0">GPUI 1.32.0 in core 8 (#583)</h2>
 <p>Approved by the owner in the package 10 review (<a href="https://github.com/gpui-luma-dev/xgpui/pull/593">#593</a>, decisions A1–A8) of the <a href="https://github.com/gpui-luma-dev/xgpui/issues/583">#583</a> import, integrated by <a href="https://github.com/gpui-luma-dev/xgpui/pull/595">#595</a>. The <a href="https://github.com/gpui-luma-dev/xgpui/blob/main/docs/upstream/1.32.0-api-ledger.md">API ledger</a> gives each item’s purpose, contract and compatibility. Ships in <code>xgpui</code> 8.0.0, <code>xgpui-apple</code> 9.0.0 and <code>xgpui-wgpu</code> 7.0.0. None of the changes adds or changes a serialized format.</p>
 <table><thead><tr><th>Area</th><th>Public surface</th></tr></thead><tbody>

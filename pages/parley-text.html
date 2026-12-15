@@ -58,9 +58,9 @@ changes to existing GPUI callers.</p>
 <p><strong><a href="gpui-public-api.html#added-text-backend-and-paragraph-seams">GPUI public API changes: additions and compatibility</a>.</strong></p>
 <h2 id="construction">Construction</h2>
 <pre><code class="language-toml">[dependencies]
-gpui = { package = "xgpui", version = "8.0.0" }
+gpui = { package = "xgpui", version = "8.1.0" }
 gpui_platform = { package = "xgpui-platform", version = "7.0.0" }
-xgpui-parley = { version = "0.13.0", features = ["system-fonts"] }
+xgpui-parley = { version = "0.13.1", features = ["system-fonts"] }
 </code></pre>
 <pre><code class="language-rust">use gpui::{Application, PlatformTextSystem};
 use std::sync::Arc;
@@ -77,6 +77,12 @@ fallback uses <code>FontFallbacks</code>. <code>system-fonts</code> is optional 
 Native platform initialization is unchanged. Native and Parley font-controls
 labs/tests are verified on macOS and Windows. Linux runtime acceptance and
 paragraph conversion IMEs remain separate checks.</p>
+<h2 id="overflow-wrap">Overflow wrap</h2>
+<p>By default a word with no break opportunity is never broken, so a long one runs past its box. Since core 8.1 and <code>xgpui-parley</code> 0.13.1, text can opt in to breaking it, with the CSS <code>overflow-wrap</code> meanings:</p>
+<pre><code class="language-rust">// Breaks inside the word only when it would otherwise overflow.
+div().w(px(199.)).overflow_wrap_break_word().child("Aktualisierungsbenachrichtigungen")
+</code></pre>
+<p><code>anywhere</code> and <code>break-word</code> break the same way at a given width. They differ in min-content sizing: <code>anywhere</code> lets the box shrink to the broken pieces, while <code>break-word</code> keeps the whole word's width. Plain <code>div</code> text reaches Parley through <code>install_text_layout</code>; <code>typeset()</code> honours the property too, and <code>ParagraphOptions::overflow_wrap</code> sets it for prepared paragraphs. Platform text systems ignore it and always break mid-word.</p>
 <h2 id="variable-fonts-and-inspection">Variable fonts and inspection</h2>
 <p>The backend accepts <code>Font::variations</code> in flat-line and paragraph shaping and
 retains the actual resolved coordinates for metrics and rasterization. Use
