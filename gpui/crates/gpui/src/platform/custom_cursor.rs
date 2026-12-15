@@ -181,8 +181,9 @@ impl CursorImage {
     /// with bitmaps at 1x, 2x and 3x. The SVG is stretched to `size`. Text in the SVG isn't
     /// drawn: convert it to paths.
     pub fn from_svg(svg: &[u8], size: Size<Pixels>, hotspot: Point<Pixels>) -> Result<Self> {
-        let tree = usvg::Tree::from_data(svg, &usvg::Options::default())
-            .context("the cursor's SVG can't be read")?;
+        let tree =
+            usvg::Tree::from_data(svg, &usvg::Options::default(), &usvg::Resolvers::default())
+                .context("the cursor's SVG can't be read")?;
         let bitmap = |scale: f32| -> Result<CursorBitmap> {
             let pixels =
                 size.map(|length| DevicePixels((f32::from(length) * scale).round().max(1.) as i32));

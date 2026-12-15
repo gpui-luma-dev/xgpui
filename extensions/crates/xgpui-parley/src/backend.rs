@@ -1,3 +1,4 @@
+use crate::placeholders::Placeholders;
 use crate::{FaceRegistry, GlyphRasterizer, line_layout};
 use anyhow::{Context, Result, ensure};
 use gpui::{
@@ -309,16 +310,18 @@ impl ParleyTextSystem {
         );
         let mut state = self.state.lock().unwrap();
         let styles = state.styles(text, runs)?;
-        let mut layout = state.build(text, size, &styles, options, spans, inline)?;
+        let (mut layout, placeholders) =
+            state.build(text, size, &styles, options, spans, inline)?;
+        layout.set_alignment(Alignment::Start, AlignmentOptions::default());
         layout.break_all_lines(None);
-        layout.align(Alignment::Start, AlignmentOptions::default());
         crate::validate_layout_geometry(&layout)?;
         let mut faces = Vec::new();
         let mut seen_faces = HashSet::new();
         let mut face_runs = Vec::new();
         for line in layout.lines() {
             for run in line.runs() {
-                let id = self.register(&run, preview_run(&styles, run.text_range()))?;
+                let source = placeholders.source_range(run.text_range());
+                let id = self.register(&run, preview_run(&styles, source))?;
                 face_runs.push((run.text_range(), id));
                 if seen_faces.insert(id) {
                     faces.push(id);
@@ -333,6 +336,7 @@ impl ParleyTextSystem {
             face_runs,
             size,
             inline.icons.clone(),
+            placeholders,
         ))
     }
 }
@@ -430,7 +434,7 @@ impl State {
         options: crate::ParagraphOptions,
         spans: &[crate::ParagraphSpan],
         inline: &crate::typeset::InlineGeometry,
-    ) -> Result<Layout<()>> {
+    ) -> Result<(Layout<()>, Placeholders)> {
         ensure!(
             f32::from(size).is_finite() && size > px(0.0),
             "invalid font size"
@@ -439,7 +443,10 @@ impl State {
         {
             self.shape_calls += 1;
         }
-        let mut builder = self.layout.ranged_builder(&mut self.fonts, text, 1.0, true);
+        let (shaped, placeholders) = Placeholders::new(text, &inline.icons);
+        let mut builder = self
+            .layout
+            .ranged_builder(&mut self.fonts, &shaped, 1.0, true);
         builder.set_base_direction(crate::options::base_direction(options.direction));
         if let Some(language) = options.language {
             builder.push_default(StyleProperty::Locale(Some(language.parley())));
@@ -464,25 +471,26 @@ impl State {
             if let Some(language) = span.language {
                 builder.push(
                     StyleProperty::Locale(Some(language.parley())),
-                    span.range.clone(),
+                    placeholders.range(span.range.clone()),
                 );
             }
             if let Some(font_size) = span.font_size {
                 builder.push(
                     StyleProperty::FontSize(f32::from(font_size)),
-                    span.range.clone(),
+                    placeholders.range(span.range.clone()),
                 );
                 if let Some(height) = options.line_height {
                     builder.push(
                         StyleProperty::LineHeight(parley::LineHeight::FontSizeRelative(
                             f32::from(height) / f32::from(size),
                         )),
-                        span.range.clone(),
+                        placeholders.range(span.range.clone()),
                     );
                 }
             }
         }
         for (font, range) in styles {
+            let range = placeholders.range(range.clone());
             let primary = if font.family.as_ref() == ".SystemUIFont" {
                 &self.default_family
             } else {
@@ -544,21 +552,21 @@ impl State {
         for badge in inline.badges.iter() {
             builder.push(
                 StyleProperty::TextWrapMode(parley::TextWrapMode::NoWrap),
-                crate::typeset::badge_content(badge),
+                placeholders.range(crate::typeset::badge_content(badge)),
             );
         }
         for (id, icon) in inline.icons.iter().enumerate() {
             builder.push_inline_box(parley::InlineBox {
                 id: id as u64,
-                kind: parley::InlineBoxKind::InFlow,
-                index: icon.index,
+                index: placeholders.position(id),
                 width: f32::from(icon.size.width),
                 height: f32::from(icon.size.height),
                 baseline: Some(f32::from(icon.baseline)),
                 vertical_align: Default::default(),
             });
         }
-        Ok(builder.build(text))
+        let layout = builder.build(&shaped);
+        Ok((layout, placeholders))
     }
 
     fn shape(
@@ -571,7 +579,7 @@ impl State {
             !text.contains(['\n', '\r', '\u{2028}', '\u{2029}']),
             "expected a single logical line"
         );
-        let mut layout = self.build(
+        let (mut layout, _) = self.build(
             text,
             size,
             styles,
@@ -579,8 +587,8 @@ impl State {
             &[],
             &Default::default(),
         )?;
+        layout.set_alignment(Alignment::Start, AlignmentOptions::default());
         layout.break_all_lines(None);
-        layout.align(Alignment::Start, AlignmentOptions::default());
         Ok(layout)
     }
 }

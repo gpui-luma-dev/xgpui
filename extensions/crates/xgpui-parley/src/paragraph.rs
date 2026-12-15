@@ -1,5 +1,6 @@
 //! Parley paragraph shaping, visual glyph conversion and interaction geometry.
 use crate::ParagraphAlignment;
+use crate::placeholders::Placeholders;
 use anyhow::{Result, ensure};
 use gpui::{Bounds, FontId, GlyphId, Pixels, Point, ShapedGlyph, ShapedRun, point, px, size};
 pub use gpui::{ParagraphPosition as TextPosition, VisualDirection};
@@ -16,6 +17,8 @@ pub struct ParagraphShape {
     layout: Layout<()>,
     faces: Arc<[FontId]>,
     icons: Arc<[crate::typeset::IconBox]>,
+    /// Translates between `source` and the text Parley shaped.
+    placeholders: Placeholders,
     face_runs: Arc<[(Range<usize>, FontId)]>,
     font_size: Pixels,
 }
@@ -25,6 +28,7 @@ pub struct ParagraphLayout {
     source: Arc<str>,
     layout: Layout<()>,
     faces: Arc<[FontId]>,
+    placeholders: Placeholders,
     font_size: Pixels,
     width: Pixels,
     pub(crate) icons: Vec<crate::typeset::PlacedIcon>,
@@ -41,6 +45,7 @@ impl ParagraphShape {
         face_runs: Vec<(Range<usize>, FontId)>,
         font_size: Pixels,
         icons: Arc<[crate::typeset::IconBox]>,
+        placeholders: Placeholders,
     ) -> Self {
         Self {
             source,
@@ -48,6 +53,7 @@ impl ParagraphShape {
             faces: faces.into(),
             face_runs: face_runs.into(),
             icons,
+            placeholders,
             font_size,
         }
     }
@@ -86,7 +92,12 @@ impl ParagraphShape {
                 line.runs()
                     .flat_map(|run| {
                         run.clusters()
-                            .map(|cluster| (cluster.text_range(), cluster.advance()))
+                            .map(|cluster| {
+                                let source = self.placeholders.source_range(cluster.text_range());
+                                (source, cluster.advance())
+                            })
+                            // An icon is not a cluster of the text.
+                            .filter(|(range, _)| !range.is_empty())
                             .collect::<Vec<_>>()
                     })
                     .collect::<Vec<_>>()
@@ -112,8 +123,8 @@ impl ParagraphShape {
             );
         }
         let mut layout = self.layout.clone();
+        layout.set_alignment(alignment.parley(), AlignmentOptions::default());
         layout.break_all_lines(break_width.map(f32::from));
-        layout.align(alignment.parley(), AlignmentOptions::default());
         let width = break_width.unwrap_or(px(layout.width()));
         crate::validate_layout_geometry(&layout)?;
         let mut icons = Vec::new();
@@ -127,7 +138,7 @@ impl ParagraphShape {
             // glyph runs. Consume their source indices once in visual order.
             let mut indices = line.runs().flat_map(|run| {
                 run.visual_clusters().flat_map(|cluster| {
-                    let index = cluster.text_range().start;
+                    let index = self.placeholders.source(cluster.text_range().start);
                     cluster.glyphs().map(move |_| index)
                 })
             });
@@ -136,8 +147,8 @@ impl ParagraphShape {
                     parley::PositionedLayoutItem::GlyphRun(item) => item,
                     parley::PositionedLayoutItem::InlineBox(placed) => {
                         let icon = &self.icons[placed.id as usize];
-                        let text = line.text_range();
-                        let box_only_line = (text.start > text.end).then(|| {
+                        let text = self.placeholders.source_range(line.text_range());
+                        let box_only_line = text.is_empty().then(|| {
                             let metrics = line.metrics();
                             px(metrics.block_min_coord)..px(metrics.block_max_coord)
                         });
@@ -199,6 +210,7 @@ impl ParagraphShape {
             source: self.source.clone(),
             layout,
             faces: self.faces.clone(),
+            placeholders: self.placeholders.clone(),
             font_size: self.font_size,
             width,
             runs,
@@ -209,7 +221,8 @@ impl ParagraphShape {
 }
 
 impl ParagraphLayout {
-    /// Read-only inspection for the prototype, not an export into GPUI core.
+    /// Read-only inspection for the prototype, not an export into GPUI core. With inline icons,
+    /// Parley's text ranges count a U+FFFC for each icon and so do not index `source`.
     pub fn parley_layout(&self) -> &Layout<()> {
         &self.layout
     }
@@ -230,24 +243,7 @@ impl ParagraphLayout {
     }
 
     pub(crate) fn line_source_range(&self, line: &parley::layout::Line<'_, ()>) -> Range<usize> {
-        let range = line.text_range();
-        if range.start <= range.end {
-            return range;
-        }
-        // Parley gives a box-only line no text range. All boxes on that
-        // line occupy the same insertion boundary in the source.
-        let top = px(line.metrics().block_min_coord);
-        let index = self
-            .icons
-            .iter()
-            .find(|icon| {
-                icon.box_only_line
-                    .as_ref()
-                    .is_some_and(|band| band.start == top)
-            })
-            .expect("a line without a text range contains an inline box")
-            .index;
-        index..index
+        self.placeholders.source_range(line.text_range())
     }
 
     fn cursor(&self, position: TextPosition) -> Result<Cursor> {
@@ -255,12 +251,28 @@ impl ParagraphLayout {
             self.source.is_char_boundary(position.byte_index),
             "invalid UTF-8 position"
         );
+        // Where icons sit at the position, a caret leaning upstream stays before them.
+        let index = match position.affinity {
+            gpui::TextAffinity::Upstream => self.placeholders.leading(position.byte_index),
+            gpui::TextAffinity::Downstream => self.placeholders.trailing(position.byte_index),
+        };
         // Parley snaps a valid scalar boundary inside a cluster to its start.
         Ok(Cursor::from_byte_index(
             &self.layout,
-            position.byte_index,
+            index,
             to_parley(position.affinity),
         ))
+    }
+
+    /// A Parley cursor as a position in the source.
+    fn position(&self, cursor: Cursor) -> TextPosition {
+        TextPosition {
+            byte_index: self.placeholders.source(cursor.index()),
+            affinity: match cursor.affinity() {
+                Affinity::Upstream => gpui::TextAffinity::Upstream,
+                Affinity::Downstream => gpui::TextAffinity::Downstream,
+            },
+        }
     }
 
     pub fn hit_test(&self, point: Point<Pixels>) -> Result<TextPosition> {
@@ -280,7 +292,7 @@ impl ParagraphLayout {
                 affinity: gpui::TextAffinity::Downstream,
             });
         }
-        Ok(position(Cursor::from_point(
+        Ok(self.position(Cursor::from_point(
             &self.layout,
             point.x.into(),
             point.y.into(),
@@ -297,11 +309,20 @@ impl ParagraphLayout {
         from: TextPosition,
         direction: VisualDirection,
     ) -> Result<TextPosition> {
-        let cursor = self.cursor(from)?;
-        Ok(position(match direction {
-            VisualDirection::Left => cursor.previous_visual(&self.layout),
-            VisualDirection::Right => cursor.next_visual(&self.layout),
-        }))
+        let mut cursor = self.cursor(from)?;
+        loop {
+            let next = match direction {
+                VisualDirection::Left => cursor.previous_visual(&self.layout),
+                VisualDirection::Right => cursor.next_visual(&self.layout),
+            };
+            // Icons are not caret stops: step past one that left the caret where it was.
+            if next.index() == cursor.index()
+                || self.placeholders.source(next.index()) != from.byte_index
+            {
+                return Ok(self.position(next));
+            }
+            cursor = next;
+        }
     }
 
     pub fn selection_bounds(
@@ -318,15 +339,6 @@ impl ParagraphLayout {
     }
 }
 
-fn position(cursor: Cursor) -> TextPosition {
-    TextPosition {
-        byte_index: cursor.index(),
-        affinity: match cursor.affinity() {
-            Affinity::Upstream => gpui::TextAffinity::Upstream,
-            Affinity::Downstream => gpui::TextAffinity::Downstream,
-        },
-    }
-}
 fn bounds(rect: BoundingBox) -> Bounds<Pixels> {
     Bounds::new(
         point(px(rect.x0 as f32), px(rect.y0 as f32)),

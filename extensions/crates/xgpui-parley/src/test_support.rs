@@ -34,8 +34,8 @@ pub(crate) fn shape(fonts: &mut FontContext, text: &str, family: &str, weight: f
     builder.push_default(StyleProperty::FontSize(16.0));
     builder.push_default(StyleProperty::FontWeight(parley::FontWeight::new(weight)));
     let mut layout = builder.build(text);
+    layout.set_alignment(Alignment::Start, AlignmentOptions::default());
     layout.break_all_lines(None);
-    layout.align(Alignment::Start, AlignmentOptions::default());
     layout
 }
 

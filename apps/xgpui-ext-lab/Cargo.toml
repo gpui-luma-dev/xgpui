@@ -49,8 +49,8 @@ xgpui-parley = { path = "../../extensions/crates/xgpui-parley", version = "0.13.
 xgpui-shader = { path = "../../extensions/crates/xgpui-shader", version = "0.9.0", features = ["portable-shaders", "wgpu"] , package = "xgpui-shader" }
 gpui-wgpu = { package = "xgpui-wgpu", path = "../../gpui/crates/gpui-wgpu", version = "7.0.0" }
 image = { version = "0.25.1", default-features = false, features = ["png", "jpeg", "webp"] }
-parley = { version = "=0.12.0", default-features = false, features = ["std", "complex-scripts"] }
-skrifa = "=0.44.0"
+parley = { version = "0.14", default-features = false, features = ["std", "complex-scripts"] }
+skrifa = "0.50"
 unicode-segmentation = "1"
 # Reference line breaker for the text lab's localization checks (#355).
 icu_segmenter = { version = "2.3.0", default-features = false, features = ["compiled_data"] }
