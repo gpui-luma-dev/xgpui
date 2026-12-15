@@ -7,8 +7,8 @@
 //! these elements out instead. Elements that shape text themselves (for
 //! example through `shape_line`) are not affected.
 use crate::{
-    App, AvailableSpace, Bounds, Global, Pixels, Point, SharedString, Size, TextAlign,
-    TextOverflow, TextRun, WhiteSpace, Window,
+    App, AvailableSpace, Bounds, Global, OverflowWrap, Pixels, Point, SharedString, Size,
+    TextAlign, TextOverflow, TextRun, WhiteSpace, Window,
 };
 use anyhow::Result;
 use std::{ops::Range, rc::Rc, sync::Arc};
@@ -50,6 +50,8 @@ pub struct TextLayoutRequest {
     pub line_height: Pixels,
     /// Whether the text wraps.
     pub white_space: WhiteSpace,
+    /// Whether an unbreakable word may break to avoid overflow.
+    pub overflow_wrap: OverflowWrap,
     /// How text that doesn't fit is truncated, if at all.
     pub text_overflow: Option<TextOverflow>,
     /// The maximum number of lines to show, if limited.

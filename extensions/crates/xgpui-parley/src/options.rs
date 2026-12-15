@@ -71,10 +71,21 @@ pub struct ParagraphOptions {
     pub language: Option<TextLanguage>,
     /// Absolute line height; `None` uses the font's own line metrics.
     pub line_height: Option<gpui::Pixels>,
+    /// Whether a word wider than the line breaks inside; `Normal` never does.
+    pub overflow_wrap: gpui::OverflowWrap,
 }
 
 /// Base direction of a paragraph; GPUI's type, re-exported here.
 pub use gpui::TextDirection;
+
+/// Parley's value for `overflow_wrap`, or `None` for its default (`Normal`).
+pub(crate) fn parley_overflow_wrap(wrap: gpui::OverflowWrap) -> Option<parley::OverflowWrap> {
+    match wrap {
+        gpui::OverflowWrap::Normal => None,
+        gpui::OverflowWrap::Anywhere => Some(parley::OverflowWrap::Anywhere),
+        gpui::OverflowWrap::BreakWord => Some(parley::OverflowWrap::BreakWord),
+    }
+}
 
 pub(crate) fn base_direction(direction: TextDirection) -> parley::BaseDirection {
     match direction {
