@@ -1,8 +1,10 @@
 use anyhow::Result;
 use gpui::{FontId, px};
-use parley::{Alignment, AlignmentOptions, FontContext, Layout, LayoutContext, StyleProperty};
 use std::sync::Arc;
 use xgpui_parley::line_layout;
+use xgpui_parley::parley::{
+    self, Alignment, AlignmentOptions, FontContext, Layout, LayoutContext, StyleProperty,
+};
 
 fn shape(text: &str, width: Option<f32>) -> Layout<()> {
     let mut fonts = FontContext::new();
