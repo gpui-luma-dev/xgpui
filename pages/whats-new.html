@@ -20,6 +20,16 @@
 </aside>
 <main id="content" tabindex="-1">
 <p><a href="index.html">← Overview</a></p><article class="extension-document"><h1 id="whats-new">What's new</h1>
+<h2 id="xgpui-8-1-0">XGPUI 8.1.0 — overflow-wrap for long words</h2>
+<p>A long word with no break opportunity can now break inside its box instead of running into its neighbour.</p>
+<ul>
+<li><strong>Overflow wrap.</strong> Set <code>.overflow_wrap_anywhere()</code> or <code>.overflow_wrap_break_word()</code> on text. Under Parley the word breaks to fit; the default, <code>normal</code>, leaves existing text unchanged. Native text always breaks a long word mid-word and ignores the property. Try it with <code>just text overflow-wrap</code>, and see <a href="parley-text.html#overflow-wrap">Overflow wrap</a>.</li>
+</ul>
+<p><strong>Upgrading:</strong> <code>TextStyle</code> and <code>ParagraphOptions</code> gain a field, so a struct literal of either needs <code>..Default::default()</code>. See the <a href="gpui-public-api.html#core-8-1-overflow-wrap">core 8.1 API changes</a>, <a href="https://github.com/gpui-luma-dev/xgpui/issues/606">release issue #606</a> and the <a href="https://github.com/gpui-luma-dev/xgpui/releases">GitHub releases</a>.</p>
+<details><summary>Crate versions for XGPUI 8.1</summary><table><thead><tr><th>Crate</th><th>Previous</th><th>This release</th></tr></thead><tbody>
+<tr><td><code>xgpui</code></td><td>8.0.0</td><td>8.1.0</td></tr>
+<tr><td><code>xgpui-parley</code></td><td>0.13.0</td><td>0.13.1</td></tr>
+</tbody></table></details>
 <h2 id="xgpui-8-0-0">XGPUI 8.0.0 — GPUI 1.32.0, native macOS views and the atlas leak fix</h2>
 <p>XGPUI now tracks gpui-unofficial 1.32.0 (Zed <code>v1.32.0</code>), its last release. Later imports come from zed-industries/gpui.</p>
 <ul>
