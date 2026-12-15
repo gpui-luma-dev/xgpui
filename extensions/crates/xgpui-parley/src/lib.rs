@@ -10,6 +10,10 @@ use parley::{Alignment, Layout, PositionedLayoutItem, Run};
 #[cfg(feature = "native-test")]
 use gpui_platform as _;
 
+/// The `parley` this crate is built against. Use it to name the types this crate takes, such as
+/// `parley::FontContext`, so your code and this crate can't disagree on the version.
+pub use parley;
+
 mod placeholders;
 mod preview;
 pub use preview::VariationPreview;

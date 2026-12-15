@@ -221,9 +221,9 @@ impl ParagraphShape {
 }
 
 impl ParagraphLayout {
-    /// Read-only inspection for the prototype, not an export into GPUI core. With inline icons,
-    /// Parley's text ranges count a U+FFFC for each icon and so do not index `source`.
-    pub fn parley_layout(&self) -> &Layout<()> {
+    /// The shaped layout. With inline icons its text ranges count a U+FFFC for each icon and so do
+    /// not index `source`: translate them with `line_source_range`.
+    pub(crate) fn parley_layout(&self) -> &Layout<()> {
         &self.layout
     }
     /// Widest line, excluding trailing whitespace.

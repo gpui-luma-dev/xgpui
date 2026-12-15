@@ -12,6 +12,10 @@ gpui = { package = "xgpui", version = "8.0.0" }
 xgpui-parley = "0.13.1"
 ```
 
+Some functions take `parley` types. Name them through the re-export,
+`xgpui_parley::parley`, instead of adding a `parley` dependency of your own,
+which could resolve to a different version.
+
 ## Select the backend
 
 Register the application's fonts in `font_context`, then construct the backend
