@@ -2,8 +2,8 @@ use crate::{
     self as gpui, AbsoluteLength, AlignContent, AlignItems, AlignSelf, BorderStyle, CursorStyle,
     DefiniteLength, Display, Fill, FlexDirection, FlexWrap, Font, FontFeatures, FontStyle,
     FontVariations, FontWeight, GridPlacement, GridTemplate, GridTemplateMinSize, Hsla,
-    JustifyContent, Length, SharedString, StrikethroughStyle, StyleRefinement, TextAlign,
-    TextOverflow, TextStyleRefinement, UnderlineStyle, WhiteSpace, px, relative, rems,
+    JustifyContent, Length, OverflowWrap, SharedString, StrikethroughStyle, StyleRefinement,
+    TextAlign, TextOverflow, TextStyleRefinement, UnderlineStyle, WhiteSpace, px, relative, rems,
 };
 pub use gpui_macros::{
     border_style_methods, box_shadow_style_methods, cursor_style_methods, margin_style_methods,
@@ -81,6 +81,24 @@ pub trait Styled: Sized {
     /// [Docs](https://tailwindcss.com/docs/whitespace#nowrap)
     fn whitespace_nowrap(mut self) -> Self {
         self.text_style().white_space = Some(WhiteSpace::Nowrap);
+        self
+    }
+
+    /// Sets `overflow-wrap` to `normal`: a word is never broken.
+    fn overflow_wrap_normal(mut self) -> Self {
+        self.text_style().overflow_wrap = Some(OverflowWrap::Normal);
+        self
+    }
+
+    /// Sets `overflow-wrap` to `anywhere`: a word that would overflow breaks inside.
+    fn overflow_wrap_anywhere(mut self) -> Self {
+        self.text_style().overflow_wrap = Some(OverflowWrap::Anywhere);
+        self
+    }
+
+    /// Sets `overflow-wrap` to `break-word`: like `anywhere`, without changing min-content size.
+    fn overflow_wrap_break_word(mut self) -> Self {
+        self.text_style().overflow_wrap = Some(OverflowWrap::BreakWord);
         self
     }
 

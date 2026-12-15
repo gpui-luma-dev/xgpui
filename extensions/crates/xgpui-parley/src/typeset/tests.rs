@@ -2391,3 +2391,72 @@ fn truncated_plain_text_maps_hits_to_the_full_text() {
         layout.wrapped_text()
     );
 }
+
+#[test]
+fn overflow_wrap_breaks_an_unbreakable_word_only_when_asked() {
+    use gpui::OverflowWrap;
+
+    let fixture = Fixture::new();
+    let word = "Aktualisierungsbenachrichtigungen";
+    let mut spec = fixture.spec(word);
+    let (_, word_width) = fixture
+        .engine
+        .shape(
+            &spec,
+            &spec.text,
+            spec.fonts.clone(),
+            spec.spans.clone(),
+            InlineGeometry {
+                icons: spec.icons.clone(),
+                badges: spec.badges.clone(),
+            },
+        )
+        .unwrap()
+        .shape
+        .content_widths();
+    // About 90% of the word, like the 199 px box holding the 222 px word.
+    let width = px((f32::from(word_width) * 0.9).floor());
+
+    let lines = |fixture: &Fixture, spec: &TypesetSpec| {
+        let fitted = fixture.fit(spec, AvailableSpace::Definite(width));
+        let layout = fixture
+            .engine
+            .layout(&fitted.shaped, Some(width), fitted.align)
+            .unwrap();
+        line_extents(&layout)
+    };
+
+    let normal = lines(&fixture, &spec);
+    assert_eq!(normal.len(), 1, "a word never breaks by default");
+    assert!(normal[0].1 > f32::from(width), "and overflows its box");
+
+    for wrap in [OverflowWrap::Anywhere, OverflowWrap::BreakWord] {
+        spec.options.overflow_wrap = wrap;
+        let broken = lines(&fixture, &spec);
+        assert!(broken.len() > 1, "{wrap:?} breaks the word");
+        for (_, advance) in broken {
+            assert!(advance <= f32::from(width) + 0.5, "{wrap:?}: {advance}");
+        }
+    }
+}
+
+#[test]
+fn overflow_wrap_differs_in_min_content_only() {
+    use gpui::OverflowWrap;
+
+    let fixture = Fixture::new();
+    let mut spec = fixture.spec("Aktualisierungsbenachrichtigungen");
+    let min = |fixture: &Fixture, spec: &TypesetSpec| {
+        fixture.fit(spec, AvailableSpace::MinContent).size.width
+    };
+    let normal = min(&fixture, &spec);
+    spec.options.overflow_wrap = OverflowWrap::BreakWord;
+    let break_word = min(&fixture, &spec);
+    spec.options.overflow_wrap = OverflowWrap::Anywhere;
+    let anywhere = min(&fixture, &spec);
+    assert_eq!(
+        break_word, normal,
+        "break-word keeps the word's min-content"
+    );
+    assert!(anywhere < normal, "anywhere shrinks min-content");
+}

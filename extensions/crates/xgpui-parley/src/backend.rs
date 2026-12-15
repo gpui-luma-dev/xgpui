@@ -444,6 +444,9 @@ impl State {
         if let Some(language) = options.language {
             builder.push_default(StyleProperty::Locale(Some(language.parley())));
         }
+        if let Some(overflow_wrap) = crate::options::parley_overflow_wrap(options.overflow_wrap) {
+            builder.push_default(StyleProperty::OverflowWrap(overflow_wrap));
+        }
         if let Some(line_height) = options.line_height {
             ensure!(
                 f32::from(line_height).is_finite() && line_height > px(0.0),
@@ -800,6 +803,7 @@ impl PlatformTextSystem for ParleyTextSystem {
                 .map(crate::TextLanguage::parse)
                 .transpose()?,
             line_height: None,
+            overflow_wrap: gpui::OverflowWrap::Normal,
         };
         Ok(Arc::new(self.prepare_paragraph_with_options(
             request.text,

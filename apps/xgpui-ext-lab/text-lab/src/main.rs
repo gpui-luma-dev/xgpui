@@ -15,6 +15,7 @@ mod layout_cost;
 mod l10n;
 #[cfg(test)]
 mod l10n_tests;
+mod overflow_wrap;
 mod paragraph;
 #[cfg(test)]
 mod rtl_checks;
@@ -49,6 +50,8 @@ enum Workload {
     Alignment,
     /// Language and font size overrides within a paragraph.
     RunStyles,
+    /// Breaking an unbreakable word with `overflow-wrap`.
+    OverflowWrap,
     /// Passive inline SVGs in flowing text.
     InlineIcons,
     /// Source text displayed as a passive inline badge.
@@ -118,6 +121,9 @@ impl Render for Lab {
         }
         if self.workload == Workload::InlineIcons {
             return inline_icons::demo();
+        }
+        if self.workload == Workload::OverflowWrap {
+            return overflow_wrap::demo();
         }
         if self.workload == Workload::RunStyles {
             return run_styles::demo();
@@ -209,6 +215,7 @@ fn main() -> Result<()> {
         Workload::Paragraph
             | Workload::Alignment
             | Workload::RunStyles
+            | Workload::OverflowWrap
             | Workload::InlineIcons
             | Workload::InlineBadges
             | Workload::InlineChips
@@ -274,6 +281,7 @@ fn main() -> Result<()> {
                 Workload::Paragraph
                     | Workload::Alignment
                     | Workload::RunStyles
+                    | Workload::OverflowWrap
                     | Workload::InlineIcons
                     | Workload::InlineBadges
                     | Workload::InlineChips
@@ -438,13 +446,20 @@ fn main() -> Result<()> {
             options.workload,
             Workload::Alignment
                 | Workload::RunStyles
+                | Workload::OverflowWrap
                 | Workload::InlineIcons
                 | Workload::InlineBadges
                 | Workload::InlineChips
                 | Workload::ColorGlyphs
                 | Workload::BitmapStrikes
         );
-        if standalone_demo {
+        if options.workload == Workload::OverflowWrap {
+            // Plain div text reaches Parley only through the layout provider.
+            xgpui_parley::install_text_layout(
+                parley_backend.clone().expect("overflow-wrap uses Parley"),
+                cx,
+            );
+        } else if standalone_demo {
             xgpui_parley::typeset::install(
                 parley_backend.clone().expect("paragraph demos use Parley"),
                 cx,
@@ -577,6 +592,7 @@ fn launch_pair(options: &Options) -> Result<()> {
                 Workload::Paragraph => "paragraph",
                 Workload::Alignment => "alignment",
                 Workload::RunStyles => "run-styles",
+                Workload::OverflowWrap => "overflow-wrap",
                 Workload::InlineIcons => "inline-icons",
                 Workload::InlineBadges => "inline-badges",
                 Workload::InlineChips => "inline-chips",

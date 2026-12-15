@@ -850,6 +850,7 @@ impl TextLayout {
             font_size: measurement.font_size,
             line_height: measurement.line_height,
             white_space: measurement.text_style.white_space,
+            overflow_wrap: measurement.text_style.overflow_wrap,
             text_overflow: measurement.text_style.text_overflow.clone(),
             line_clamp: measurement.text_style.line_clamp,
             text_align: measurement.text_style.text_align,
@@ -1726,6 +1727,7 @@ mod tests {
                     .text_size(px(16.))
                     .line_clamp(2)
                     .text_ellipsis()
+                    .overflow_wrap_anywhere()
                     .child(element)
             });
             layout
@@ -1748,6 +1750,7 @@ mod tests {
             assert_eq!(request.runs.iter().map(|run| run.len).sum::<usize>(), 5);
             assert_eq!(request.font_size, px(16.));
             assert_eq!(request.line_clamp, Some(2));
+            assert_eq!(request.overflow_wrap, crate::OverflowWrap::Anywhere);
             assert!(matches!(
                 request.text_overflow,
                 Some(TextOverflow::Truncate(_))

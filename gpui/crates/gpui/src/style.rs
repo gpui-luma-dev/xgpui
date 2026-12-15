@@ -402,6 +402,24 @@ pub enum WhiteSpace {
     Nowrap,
 }
 
+/// Whether a word with no break opportunity may be broken to avoid overflowing its line.
+///
+/// Mirrors CSS `overflow-wrap`. It only matters when text wraps
+/// ([`WhiteSpace::Normal`]). Text systems that always break an over-long word
+/// mid-word (the platform text systems) ignore it.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+pub enum OverflowWrap {
+    /// Never break inside a word; a word wider than the line overflows it.
+    #[default]
+    Normal,
+    /// Break inside a word, only when it would otherwise overflow. The broken
+    /// word's soft-break opportunities count toward min-content sizing.
+    Anywhere,
+    /// Like `Anywhere`, but soft-break opportunities inside the word do not
+    /// count toward min-content sizing, as in CSS.
+    BreakWord,
+}
+
 /// How to truncate text that overflows the width of the element
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub enum TextOverflow {
@@ -478,6 +496,9 @@ pub struct TextStyle {
     /// How to handle whitespace in the text
     pub white_space: WhiteSpace,
 
+    /// Whether an unbreakable word may break to avoid overflowing its line
+    pub overflow_wrap: OverflowWrap,
+
     /// The text should be truncated if it overflows the width of the element
     pub text_overflow: Option<TextOverflow>,
 
@@ -506,6 +527,7 @@ impl Default for TextStyle {
             underline: None,
             strikethrough: None,
             white_space: WhiteSpace::Normal,
+            overflow_wrap: OverflowWrap::Normal,
             text_overflow: None,
             text_align: TextAlign::default(),
             line_clamp: None,

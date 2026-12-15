@@ -130,6 +130,7 @@ impl TextLayoutProvider for ParleyTextLayout {
                 font_size: request.font_size,
                 line_height: request.line_height,
                 white_space: request.white_space,
+                overflow_wrap: request.overflow_wrap,
                 text_overflow: request.text_overflow.as_ref(),
                 line_clamp: request.line_clamp,
                 alignment: request.text_align.into(),
