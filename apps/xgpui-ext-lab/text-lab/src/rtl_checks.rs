@@ -480,6 +480,7 @@ const TEXT_STYLE: &[(&str, Coverage)] = &[
     ("underline", Typeset("inherited")),
     ("strikethrough", Typeset("inherited")),
     ("white_space", Typeset("inherited")),
+    ("overflow_wrap", Typeset("inherited")),
     ("text_overflow", Typeset("inherited")),
     (
         "text_align",
