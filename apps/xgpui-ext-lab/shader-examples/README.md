@@ -35,7 +35,7 @@ The existing `apps/xgpui-ext-lab/extensions-web` gallery is not modified.
 ## Companion WASM build
 
 ```sh
-# From the repository root; wasm-bindgen-cli must be 0.2.129.
+# From the repository root; wasm-bindgen-cli must be 0.2.130.
 bash apps/xgpui-ext-lab/shader-examples/build.sh
 just pages-serve
 ```
