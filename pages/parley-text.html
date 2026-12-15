@@ -20,7 +20,7 @@
 </aside>
 <main id="content" tabindex="-1">
 <p><a href="extensions.html">← Extensions to GPUI</a></p><p class="guide-intro"><strong>Text backend extension.</strong> Parley shaping and geometry; GPUI caches, atlas and native input.</p><article class="extension-document"><h1 id="xgpui-parley">xgpui-parley</h1>
-<p>The <code>xgpui-parley</code> 0.11 extension uses Parley 0.12 and HarfRust to shape flat lines and bidirectional paragraphs. It supports variable-font previews, monochrome masks and color glyphs.
+<p>The <code>xgpui-parley</code> 0.14 extension uses Parley 0.14 and HarfRust to shape flat lines and bidirectional paragraphs. It supports variable-font previews, monochrome masks and color glyphs.
 GPUI retains platform input,
 frame caches and glyph atlas ownership.</p>
 <h2 id="parley-011">Selection and styled paragraphs in 0.11</h2>
@@ -58,9 +58,9 @@ changes to existing GPUI callers.</p>
 <p><strong><a href="gpui-public-api.html#added-text-backend-and-paragraph-seams">GPUI public API changes: additions and compatibility</a>.</strong></p>
 <h2 id="construction">Construction</h2>
 <pre><code class="language-toml">[dependencies]
-gpui = { package = "xgpui", version = "8.1.0" }
+gpui = { package = "xgpui", version = "8.1.1" }
 gpui_platform = { package = "xgpui-platform", version = "7.0.0" }
-xgpui-parley = { version = "0.13.1", features = ["system-fonts"] }
+xgpui-parley = { version = "0.14.0", features = ["system-fonts"] }
 </code></pre>
 <pre><code class="language-rust">use gpui::{Application, PlatformTextSystem};
 use std::sync::Arc;
