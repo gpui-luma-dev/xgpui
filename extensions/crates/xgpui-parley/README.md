@@ -8,8 +8,8 @@ paragraph layout. GPUI retains native input, frame caches and glyph atlas owners
 
 ```toml
 [dependencies]
-gpui = { package = "xgpui", version = "8.0.0" }
-xgpui-parley = "0.13.1"
+gpui = { package = "xgpui", version = "8.1.1" }
+xgpui-parley = "0.14.0"
 ```
 
 Some functions take `parley` types. Name them through the re-export,
