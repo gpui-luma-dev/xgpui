@@ -352,6 +352,7 @@ views = [
   { name = "bidi", title = "Right-to-left and GPUI paragraphs, native and Parley", args = ["--workload", "bidi"] },
   { name = "provider-selection", title = "Select and copy provider-backed plain text", args = ["--workload", "bidi", "--backend", "parley"] },
   { name = "l10n", title = "Localization QA: one screen in 8 locales, checked, native and Parley", args = ["--workload", "l10n"] },
+  { name = "composition", title = "Two fields: a click ends an unfinished composition (#621)", args = ["--workload", "composition", "--backend", "parley"] },
   { name = "scroll", title = "Text scrolling", args = ["--workload", "scroll"] },
   { name = "timings", title = "Text CPU timings", args = ["--timings-only"] },
 ]
@@ -636,7 +637,7 @@ cargo = ["test", "--features", "macos-window-tests", "--test", "macos_frames"]
 
 [[lab.task]]
 name = "macos-native-views"
-about = "Native views (#583 package 08): placement within 2 frames, window-server pixels (draw order, clipping, paint_layer), layer opacity, captured layers, hit testing, mouse, cursor precedence (moves the pointer), keyboard and IME, removal and window close, WideGamutSdr refusals, idle and animating frames (exit 2 = not key/visible, no capture or cursor; rerun)"
+about = "Native views (#583 package 08): placement within 2 frames, window-server pixels (draw order, clipping, paint_layer), layer opacity, captured layers, hit testing, mouse, cursor precedence (moves the pointer), keyboard and IME (a click ends a composition, #621), removal and window close, WideGamutSdr refusals, idle and animating frames (exit 2 = not key/visible, no capture or cursor; rerun)"
 platforms = ["macos"]
 profile = "dev"
 cargo = ["test", "--features", "macos-window-tests", "--test", "macos_native_views"]

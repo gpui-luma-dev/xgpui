@@ -15,6 +15,7 @@ just text scroll
 just text scroll --scroll-frames 640 --exit-after-scroll
 just text scrolling-table
 just text provider-selection
+just text composition
 just text paragraph
 just text alignment
 just text run-styles
