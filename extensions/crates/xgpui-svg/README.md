@@ -8,8 +8,8 @@ effects.
 
 ```toml
 [dependencies]
-gpui = { package = "xgpui", version = "8.1.1" }
-xgpui-svg = "0.8.1"
+gpui = { package = "xgpui", version = "9.0.0" }
+xgpui-svg = "0.9.0"
 ```
 
 ## Display a document

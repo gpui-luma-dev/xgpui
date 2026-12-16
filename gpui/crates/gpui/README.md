@@ -8,8 +8,8 @@ layout, input, text and scene primitives.
 
 ```toml
 [dependencies]
-gpui = { package = "xgpui", version = "8.1.1" }
-gpui_platform = { package = "xgpui-platform", version = "7.0.0" }
+gpui = { package = "xgpui", version = "9.0.0" }
+gpui_platform = { package = "xgpui-platform", version = "8.0.0" }
 ```
 
 The registry package is `xgpui`; its Rust library name remains `gpui`.
