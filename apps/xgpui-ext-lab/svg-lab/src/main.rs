@@ -541,23 +541,23 @@ mod tests {
     use super::*;
 
     #[::core::prelude::v1::test]
-    fn public_svg_errors_match_usvg_046() -> Result<()> {
+    fn public_svg_errors_are_gpuis_own() -> Result<()> {
         let renderer = SvgRenderer::new(Arc::new(()));
         let bytes = include_bytes!("../tests/fixtures/portrait.svg");
-        let parsed: Result<ParsedSvg, usvg::Error> = renderer.parse_svg(bytes);
+        let parsed: Result<ParsedSvg, gpui::SvgError> = renderer.parse_svg(bytes);
         let parsed = parsed?;
-        let raster: Result<Arc<RenderImage>, usvg::Error> = renderer.render_parsed(&parsed, 1.);
+        let raster: Result<Arc<RenderImage>, gpui::SvgError> = renderer.render_parsed(&parsed, 1.);
         raster?;
-        let frame: Result<Arc<RenderImage>, usvg::Error> = renderer.render_single_frame(bytes, 1.);
+        let frame: Result<Arc<RenderImage>, gpui::SvgError> = renderer.render_single_frame(bytes, 1.);
         frame?;
 
-        let error: usvg::Error = renderer.parse_svg(b"<svg").err().expect("invalid XML");
+        let error: gpui::SvgError = renderer.parse_svg(b"<svg").err().expect("invalid XML");
         let cached: gpui::ImageCacheError = error.into();
-        let gpui::ImageCacheError::Usvg(error) = cached else {
+        let gpui::ImageCacheError::Svg(error) = cached else {
             panic!("expected an SVG cache error");
         };
-        let error: Arc<usvg::Error> = error;
-        assert!(matches!(*error, usvg::Error::ParsingFailed(_)));
+        let error: Arc<gpui::SvgError> = error;
+        assert!(matches!(*error, gpui::SvgError::Parse(_)));
         Ok(())
     }
 
