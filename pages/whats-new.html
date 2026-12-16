@@ -20,6 +20,35 @@
 </aside>
 <main id="content" tabindex="-1">
 <p><a href="index.html">← Overview</a></p><article class="extension-document"><h1 id="whats-new">What's new</h1>
+<h2 id="xgpui-macos-10-0-1">macOS 10.0.1 — pending input no longer follows a click</h2>
+<p>A compatible patch to <code>xgpui-macos</code>. A pending dead key or input method composition is no longer applied to the next text input you click; with a Japanese input method the pending text was also duplicated. A click the input method doesn’t take now ends the composition. Run <code>cargo update -p xgpui-macos</code> to pick it up.</p>
+<p>Focus moved without a click, by app code or when an input disappears, can still carry a composition over. See <a href="https://github.com/gpui-luma-dev/xgpui/issues/623">release issue #623</a> and the <a href="https://github.com/gpui-luma-dev/xgpui/releases">GitHub releases</a>.</p>
+<details><summary>Crate versions for this release</summary><table><thead><tr><th>Crate</th><th>Previous</th><th>This release</th></tr></thead><tbody>
+<tr><td><code>xgpui-macos</code></td><td>10.0.0</td><td>10.0.1</td></tr>
+</tbody></table></details>
+<h2 id="xgpui-9-0-0">XGPUI 9.0.0 — GPUI’s own SVG error</h2>
+<p>SVG parsing and rendering now report <code>gpui::SvgError</code>, so a future SVG library upgrade doesn’t change GPUI’s public types.</p>
+<p><strong>Breaking:</strong> <code>SvgRenderer::parse_svg</code>, <code>render_parsed</code> and <code>render_single_frame</code> return <code>SvgError</code> instead of <code>usvg::Error</code>, and <code>ImageCacheError::Usvg</code> is now <code>ImageCacheError::Svg</code>. See the <a href="gpui-public-api.html#core-9-svg-error">core 9 API changes</a>. Every other crate that depends on <code>xgpui</code> takes a new version, so upgrade them together. See <a href="https://github.com/gpui-luma-dev/xgpui/issues/619">release issue #619</a> and the <a href="https://github.com/gpui-luma-dev/xgpui/releases">GitHub releases</a>.</p>
+<details><summary>Crate versions for XGPUI 9</summary><table><thead><tr><th>Crate</th><th>Previous</th><th>This release</th></tr></thead><tbody>
+<tr><td><code>xgpui</code></td><td>8.1.1</td><td>9.0.0</td></tr>
+<tr><td><code>xgpui-apple</code></td><td>9.0.0</td><td>10.0.0</td></tr>
+<tr><td><code>xgpui-canvas</code></td><td>0.9.0</td><td>0.10.0</td></tr>
+<tr><td><code>xgpui-curve</code></td><td>0.8.0</td><td>0.9.0</td></tr>
+<tr><td><code>xgpui-gamut</code></td><td>0.10.0</td><td>0.11.0</td></tr>
+<tr><td><code>xgpui-gpu-interop</code></td><td>0.8.0</td><td>0.9.0</td></tr>
+<tr><td><code>xgpui-ios</code></td><td>6.0.0</td><td>7.0.0</td></tr>
+<tr><td><code>xgpui-linux</code></td><td>7.0.0</td><td>8.0.0</td></tr>
+<tr><td><code>xgpui-macos</code></td><td>9.0.0</td><td>10.0.0</td></tr>
+<tr><td><code>xgpui-media</code></td><td>0.12.0</td><td>0.13.0</td></tr>
+<tr><td><code>xgpui-parley</code></td><td>0.14.0</td><td>0.15.0</td></tr>
+<tr><td><code>xgpui-platform</code></td><td>7.0.0</td><td>8.0.0</td></tr>
+<tr><td><code>xgpui-shader</code></td><td>0.9.0</td><td>0.10.0</td></tr>
+<tr><td><code>xgpui-shell</code></td><td>0.8.0</td><td>0.9.0</td></tr>
+<tr><td><code>xgpui-svg</code></td><td>0.8.1</td><td>0.9.0</td></tr>
+<tr><td><code>xgpui-web</code></td><td>7.0.1</td><td>8.0.0</td></tr>
+<tr><td><code>xgpui-wgpu</code></td><td>7.0.0</td><td>8.0.0</td></tr>
+<tr><td><code>xgpui-windows</code></td><td>7.0.0</td><td>8.0.0</td></tr>
+</tbody></table></details>
 <h2 id="xgpui-8-1-1">XGPUI 8.1.1 — Parley 0.14 and resvg 0.51</h2>
 <p>A dependency release: current text and SVG libraries, and a breaking <code>xgpui-parley</code> 0.14.0 that carries Parley 0.14.</p>
 <ul>
