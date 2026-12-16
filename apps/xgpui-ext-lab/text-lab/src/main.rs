@@ -5,6 +5,7 @@ mod axes;
 mod bidi;
 mod bitmap_strikes;
 mod color_glyphs;
+mod composition;
 #[cfg(test)]
 mod editing_tests;
 mod inline_badges;
@@ -66,6 +67,8 @@ enum Workload {
     Bidi,
     /// Localization QA: one screen in several locales, checked after layout (#355).
     L10n,
+    /// Two text fields: a click ends an unfinished composition (#621).
+    Composition,
 }
 #[derive(Parser)]
 struct Options {
@@ -104,6 +107,7 @@ struct Lab {
     workload: Workload,
     bidi: Option<Entity<bidi::BidiLab>>,
     l10n: Option<Entity<l10n::L10nLab>>,
+    composition: Option<Entity<composition::CompositionLab>>,
 }
 impl Render for Lab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -136,6 +140,12 @@ impl Render for Lab {
         }
         if let Some(l10n) = &self.l10n {
             return div().id("l10n-lab-root").size_full().child(l10n.clone());
+        }
+        if let Some(composition) = &self.composition {
+            return div()
+                .id("composition-lab-root")
+                .size_full()
+                .child(composition.clone());
         }
         if let Some(paragraph) = &self.paragraph {
             return div()
@@ -508,6 +518,8 @@ fn main() -> Result<()> {
                     window.set_lab_title("Text Lab - Color glyphs");
                 } else if options.workload == Workload::BitmapStrikes {
                     window.set_lab_title("Text Lab - Bitmap strikes");
+                } else if options.workload == Workload::Composition {
+                    window.set_lab_title("Text Lab - Composition");
                 } else {
                     window.set_lab_title(&format!("Text Lab - {name}"));
                 }
@@ -528,6 +540,8 @@ fn main() -> Result<()> {
                 let l10n = (options.workload == Workload::L10n).then(|| {
                     cx.new(|cx| l10n::L10nLab::new(name.clone(), parley_backend.clone(), cx))
                 });
+                let composition = (options.workload == Workload::Composition)
+                    .then(|| cx.new(|cx| composition::CompositionLab::new(window, cx)));
                 let scroll = if options.workload == Workload::Scroll {
                     Some(cx.new(|_| {
                         workload::ScrollLab::new(
@@ -539,7 +553,12 @@ fn main() -> Result<()> {
                         )
                     }))
                 } else {
-                    if !standalone_demo && paragraph.is_none() && bidi.is_none() && l10n.is_none() {
+                    if !standalone_demo
+                        && paragraph.is_none()
+                        && bidi.is_none()
+                        && l10n.is_none()
+                        && composition.is_none()
+                    {
                         window.focus(&input.focus_handle(cx), cx);
                     }
                     None
@@ -553,6 +572,7 @@ fn main() -> Result<()> {
                     workload: options.workload,
                     bidi,
                     l10n,
+                    composition,
                     name,
                     samples,
                     timings,
@@ -600,6 +620,7 @@ fn launch_pair(options: &Options) -> Result<()> {
                 Workload::BitmapStrikes => "bitmap-strikes",
                 Workload::Bidi => "bidi",
                 Workload::L10n => "l10n",
+                Workload::Composition => "composition",
             },
             "--lines",
             &options.lines.to_string(),

@@ -53,7 +53,8 @@
 //!     is offered key equivalents before GPUI's ordinary bindings, and a key it
 //!     leaves draws a GPUI frame (latency reported); a view that refuses first
 //!     responder leaves keys with GPUI.
-//! 11. Composition: focusing the field ends a composition in GPUI's input.
+//! 11. Composition: a click in GPUI's content ends a composition in GPUI's
+//!     input (#621), as does focusing the field.
 //! 12. Hiding: an unpainted view is hidden, stays attached, gives up keyboard
 //!     input, and takes it back when painted again while still focused.
 //! 13. Background: the window background is the color of the view painted last
@@ -1878,6 +1879,13 @@ fn main() {
             // The box registers its input handler as it paints focused, so the
             // composition waits for the frame that follows the focus change.
             wait_for!(500, frame_count() > frames_before, "no frame was drawn after focusing the GPUI box".to_string());
+            // A click the input method doesn't take ends the composition (#621).
+            set_marked_text(ns, "か");
+            wait_for!(500, log.borrow().marked.is_some(), "setMarkedText on GPUI's view didn't reach the input handler".to_string());
+            let unmarks = log.borrow().unmarks;
+            post_click(ns, f64::from(BOX_RECT.0 + BOX_RECT.2 / 2.), f64::from(BOX_RECT.1 + BOX_RECT.3 / 2.));
+            wait_for!(500, log.borrow().unmarks > unmarks && log.borrow().marked.is_none(), "a click didn't end GPUI's composition".to_string());
+            summary.push("a click ends GPUI's composition".into());
             set_marked_text(ns, "か");
             wait_for!(500, log.borrow().marked.is_some(), "setMarkedText on GPUI's view didn't reach the input handler".to_string());
             let unmarks = log.borrow().unmarks;
