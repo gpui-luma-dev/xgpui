@@ -13,8 +13,8 @@ For application setup, use the matching framework packages:
 
 ```toml
 [dependencies]
-gpui = { package = "xgpui", version = "8.0.0" }
-gpui_platform = { package = "xgpui-platform", version = "7.0.0" }
+gpui = { package = "xgpui", version = "9.0.0" }
+gpui_platform = { package = "xgpui-platform", version = "8.0.0" }
 ```
 
 The registry package is `xgpui-macos`; its Rust library name is

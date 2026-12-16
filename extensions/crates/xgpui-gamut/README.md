@@ -8,8 +8,8 @@ of existing UI paints.
 
 ```toml
 [dependencies]
-gpui = { package = "xgpui", version = "8.0.0" }
-xgpui-gamut = "0.10.0"
+gpui = { package = "xgpui", version = "9.0.0" }
+xgpui-gamut = "0.11.0"
 ```
 
 ## Enable wide content
