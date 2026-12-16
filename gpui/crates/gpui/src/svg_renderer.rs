@@ -188,6 +188,43 @@ pub struct RenderSvgParams {
     pub size: Size<DevicePixels>,
 }
 
+/// Why an SVG document could not be parsed or rendered.
+///
+/// GPUI's own type, so that changing the SVG library underneath leaves this API alone.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum SvgError {
+    /// The document isn't UTF-8.
+    #[error("provided data has not an UTF-8 encoding")]
+    NotUtf8,
+    /// The compressed (SVGZ) data isn't valid GZip.
+    #[error("provided data has a malformed GZip content")]
+    MalformedGzip,
+    /// The document has more elements than the parser allows.
+    #[error("the maximum number of SVG elements has been reached")]
+    TooManyElements,
+    /// The document, or the size or view box asked for, can't be rendered.
+    #[error("SVG has an invalid size")]
+    InvalidSize,
+    /// The document couldn't be parsed; the text says why.
+    #[error("SVG data parsing failed cause {0}")]
+    Parse(String),
+}
+
+impl SvgError {
+    // Not a `From` impl, which would put the SVG library's type in the public API.
+    fn from_usvg(error: usvg::Error) -> Self {
+        match error {
+            usvg::Error::NotAnUtf8Str => Self::NotUtf8,
+            // GPUI enables svgz, so the feature-disabled case is only a fallback.
+            usvg::Error::MalformedGZip | usvg::Error::SvgzFeatureNotEnabled => Self::MalformedGzip,
+            usvg::Error::ElementsLimitReached => Self::TooManyElements,
+            usvg::Error::InvalidSize => Self::InvalidSize,
+            usvg::Error::ParsingFailed(error) => Self::Parse(error.to_string()),
+        }
+    }
+}
+
 #[derive(Clone)]
 /// A struct holding everything necessary to render SVGs.
 pub struct SvgRenderer {
@@ -267,19 +304,17 @@ impl SvgRenderer {
         }
     }
 
-    fn parse_tree(&self, bytes: &[u8]) -> Result<usvg::Tree, usvg::Error> {
+    fn parse_tree(&self, bytes: &[u8]) -> Result<usvg::Tree, SvgError> {
         let resolvers = usvg::Resolvers {
             font: &*self.fonts,
             ..Default::default()
         };
-        usvg::Tree::from_data(bytes, &self.usvg_options, &resolvers)
+        usvg::Tree::from_data(bytes, &self.usvg_options, &resolvers).map_err(SvgError::from_usvg)
     }
 
     /// Parses SVG data into a [`ParsedSvg`] that can be rasterized at any scale.
-    pub fn parse_svg(&self, bytes: &[u8]) -> Result<ParsedSvg, usvg_legacy::Error> {
-        self.parse_tree(bytes)
-            .map(ParsedSvg)
-            .map_err(legacy_svg_error)
+    pub fn parse_svg(&self, bytes: &[u8]) -> Result<ParsedSvg, SvgError> {
+        self.parse_tree(bytes).map(ParsedSvg)
     }
 
     /// Rasterizes a previously parsed SVG into an image buffer.
@@ -287,7 +322,7 @@ impl SvgRenderer {
         &self,
         svg: &ParsedSvg,
         size: impl Into<SvgSize>,
-    ) -> Result<Arc<RenderImage>, usvg_legacy::Error> {
+    ) -> Result<Arc<RenderImage>, SvgError> {
         let (size, image_scale_factor) = match size.into() {
             SvgSize::Size(size) => (SvgSize::Size(size), 1.0),
             SvgSize::ExactSize(size) => (SvgSize::ExactSize(size), 1.0),
@@ -297,7 +332,7 @@ impl SvgRenderer {
                 SMOOTH_SVG_SCALE_FACTOR,
             ),
         };
-        let pixmap = rasterize_tree(&svg.0, size).map_err(legacy_svg_error)?;
+        let pixmap = rasterize_tree(&svg.0, size)?;
         let mut buffer =
             image::ImageBuffer::from_raw(pixmap.width(), pixmap.height(), pixmap.take()).unwrap();
 
@@ -315,7 +350,7 @@ impl SvgRenderer {
         &self,
         bytes: &[u8],
         scale_factor: f32,
-    ) -> Result<Arc<RenderImage>, usvg_legacy::Error> {
+    ) -> Result<Arc<RenderImage>, SvgError> {
         let svg = self.parse_svg(bytes)?;
         self.render_parsed(&svg, scale_factor)
     }
@@ -353,26 +388,13 @@ impl SvgRenderer {
         }
     }
 
-    fn render_pixmap(&self, bytes: &[u8], size: SvgSize) -> Result<Pixmap, usvg::Error> {
+    fn render_pixmap(&self, bytes: &[u8], size: SvgSize) -> Result<Pixmap, SvgError> {
         let tree = self.parse_tree(bytes)?;
         rasterize_tree(&tree, size)
     }
 }
 
-fn legacy_svg_error(error: usvg::Error) -> usvg_legacy::Error {
-    match error {
-        usvg::Error::NotAnUtf8Str => usvg_legacy::Error::NotAnUtf8Str,
-        // GPUI enables svgz, so the feature-disabled case is only a fallback.
-        usvg::Error::MalformedGZip | usvg::Error::SvgzFeatureNotEnabled => {
-            usvg_legacy::Error::MalformedGZip
-        }
-        usvg::Error::ElementsLimitReached => usvg_legacy::Error::ElementsLimitReached,
-        usvg::Error::InvalidSize => usvg_legacy::Error::InvalidSize,
-        usvg::Error::ParsingFailed(error) => usvg_legacy::Error::ParsingFailed(error),
-    }
-}
-
-fn rasterize_tree(tree: &usvg::Tree, size: SvgSize) -> Result<Pixmap, usvg::Error> {
+fn rasterize_tree(tree: &usvg::Tree, size: SvgSize) -> Result<Pixmap, SvgError> {
     // Cap the size of the rendered pixmap to avoid texture allocation panics
     // Related issue: #56466
     const MAX_SIZE: f32 = 8192.0;
@@ -393,7 +415,7 @@ fn rasterize_tree(tree: &usvg::Tree, size: SvgSize) -> Result<Pixmap, usvg::Erro
             || view_box.size.width <= 0.
             || view_box.size.height <= 0.
         {
-            return Err(usvg::Error::InvalidSize);
+            return Err(SvgError::InvalidSize);
         }
         let sx = width as f32 / view_box.size.width;
         let sy = height as f32 / view_box.size.height;
@@ -409,10 +431,9 @@ fn rasterize_tree(tree: &usvg::Tree, size: SvgSize) -> Result<Pixmap, usvg::Erro
             .iter()
             .all(|v| v.is_finite())
         {
-            return Err(usvg::Error::InvalidSize);
+            return Err(SvgError::InvalidSize);
         }
-        let mut pixmap =
-            Pixmap::new(width as u32, height as u32).ok_or(usvg::Error::InvalidSize)?;
+        let mut pixmap = Pixmap::new(width as u32, height as u32).ok_or(SvgError::InvalidSize)?;
         resvg::render(tree, transform, &mut pixmap.as_mut());
         return Ok(pixmap);
     }
@@ -438,8 +459,8 @@ fn rasterize_tree(tree: &usvg::Tree, size: SvgSize) -> Result<Pixmap, usvg::Erro
     height *= scale;
 
     // Render the SVG to a pixmap with the specified width and height.
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(width as u32, height as u32)
-        .ok_or(usvg::Error::InvalidSize)?;
+    let mut pixmap =
+        resvg::tiny_skia::Pixmap::new(width as u32, height as u32).ok_or(SvgError::InvalidSize)?;
 
     let transform = resvg::tiny_skia::Transform::from_scale(
         width / svg_size.width(),
@@ -518,6 +539,20 @@ mod tests {
 
         assert_eq!(image.size(0), requested_size);
         Ok(())
+    }
+
+    #[test]
+    fn errors_say_what_was_wrong() {
+        let renderer = SvgRenderer::new(Arc::new(()));
+        let error = |bytes: &[u8]| renderer.parse_svg(bytes).err().expect("invalid SVG");
+
+        assert_eq!(error(&[0xff, 0xfe, 0x00]), SvgError::NotUtf8);
+        assert_eq!(error(&[0x1f, 0x8b, 0x00]), SvgError::MalformedGzip);
+        assert_eq!(
+            error(br#"<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0"/>"#),
+            SvgError::InvalidSize
+        );
+        assert!(matches!(error(b"<svg"), SvgError::Parse(cause) if !cause.is_empty()));
     }
 
     #[test]

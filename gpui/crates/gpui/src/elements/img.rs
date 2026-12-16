@@ -2,8 +2,8 @@ use crate::{
     AnyElement, AnyImageCache, App, Asset, AssetLogger, Bounds, DefiniteLength, Element, ElementId,
     Entity, GlobalElementId, Hitbox, Image, ImageCache, InspectorElementId, InteractiveElement,
     Interactivity, LayoutId, Length, ObjectFit, Pixels, RenderImage, Resource, SharedString,
-    SharedUri, StyleRefinement, Styled, Task, Window, decode_gif_image, decode_static_image,
-    decode_webp_image, px,
+    SharedUri, StyleRefinement, Styled, SvgError, Task, Window, decode_gif_image,
+    decode_static_image, decode_webp_image, px,
 };
 use anyhow::Result;
 
@@ -698,7 +698,7 @@ pub enum ImageCacheError {
     Image(Arc<ImageError>),
     /// An error that occurred while processing an SVG.
     #[error("svg error: {0}")]
-    Usvg(Arc<usvg_legacy::Error>),
+    Svg(Arc<SvgError>),
 }
 
 impl From<anyhow::Error> for ImageCacheError {
@@ -713,9 +713,9 @@ impl From<io::Error> for ImageCacheError {
     }
 }
 
-impl From<usvg_legacy::Error> for ImageCacheError {
-    fn from(value: usvg_legacy::Error) -> Self {
-        Self::Usvg(Arc::new(value))
+impl From<SvgError> for ImageCacheError {
+    fn from(value: SvgError) -> Self {
+        Self::Svg(Arc::new(value))
     }
 }
 
