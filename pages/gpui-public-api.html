@@ -38,6 +38,14 @@ existing APIs. That integration is awaiting final public API approval. Its
 links the original GPUI commits and pull requests.</p>
 <p>The maintained XGPUI feature changes below are compared with pre-feature main
 <code>9b64657</code>.</p>
+<h2 id="core-9-svg-error">SVG errors in core 9 (#618)</h2>
+<p>Changed in <a href="https://github.com/gpui-luma-dev/xgpui/pull/618">#618</a> so that a dependency’s error type is no longer part of GPUI’s public API.</p>
+<table><thead><tr><th>Before</th><th>Now</th></tr></thead><tbody>
+<tr><td><code>usvg::Error</code> from <code>SvgRenderer::parse_svg</code>, <code>render_parsed</code> and <code>render_single_frame</code></td><td><code>gpui::SvgError</code></td></tr>
+<tr><td><code>ImageCacheError::Usvg</code></td><td><code>ImageCacheError::Svg(Arc&lt;SvgError&gt;)</code></td></tr>
+<tr><td><code>From&lt;usvg::Error&gt; for ImageCacheError</code></td><td><code>From&lt;SvgError&gt;</code></td></tr>
+</tbody></table>
+<p><strong>Migration:</strong> replace <code>usvg::Error</code> with <code>gpui::SvgError</code> where you name the type, and rename the <code>ImageCacheError::Usvg</code> match arm to <code>Svg</code>.</p>
 <h2 id="core-8-1-overflow-wrap">Overflow wrap in core 8.1 (#604)</h2>
 <p>Added in <a href="https://github.com/gpui-luma-dev/xgpui/pull/605">#605</a> for <a href="https://github.com/gpui-luma-dev/xgpui/issues/604">#604</a>, so a word with no break opportunity can break instead of overflowing. It lives in core because it is a text style.</p>
 <table><thead><tr><th>Area</th><th>Public surface</th></tr></thead><tbody>
