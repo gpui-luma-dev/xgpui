@@ -7406,7 +7406,7 @@ dependencies = [
 
 [[package]]
 name = "xgpui-macos"
-version = "10.0.0"
+version = "10.0.1"
 dependencies = [
  "accesskit",
  "accesskit_macos",
