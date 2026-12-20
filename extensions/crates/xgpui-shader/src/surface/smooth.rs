@@ -146,6 +146,112 @@ fn outline(bounds: Bounds<Pixels>, r: Corners<Pixels>, smoothing: f32, scale: f3
     .to_path(0.01 / scale as f64)
 }
 
+fn inner_contour(
+    bounds: Bounds<Pixels>,
+    radii: Corners<Pixels>,
+    w: Edges<Pixels>,
+    points: &[geom::Point],
+) -> Vec<geom::Point> {
+    // If opposite widths consume the entire span, meet in proportion to the
+    // two widths. Never pass an inverted interval to clamp.
+    let px64 = |v: Pixels| f64::from(f32::from(v));
+    let inset = |start: Pixels, end: Pixels, a: Pixels, b: Pixels| {
+        let (start, end, a, b) = (px64(start), px64(end), px64(a), px64(b));
+        if start + a > end - b {
+            let meeting = start + (end - start) * a / (a + b);
+            (meeting, meeting)
+        } else {
+            (start + a, end - b)
+        }
+    };
+    let (left, right) = inset(bounds.left(), bounds.right(), w.left, w.right);
+    let (top, bottom) = inset(bounds.top(), bounds.bottom(), w.top, w.bottom);
+    if left == right || top == bottom {
+        // No hole remains. Fan the strips to the common meeting point.
+        return vec![geom::Point::new((left + right) * 0.5, (top + bottom) * 0.5); points.len()];
+    }
+    let n = points.len();
+    let mut inner: Vec<_> = (0..n)
+        .map(|i| {
+            let p = points[i];
+            let before = (p - points[(i + n - 1) % n]).normalize();
+            let after = (points[(i + 1) % n] - p).normalize();
+            let bisector = before + after;
+            let normal = if bisector.hypot2() < 1e-12 {
+                after
+            } else {
+                bisector.normalize()
+            };
+            let east = normal.y > 0.;
+            let north = normal.x > 0.;
+            let x = px64(if east { w.right } else { w.left });
+            let y = px64(if north { w.top } else { w.bottom });
+            let radius = px64(match (east, north) {
+                (true, true) => radii.top_right,
+                (true, false) => radii.bottom_right,
+                (false, true) => radii.top_left,
+                (false, false) => radii.bottom_left,
+            });
+            let inner = if x.min(y) >= radius {
+                // With a square or consumed corner, projecting onto the inset
+                // rectangle intersects both widths without averaging them.
+                p
+            } else {
+                let offset = normal.y * normal.y * x + normal.x * normal.x * y;
+                p + geom::Vec2::new(-normal.y, normal.x) * (offset / normal.dot(before).max(0.5))
+            };
+            geom::Point::new(inner.x.clamp(left, right), inner.y.clamp(top, bottom))
+        })
+        .collect();
+
+    collapse_folded_strips(points, &mut inner);
+    inner
+}
+
+fn collapse_folded_strips(points: &[geom::Point], inner: &mut [geom::Point]) {
+    let n = points.len();
+    // A normal offset can fold back past the center of curvature even
+    // inside the inset rectangle. Coalesce neighboring runs until each
+    // strip has a consistently oriented inner edge or a single apex.
+    let reversed = |i: usize, a: geom::Point, b: geom::Point| {
+        let j = (i + 1) % n;
+        let edge = b - a;
+        edge.dot(points[j] - points[i]) < -1e-9
+            || edge.cross(a - points[i]) < -1e-9
+            || edge.cross(b - points[j]) < -1e-9
+    };
+    if !(0..n).any(|i| reversed(i, inner[i], inner[(i + 1) % n])) {
+        return;
+    }
+    let mut runs: std::collections::VecDeque<_> = inner.iter().map(|&p| (1usize, p)).collect();
+    let mut start = 0;
+    let mut valid = 0;
+    while valid < runs.len() && runs.len() > 1 {
+        let (count, a) = runs.pop_front().unwrap();
+        let (next, b) = runs[0];
+        let end = (start + count - 1) % n;
+        if reversed(end, a, b) {
+            let total = count + next;
+            runs[0] = (total, a.lerp(b, next as f64 / total as f64));
+            // Both neighboring strips now share a new vertex. Recheck
+            // the previous strip first, including at the closing seam.
+            valid = 0;
+            runs.rotate_right(1);
+            start = (start + n - runs[0].0) % n;
+        } else {
+            runs.push_back((count, a));
+            start = (end + 1) % n;
+            valid += 1;
+        }
+    }
+    for (count, point) in runs {
+        for _ in 0..count {
+            inner[start] = point;
+            start = (start + 1) % n;
+        }
+    }
+}
+
 fn coverage_path(
     bounds: Bounds<Pixels>,
     radii: Corners<Pixels>,
@@ -175,27 +281,12 @@ fn coverage_path(
     let dash = f32::from(w.top.max(w.right).max(w.bottom).max(w.left)).max(1. / scale) as f64 * 3.;
     let mut remaining = dash;
     let mut draw = true;
-    let vertex = |i: usize| {
-        let p = points[i];
-        let before = (p - points[(i + n - 1) % n]).normalize();
-        let after = (points[(i + 1) % n] - p).normalize();
-        let bisector = before + after;
-        let normal = if bisector.hypot2() < 1e-12 {
-            after
-        } else {
-            bisector.normalize()
-        };
-        let x = f32::from(if normal.y > 0. { w.right } else { w.left }) as f64;
-        let y = f32::from(if normal.x > 0. { w.top } else { w.bottom }) as f64;
-        let offset = normal.y * normal.y * x + normal.x * normal.x * y;
-        let inner =
-            p + geom::Vec2::new(-normal.y, normal.x) * (offset / normal.dot(before).max(0.5));
-        (p, inner)
-    };
+    let inner = inner_contour(bounds, radii, w, &points);
     let pt = |p: geom::Point| point(px(p.x as f32), px(p.y as f32));
     for i in 0..n {
-        let (a, b) = vertex(i);
-        let (c, d) = vertex((i + 1) % n);
+        let next = (i + 1) % n;
+        let (a, b) = (points[i], inner[i]);
+        let (c, d) = (points[next], inner[next]);
         let len = a.distance(c);
         // Keep dash ends perpendicular on straight sides. A square
         // corner's inner vertex is inset along both axes, so interpolating
@@ -261,6 +352,84 @@ fn dashed_corner_sweep_through_touching_transitions() {
                     .all(|v| f32::from(v.xy_position.x).is_finite()
                         && f32::from(v.xy_position.y).is_finite())
             );
+        }
+    }
+}
+
+#[cfg(test)]
+#[::core::prelude::v1::test]
+fn corner_path_respects_inset_edges_at_square_and_thick_corners() {
+    let bounds = Bounds::new(point(px(0.), px(0.)), size(px(96.), px(64.)));
+    let widths = Edges {
+        top: px(12.),
+        right: px(2.),
+        bottom: px(10.),
+        left: px(9.),
+    };
+    let mut radii = Corners::all(px(6.));
+    radii.top_right = px(0.);
+    for smoothing in [0., 0.6, 1.] {
+        for style in [BorderStyle::Dashed, BorderStyle::Solid] {
+            let path = coverage_path(bounds, radii, Some((widths, style)), smoothing, 1.).unwrap();
+            let has_vertex = |x, y| {
+                path.vertices
+                    .iter()
+                    .any(|v| v.xy_position == point(px(x), px(y)))
+            };
+            assert!(
+                has_vertex(94., 12.),
+                "square corner must use both inset widths"
+            );
+            if style == BorderStyle::Solid {
+                assert!(
+                    has_vertex(9., 54.),
+                    "thick left and bottom borders must meet"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[::core::prelude::v1::test]
+fn corner_strips_do_not_reverse_when_width_exceeds_radius() {
+    let bounds = Bounds::new(point(px(0.), px(0.)), size(px(96.), px(64.)));
+    for smoothing in [0., 0.6, 1.] {
+        for radius in [2., 6., 12., 16., 22.] {
+            let path = outline(bounds, Corners::all(px(radius)), smoothing, 1.);
+            let mut points = geom::flatten_polylines(&path, 0.04).pop().unwrap();
+            points.dedup_by(|a, b| a.distance(*b) < 1e-5);
+            if points.first().unwrap().distance(*points.last().unwrap()) < 1e-5 {
+                points.pop();
+            }
+            for width in [2., 8., 12., 16., 24., 36., 48., 58., 60.] {
+                for w in [
+                    Edges::all(px(width)),
+                    Edges {
+                        top: px(width),
+                        right: px(2.),
+                        bottom: px(5.),
+                        left: px(width),
+                    },
+                ] {
+                    let inner = inner_contour(bounds, Corners::all(px(radius)), w, &points);
+                    for i in 0..points.len() {
+                        let j = (i + 1) % points.len();
+                        let outer = points[j] - points[i];
+                        let inset = inner[j] - inner[i];
+                        assert!(
+                            outer.dot(inset) >= -1e-6
+                                && inset.cross(inner[i] - points[i]) >= -1e-6
+                                && inset.cross(inner[j] - points[j]) >= -1e-6,
+                            "reversed strip s={smoothing} r={radius} w={w:?} at {:?}..{:?} inner {:?}..{:?}",
+                            points[i],
+                            points[j],
+                            inner[i],
+                            inner[j]
+                        );
+                    }
+                }
+            }
         }
     }
 }

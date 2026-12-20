@@ -22,17 +22,7 @@ impl TextBrush {
         let program = if let Some(program) = programs.get(&brush.program.id()) {
             program.clone()
         } else {
-            // Strip only analytic shape coverage; retain the validated gradient
-            // and procedural material helpers from this immutable brush variant.
-            let source = brush.program.source.as_ref();
-            let start = source.find("fn shade(").expect("brush shape entry");
-            let next = source[start..].find("\n}").expect("brush shape end") + start + 2;
-            let source = format!(
-                "{}\n{}\n{}",
-                &source[..start],
-                &source[next..],
-                include_str!("text.wgsl")
-            );
+            let source = brush.program.with_coverage(include_str!("text.wgsl"));
             let program = ShaderProgram::glyph_program(&source)?;
             programs.insert(brush.program.id(), program.clone());
             program

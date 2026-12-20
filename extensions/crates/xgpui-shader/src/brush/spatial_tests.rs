@@ -469,7 +469,6 @@ fn freeform_control_point_samples_are_exact_and_finite() {
 
 #[test]
 fn expanded_freeform_shares_exact_sets_and_preserves_field_across_noise_changes() {
-    use crate::brush::cache::ProgramCache;
     Brush::freeform(expanded_points(8)).unwrap();
     let points = expanded_points(16);
     let brush = Brush::freeform(points.clone()).unwrap();
@@ -510,7 +509,7 @@ fn expanded_freeform_shares_exact_sets_and_preserves_field_across_noise_changes(
     let glyph = crate::brush::text::TextBrush::new(brush.clone()).unwrap();
     let same_glyph = crate::brush::text::TextBrush::new(brush.clone()).unwrap();
     assert_eq!(glyph.program.id(), same_glyph.program.id());
-    let mut cache: ProgramCache<u8, 2> = ProgramCache::default();
+    let mut cache: BrushCache<u8, 2> = BrushCache::default();
     cache.insert(1, brush.program.clone());
     cache.insert(2, changed.program.clone());
     let retained = cache.get(&1).unwrap();
@@ -521,7 +520,7 @@ fn expanded_freeform_shares_exact_sets_and_preserves_field_across_noise_changes(
     );
     assert!(cache.get(&1).is_some());
     assert!(
-        retained.pack(&brush.parameters).is_ok(),
+        retained.circular.pack(&brush.parameters).is_ok(),
         "eviction leaves retained programs valid"
     );
 }

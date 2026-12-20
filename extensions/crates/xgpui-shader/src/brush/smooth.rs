@@ -11,16 +11,12 @@ impl Brush {
         if let Some(program) = cache.get(&key) {
             return Ok(program);
         }
-        let source = &self.program.source;
-        let start = source.find("fn shade(").expect("brush shape entry");
-        let end = source[start..].find("\n}").expect("brush shape end") + start + 2;
-        let program = ShaderProgram::new(&format!(
-            "{}\n{}\n{}\n{}",
-            &source[..start],
-            &source[end..],
+        let source = self.program.with_coverage(concat!(
             include_str!("../corner.wgsl"),
+            "\n",
             include_str!("smooth.wgsl")
-        ))?;
+        ));
+        let program = ShaderProgram::new(&source)?;
         cache.insert(key, program.clone());
         Ok(program)
     }
@@ -77,6 +73,27 @@ mod tests {
         assert_eq!(std::mem::size_of::<BrushInstance>(), 128);
     }
 
+    #[test]
+    fn corner_entry_preserves_specialized_material_and_noise() -> Result<()> {
+        let mut brush = Brush::freeform(vec![
+            BrushPoint::new([0., 0.], [1., 0., 0., 1.]),
+            BrushPoint::new([1., 0.], [0., 1., 0., 1.]),
+            BrushPoint::new([1., 1.], [0., 0., 1., 1.]),
+            BrushPoint::new([0., 1.], [1.; 4]),
+        ])?;
+        let plain = brush.smooth_program()?;
+        brush = brush.with_noise(Noise::simplex(0.04, 2, 0.4), BlendMode::Overlay)?;
+        let noisy = brush.smooth_program()?;
+        assert_ne!(noisy.id(), plain.id());
+        assert_eq!(noisy.id(), brush.smooth_program()?.id());
+        // A reference to the entry point in a comment must never be parsed
+        // as a definition or change which coverage function gets compiled.
+        let base = format!("// fn shade( example\n{}", brush.program.base);
+        brush.program = BrushProgram::with_color(base.into(), brush.program.color.clone())?;
+        brush.smooth_program()?;
+        Ok(())
+    }
+
     #[cfg(feature = "wgpu")]
     #[test]
     fn continuous_corner_readback_matches_squircle() -> Result<()> {
@@ -110,7 +127,7 @@ mod tests {
                 for s in [0., 0.6, 1.] {
                     let mut instance = brush.instance(bounds, radii)?;
                     let program = if s == 0. {
-                        brush.program.clone()
+                        brush.program.circular.clone()
                     } else {
                         instance.options[1] = -s;
                         brush.smooth_program()?

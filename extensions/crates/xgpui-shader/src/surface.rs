@@ -142,8 +142,8 @@ impl Painted {
         self.background = Some(SurfacePaint::Brush(brush));
         self
     }
-    /// Main-pass solid-style border brush. Uses layout border widths; dashed
-    /// borders require border_paint. Overrides earlier border_paint/border_brush.
+    /// Use layout border widths with a main-pass solid border or a path-masked
+    /// dashed border. Overrides earlier border_paint/border_brush calls.
     #[cfg(feature = "portable-shaders")]
     pub fn border_brush(mut self, brush: crate::Brush) -> Self {
         self.border = Some(SurfacePaint::Brush(brush));
@@ -223,13 +223,6 @@ impl IntoElement for Painted {
                 .border_color
                 .map(|color| SurfacePaint::Paint(Paint::from(color)))
         });
-        #[cfg(feature = "portable-shaders")]
-        if smoothing == 0. && matches!(border, Some(SurfacePaint::Brush(_))) {
-            assert!(
-                style.border_style == BorderStyle::Solid,
-                "main-pass brushes require solid borders; use border_paint for dashed borders"
-            );
-        }
         let mut clip_style = style.clone();
         if overlay_border {
             let visible = border.as_ref().is_some_and(SurfacePaint::visible);
@@ -383,7 +376,12 @@ impl IntoElement for Painted {
                             border_style,
                         );
                         #[cfg(feature = "portable-shaders")]
-                        if smoothing > 0. {
+                        // A dashed brush always needs a path mask, including at the
+                        // circular endpoint and on a backdrop-blurred receiver.
+                        if smoothing > 0.
+                            || (border_style == BorderStyle::Dashed
+                                && matches!(border, SurfacePaint::Brush(_)))
+                        {
                             return border.paint_smooth(
                                 window,
                                 bounds,

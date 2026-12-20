@@ -69,6 +69,11 @@ clamp to 0–1. Zero, non-finite values and omitting the builder keep the
 existing paint path. The setting affects only this surface's decorations.
 Native `div()`, `img()`, descendant clipping and hit testing stay unchanged.
 
+`Painted` captures its base style when it builds the element. Native
+`.hover(...)` and `.active(...)` refinements on a surrounding `div()` do
+not update the smoothed decorations. Resolve hover and pressed colors in
+view state and rebuild `Painted` with the selected fill and border.
+
 - Solid colors and brushes use an instanced WGSL shader. Uniform borders
   follow the surface normal. Unequal widths blend by the squared components
   of the normal. Ordinary box shadows support per-corner radii. Their blur
@@ -78,6 +83,10 @@ Native `div()`, `img()`, descendant clipping and hit testing stay unchanged.
 - Native patterns and gradients, dashed outlines and custom producers use
   path coverage. Dashes follow flattened contour length with equal dash and
   gap lengths of three times the widest edge (minimum three device pixels).
+  Dashed `.border_brush(...)` uses this path at every smoothing level,
+  including zero, omitted smoothing and the circular backdrop fallback.
+  Square corners intersect the two inset edges. Thick borders collapse
+  folded inner strips where the corner runs out of room.
   Custom coverage can require a mask pass. Prefer a brush for animated fills.
   Use `.bg_paint(Arc::new(media_image))` with a retained `xgpui_media::MediaImage`
   to stretch the image to the surface. Request frames while uploading. This
@@ -176,5 +185,5 @@ for additions, affected public types and migration requirements.
 [Repository](https://github.com/gpui-luma-dev/xgpui) · [Release preparation](https://xgpui.dev/releasing.html) ·
 [Website](https://xgpui.dev/). Licensed under Apache-2.0.
 
-This extension uses its own `0.2.0` version, separate from xgpui framework
-`1.0.0` and the upstream GPUI baseline.
+The [extension version](Cargo.toml) is independent of the xgpui framework
+version and the upstream GPUI baseline.

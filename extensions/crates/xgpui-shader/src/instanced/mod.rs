@@ -31,14 +31,12 @@ pub trait ShaderInstance: bytemuck::Pod {
 /// Validated portable program; clones share identity and backend pipelines.
 pub struct ShaderProgram<T> {
     program: Arc<SceneShaderProgram>,
-    pub(crate) source: Arc<str>,
     _instance: PhantomData<fn(T)>,
 }
 impl<T> Clone for ShaderProgram<T> {
     fn clone(&self) -> Self {
         Self {
             program: self.program.clone(),
-            source: self.source.clone(),
             _instance: PhantomData,
         }
     }
@@ -64,21 +62,18 @@ impl<T: ShaderInstance> ShaderProgram<T> {
     fn with_encoding(source: &str, encoding: ShaderOutputEncoding) -> Result<Self> {
         Ok(Self {
             program: Arc::new(compiler::compile::<T>(source, encoding)?),
-            source: Arc::from(source),
             _instance: PhantomData,
         })
     }
     pub(crate) fn glyph_program(source: &str) -> Result<Self> {
         Ok(Self {
             program: Arc::new(compiler::compile_glyph::<T>(source)?),
-            source: Arc::from(source),
             _instance: PhantomData,
         })
     }
     pub(crate) fn path_program(source: &str) -> Result<Self> {
         Ok(Self {
             program: Arc::new(compiler::compile_path::<T>(source)?),
-            source: Arc::from(source),
             _instance: PhantomData,
         })
     }

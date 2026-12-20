@@ -516,3 +516,102 @@ mod media {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod border_regressions {
+    use super::*;
+    use xgpui_shader::{BackdropBlur, Brush};
+
+    struct Border {
+        smoothing: f32,
+        blur: bool,
+        dashed: bool,
+    }
+
+    impl Render for Border {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let mut card = painted()
+                .size(px(96.))
+                .rounded(px(12.5))
+                .border(px(if self.dashed { 3. } else { 16. }))
+                .border_brush(Brush::solid([1.; 4]).unwrap())
+                .corner_smoothing(self.smoothing);
+            if self.dashed {
+                card = card.border_dashed();
+            }
+            if self.blur {
+                card = card.backdrop_blur(BackdropBlur::new(px(4.)).unwrap());
+            }
+            div().size_full().bg(black()).child(card)
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn dashed_brush_crosses_zero_and_backdrop_fallback() -> Result<()> {
+        let mut cx = HeadlessAppContext::with_platform(
+            Arc::new(NoopTextSystem::new()),
+            Arc::new(()),
+            gpui_platform::current_headless_renderer,
+        );
+        let handle = cx.open_window(size(px(96.), px(96.)), |_, cx| {
+            cx.new(|_| Border {
+                smoothing: 0.6,
+                blur: false,
+                dashed: true,
+            })
+        })?;
+        cx.simulate_window_scale_factor_change(handle.into(), 1.);
+        let mut shots = Vec::new();
+        for (smoothing, blur) in [(0.6, false), (0., false), (0.6, true), (0.6, false)] {
+            handle.update(&mut cx, |card, _, cx| {
+                card.smoothing = smoothing;
+                card.blur = blur;
+                cx.notify();
+            })?;
+            cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx))?;
+            let shot = cx.capture_screenshot(handle.into())?;
+            let lit = (24..72).filter(|&x| shot.get_pixel(x, 1)[0] > 200).count();
+            ensure!(
+                (16..=32).contains(&lit),
+                "expected both dashes and gaps, got {lit} lit pixels"
+            );
+            shots.push(shot);
+        }
+        ensure!(shots[0] != shots[1], "smoothing had no effect");
+        ensure!(
+            shots[1] == shots[2],
+            "blur should select the circular dash contour"
+        );
+        ensure!(shots[0] == shots[3], "smoothing did not recover");
+        Ok(())
+    }
+
+    #[::core::prelude::v1::test]
+    fn thick_brush_covers_arc_centers() -> Result<()> {
+        let mut cx = HeadlessAppContext::with_platform(
+            Arc::new(NoopTextSystem::new()),
+            Arc::new(()),
+            gpui_platform::current_headless_renderer,
+        );
+        let handle = cx.open_window(size(px(96.), px(96.)), |_, cx| {
+            cx.new(|_| Border {
+                smoothing: 0.6,
+                blur: false,
+                dashed: false,
+            })
+        })?;
+        cx.simulate_window_scale_factor_change(handle.into(), 1.);
+        cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx))?;
+        let shot = cx.capture_screenshot(handle.into())?;
+        for x in [12, 83] {
+            for y in [12, 83] {
+                ensure!(shot.get_pixel(x, y)[0] > 250, "hole at {x},{y}");
+            }
+        }
+        ensure!(
+            shot.get_pixel(48, 48)[0] == 0,
+            "border flooded the interior"
+        );
+        Ok(())
+    }
+}

@@ -136,7 +136,7 @@ impl Brush {
 
 fn specialized_freeform(points: &[BrushPoint]) -> Result<Brush> {
     type Key = Vec<[u32; 6]>;
-    static PROGRAMS: OnceLock<std::sync::Mutex<ProgramCache<Key, 16>>> = OnceLock::new();
+    static PROGRAMS: OnceLock<std::sync::Mutex<BrushCache<Key, 16>>> = OnceLock::new();
     let key = points
         .iter()
         .map(|point| {
@@ -196,15 +196,7 @@ fn freeform_color(uv: vec2<f32>, p: Parameters) -> vec4<f32> {{
 }}
 "#
         );
-        let source = include_str!("brush.wgsl");
-        let start = source.find("fn freeform_color(").expect("freeform entry");
-        let end = source.find("fn mesh_color(").expect("mesh entry");
-        let source = format!(
-            "{}{field}{}{BASE_BRUSH_COLOR}",
-            &source[..start],
-            &source[end..]
-        );
-        let program = ShaderProgram::new(&source)?;
+        let program = BrushProgram::new(&field, MESH)?;
         programs.insert(key, program.clone());
         program
     };

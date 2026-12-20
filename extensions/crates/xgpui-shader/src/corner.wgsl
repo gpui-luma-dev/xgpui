@@ -22,14 +22,18 @@ fn corner_distance(local: vec2<f32>, half_size: vec2<f32>, radius: f32, smoothin
     if (delta <= arc || beta < 0.0001) {
         let radial = vec2(r) - q;
         let len = length(radial);
-        return vec3(len - r, radial / max(len, 0.000001));
+        // The exact center exits above. Keep a unit normal even for
+        // sub-micropixel distances so a thick border retains its width.
+        if (len < 0.000001) { return vec3(len - r, vec2(0.70710678)); }
+        return vec3(len - r, radial / len);
     }
 
     let k = tan(0.5 * beta);
     let c = r * k * cs;
     let d = r * k * sn;
-    let b = 1.5 * r * k * k / sn;
-    let a = max(0., reach - arc - c - d - b);
+    let free = max(0., reach - arc - c - d);
+    let b = min(1.5 * r * k * k / sn, free);
+    let a = free - b;
     // Solve for t on the cubic whose control point increments are
     // (-a,0), (-b,0), (-c,d). Projecting onto u-v gives a monotone cubic.
     let coeff = vec3(3.*a, 3.*(b-a), a-2.*b+c+d);

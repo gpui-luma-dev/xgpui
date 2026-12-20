@@ -7,7 +7,7 @@
 use crate::instanced::{InstanceField, ShaderInstance, ShaderProgram, WindowShaderExt};
 use anyhow::{Result, ensure};
 use gpui::{BorderStyle, Bounds, Corners, PaintQuad, Pixels, Window};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// Maximum stops fitting alongside shape coverage in the portable 128-byte ABI.
 pub const MAX_BRUSH_STOPS: usize = 3;
@@ -21,22 +21,57 @@ mod path;
 pub use direct_path::{
     DirectPath, MAX_DIRECT_PATH_EDGES, MAX_DIRECT_PATH_EXTENT, MAX_DIRECT_PATH_TRIANGLES,
 };
-mod spatial;
 mod smooth;
+mod spatial;
 pub use spatial::{BrushPoint, MAX_FREEFORM_POINTS};
 pub(crate) mod text;
 pub use noise::{BlendMode, Noise, NoiseKind};
 
 const BASE_BRUSH_COLOR: &str = "\nfn brush_color(input: ShaderInput, p: Parameters) -> vec4<f32> { return base_color(input,p); }";
 
-fn base_program() -> Result<ShaderProgram<BrushInstance>> {
-    static PROGRAM: OnceLock<std::result::Result<ShaderProgram<BrushInstance>, String>> =
-        OnceLock::new();
+const FREEFORM: &str = include_str!("freeform.wgsl");
+const MESH: &str = include_str!("mesh.wgsl");
+
+/// Keep the material independent of the coverage entry point. Variants
+/// never need to parse a compiled program or guess where a function ends.
+struct BrushProgram {
+    base: Arc<str>,
+    color: String,
+    circular: ShaderProgram<BrushInstance>,
+}
+
+type BrushCache<K, const LIMIT: usize = 128> = ProgramCache<K, LIMIT, Arc<BrushProgram>>;
+
+impl BrushProgram {
+    fn new(freeform: &str, mesh: &str) -> Result<Arc<Self>> {
+        let base = format!("{}\n{freeform}\n{mesh}", include_str!("brush.wgsl"));
+        Self::with_color(base.into(), BASE_BRUSH_COLOR.into())
+    }
+
+    fn with_color(base: Arc<str>, color: String) -> Result<Arc<Self>> {
+        let entry = include_str!("circular.wgsl");
+        let circular = ShaderProgram::new(&format!("{base}\n{color}\n{entry}"))?;
+        Ok(Arc::new(Self {
+            base,
+            color,
+            circular,
+        }))
+    }
+
+    fn with_coverage(&self, entry: &str) -> String {
+        format!("{}\n{}\n{entry}", self.base, self.color)
+    }
+
+    fn id(&self) -> u64 {
+        self.circular.id()
+    }
+}
+
+fn base_program() -> Result<Arc<BrushProgram>> {
+    static PROGRAM: OnceLock<std::result::Result<Arc<BrushProgram>, String>> = OnceLock::new();
     PROGRAM
-        .get_or_init(|| {
-            let source = format!("{}{BASE_BRUSH_COLOR}", include_str!("brush.wgsl"));
-            ShaderProgram::new(&source).map_err(|error| format!("{error:#}"))
-        }).clone()
+        .get_or_init(|| BrushProgram::new(FREEFORM, MESH).map_err(|error| format!("{error:#}")))
+        .clone()
         .map_err(|error| anyhow::anyhow!("{error}"))
 }
 
@@ -61,8 +96,8 @@ impl BrushStop {
 /// larger immutable point sets specialize a program without reducing precision.
 #[derive(Clone)]
 pub struct Brush {
-    program: ShaderProgram<BrushInstance>,
-    unmodulated: ShaderProgram<BrushInstance>,
+    program: Arc<BrushProgram>,
+    unmodulated: Arc<BrushProgram>,
     identity: std::sync::Arc<()>,
     parameters: BrushInstance,
 }
@@ -273,7 +308,11 @@ impl Brush {
         if bounds.is_empty() {
             return Ok(());
         }
-        window.paint_custom_shader(bounds, &self.program, self.instance(bounds, radii)?)
+        window.paint_custom_shader(
+            bounds,
+            &self.program.circular,
+            self.instance(bounds, radii)?,
+        )
     }
     /// Record a solid-style border ring. Unequal widths and corner radii are
     /// supported; gradient coordinates still cover the full outer rectangle.
@@ -285,7 +324,7 @@ impl Brush {
         if instance.widths == [0.; 4] {
             return Ok(());
         }
-        window.paint_custom_shader(quad.bounds, &self.program, instance)
+        window.paint_custom_shader(quad.bounds, &self.program.circular, instance)
     }
 }
 
