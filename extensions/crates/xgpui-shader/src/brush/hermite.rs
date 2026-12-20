@@ -71,7 +71,7 @@ impl Brush {
             }
         }
         type Key = (u32, u32, Vec<[u32; 10]>);
-        static PROGRAMS: OnceLock<Mutex<ProgramCache<Key, 16>>> = OnceLock::new();
+        static PROGRAMS: OnceLock<Mutex<BrushCache<Key, 16>>> = OnceLock::new();
         let key = (
             width,
             height,
@@ -108,20 +108,15 @@ impl Brush {
                 .map(|c| format!("vec4<f32>({:?},{:?},{:?},{:?})", c[0], c[1], c[2], c[3]))
                 .collect::<Vec<_>>()
                 .join(",");
-            let source = include_str!("brush.wgsl");
-            let start = source.find("fn mesh_color(").expect("mesh entry");
-            let end = source.find("fn base_color(").expect("base entry");
             let n = geometry.len();
             let m = colors.len();
             let columns = width - 1;
             let rows = height - 1;
-            let source = format!(
-                "{}\nconst PATCH_COLUMNS:u32={columns}u;\nconst PATCH_ROWS:u32={rows}u;\nconst PATCH_COEFFICIENTS:array<vec2<f32>,{n}>=array<vec2<f32>,{n}>({coefficients});\nconst PATCH_COLORS:array<vec4<f32>,{m}>=array<vec4<f32>,{m}>({rgba});\n{}\n{}{BASE_BRUSH_COLOR}",
-                &source[..start],
-                include_str!("hermite.wgsl"),
-                &source[end..]
+            let mesh = format!(
+                "const PATCH_COLUMNS:u32={columns}u;\nconst PATCH_ROWS:u32={rows}u;\nconst PATCH_COEFFICIENTS:array<vec2<f32>,{n}>=array<vec2<f32>,{n}>({coefficients});\nconst PATCH_COLORS:array<vec4<f32>,{m}>=array<vec4<f32>,{m}>({rgba});\n{}",
+                include_str!("hermite.wgsl")
             );
-            let program = ShaderProgram::new(&source)?;
+            let program = BrushProgram::new(FREEFORM, &mesh)?;
             programs.insert(key, program.clone());
             program
         };

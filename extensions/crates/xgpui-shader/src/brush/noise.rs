@@ -110,7 +110,7 @@ impl Brush {
             return Ok(self);
         }
         type Key = (u64, NoiseKind, u8, BlendMode);
-        type Cache = ProgramCache<Key>;
+        type Cache = BrushCache<Key>;
         static PROGRAMS: OnceLock<Mutex<Cache>> = OnceLock::new();
         let mut programs = PROGRAMS.get_or_init(Default::default).lock().unwrap();
         let key = (self.unmodulated.id(), noise.kind, noise.octaves, blend);
@@ -137,16 +137,12 @@ impl Brush {
                 .map(|rank| format!("{rank}u"))
                 .collect::<Vec<_>>()
                 .join(",");
-            let source = format!(
-                "{}\nconst BLUE_NOISE: array<u32,256> = array<u32,256>({ranks});\nconst NOISE_KIND: u32 = {kind}u;\nconst NOISE_OCTAVES: u32 = {}u;\nconst BLEND_MODE: u32 = {mode}u;\n{}",
-                self.unmodulated
-                    .source
-                    .strip_suffix(BASE_BRUSH_COLOR)
-                    .expect("unmodulated brush source"),
+            let color = format!(
+                "const BLUE_NOISE: array<u32,256> = array<u32,256>({ranks});\nconst NOISE_KIND: u32 = {kind}u;\nconst NOISE_OCTAVES: u32 = {}u;\nconst BLEND_MODE: u32 = {mode}u;\n{}",
                 noise.octaves,
                 include_str!("noise.wgsl")
             );
-            let program = ShaderProgram::new(&source)?;
+            let program = BrushProgram::with_color(self.unmodulated.base.clone(), color)?;
             programs.insert(key, program.clone());
             program
         };

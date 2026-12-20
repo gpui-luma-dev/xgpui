@@ -33,13 +33,8 @@ impl Brush {
         if let Some(program) = programs.get(&self.program.id()) {
             return Ok(program.clone());
         }
-        let source = self.program.source.as_ref();
-        let start = source.find("fn shade(").expect("brush shape entry");
-        let end = source[start..].find("\n}").expect("brush shape end") + start + 2;
-        let source = format!(
-            "{}\n{}\nfn shade(input:ShaderInput,p:Parameters)->vec4<f32>{{return brush_color(input,p);}}",
-            &source[..start],
-            &source[end..]
+        let source = self.program.with_coverage(
+            "fn shade(input:ShaderInput,p:Parameters)->vec4<f32>{return brush_color(input,p);}",
         );
         let program = ShaderProgram::path_program(&source)?;
         programs.insert(self.program.id(), program.clone());

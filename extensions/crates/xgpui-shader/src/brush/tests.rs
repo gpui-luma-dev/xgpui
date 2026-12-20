@@ -27,8 +27,8 @@ fn draw(brush: &Brush, quad: &PaintQuad, border: bool, scale: f32) -> ShaderDraw
         },
         opacity: 1.,
         scale_factor: scale,
-        program: brush.program.scene_program(),
-        data: brush.program.pack(&instance).unwrap(),
+        program: brush.program.circular.scene_program(),
+        data: brush.program.circular.pack(&instance).unwrap(),
     }
 }
 fn quad() -> PaintQuad {

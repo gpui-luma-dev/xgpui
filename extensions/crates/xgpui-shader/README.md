@@ -44,6 +44,63 @@ operand definitions. Native wide output is rejected by wgpu/browser hosts.
 See the [brush guide](https://xgpui.dev/brushes.html)
 for stop limits, coordinates, interpolation, noise and mesh examples.
 
+## Continuous corners
+
+Enable `portable-shaders` and set a radius and smoothing on `Painted`.
+
+```rust,ignore
+use gpui::{prelude::*, *};
+use xgpui_shader::painted;
+
+painted()
+    .size(px(200.))
+    .rounded(px(32.))
+    .corner_smoothing(0.6)
+    .bg(rgb(0x252525))
+    .border_1()
+    .border_color(rgb(0x454545))
+    .child("Continuous corners")
+```
+
+The curve follows the G² cubic and arc construction in
+`xgpui_curve::shape::Squircle`. Each corner can use up to half the shorter
+side. The transition shortens first, then the radius shrinks. Finite values
+clamp to 0–1. Zero, non-finite values and omitting the builder keep the
+existing paint path. The setting affects only this surface's decorations.
+Native `div()`, `img()`, descendant clipping and hit testing stay unchanged.
+
+`Painted` captures its base style when it builds the element. Native
+`.hover(...)` and `.active(...)` refinements on a surrounding `div()` do
+not update the smoothed decorations. Resolve hover and pressed colors in
+view state and rebuild `Painted` with the selected fill and border.
+
+- Solid colors and brushes use an instanced WGSL shader. Uniform borders
+  follow the surface normal. Unequal widths blend by the squared components
+  of the normal. Ordinary box shadows support per-corner radii. Their blur
+  approximates Gaussian coverage along the normal, so tight bends and large
+  blurs can differ from a full 2D convolution. Programmable shadow and animated
+  border layers still require a uniform radius.
+- Native patterns and gradients, dashed outlines and custom producers use
+  path coverage. Dashes follow flattened contour length with equal dash and
+  gap lengths of three times the widest edge (minimum three device pixels).
+  Dashed `.border_brush(...)` uses this path at every smoothing level,
+  including zero, omitted smoothing and the circular backdrop fallback.
+  Square corners intersect the two inset edges. Thick borders collapse
+  folded inner strips where the corner runs out of room.
+  Custom coverage can require a mask pass. Prefer a brush for animated fills.
+  Use `.bg_paint(Arc::new(media_image))` with a retained `xgpui_media::MediaImage`
+  to stretch the image to the surface. Request frames while uploading. This
+  adapter does not supply the atlas image element's object-fit or animation.
+- A surface with `.backdrop_blur(...)` keeps **all** its decorations circular.
+  The shared backdrop program receives four radii and no smoothing parameter.
+  Two otherwise identical blurred cards at 0 and 0.6 therefore use the same
+  contour. A separate program per value cannot coexist in one backdrop pass.
+  Track backdrop smoothing in [#628](https://github.com/gpui-luma-dev/xgpui/issues/628)
+  and descendant clipping in [#37](https://github.com/gpui-luma-dev/xgpui/issues/37).
+
+Try `just paint corners` or see the [Paint Lab checks](../../../apps/xgpui-ext-lab/paint-lab/README.md#continuous-corners).
+No core GPUI changes or migration are required.
+
 ## Text fills
 
 `painted().text_brush(brush)` fills monochrome glyphs with a brush. Emoji retain
@@ -128,5 +185,5 @@ for additions, affected public types and migration requirements.
 [Repository](https://github.com/gpui-luma-dev/xgpui) · [Release preparation](https://xgpui.dev/releasing.html) ·
 [Website](https://xgpui.dev/). Licensed under Apache-2.0.
 
-This extension uses its own `0.2.0` version, separate from xgpui framework
-`1.0.0` and the upstream GPUI baseline.
+The [extension version](Cargo.toml) is independent of the xgpui framework
+version and the upstream GPUI baseline.

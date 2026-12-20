@@ -202,7 +202,7 @@ for example in SHADER_EXAMPLES:
         check(f'href="../shaders/?example={example}{suffix}"' in demo_index,
               f"examples/extensions: missing shader link {example}{suffix}")
 launches = re.findall(r'<a href="([^"]+)">Open demo ↗</a>', unescape(demo_index))
-check(len(launches) == len(set(launches)) == 36, "examples/extensions: expected 36 distinct demo launches")
+check(len(launches) == len(set(launches)) == 37, "examples/extensions: expected 37 distinct demo launches")
 picker = re.search(r'<select id="paragraph-panel">(.*?)</select>', demo_index, re.S)
 section = re.search(r'<section id="parley"[^>]*>(.*?)</section>', demo_index, re.S)
 check(picker and section, "examples/extensions: missing Parley picker or gallery section")

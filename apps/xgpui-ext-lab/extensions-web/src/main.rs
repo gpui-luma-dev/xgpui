@@ -19,6 +19,11 @@ mod color;
 mod color_samples;
 mod color_tasks;
 mod color_tasks_model;
+#[path = "../../paint-lab/src/corners.rs"]
+mod corners;
+#[path = "../../paint-lab/src/corner_grid.rs"]
+mod corner_grid;
+mod corner_probe;
 mod curve;
 mod font_controls;
 mod hermite;
@@ -73,6 +78,7 @@ pub fn demo_behavior(demo: &str) -> String {
         "font-controls" => "Variable fonts: weight, width, slant, optical size • Parley shaping and rasterization in Wasm",
         "parley" => "Parley: editable paragraphs • alignment, styled spans, inline objects and glyphs",
         "bidi" => "Right to left: GPUI labels, styled runs and paragraphs • Parley in Wasm",
+        "corners" => "Continuous corners: G² reference, shadows, brushes and media",
         "brushes" => "Brushes: universal fills, noise, glyphs and paths",
         "hermite" => "Hermite: live 2×2 / 3×3 mesh editor • points and tangent vectors",
         "curve" => "Curves: mesh wires, GPU spine field, node modes, series, easing, squircles and fitted strokes",
@@ -129,6 +135,11 @@ fn launch() -> anyhow::Result<()> {
     let color = parameters.contains(&"demo=color");
     let chromaticity = parameters.contains(&"demo=chromaticity");
     let metadata = parameters.contains(&"demo=pixel-metadata");
+    let corners = parameters.contains(&"demo=corners");
+    let probe = corners && parameters.contains(&"probe=1");
+    if probe {
+        corner_probe::install();
+    }
     let brushes = parameters.contains(&"demo=brushes");
     let layers = parameters.contains(&"demo=layers");
     let tiled = parameters.contains(&"demo=media-tiles");
@@ -270,6 +281,12 @@ fn launch() -> anyhow::Result<()> {
         } else if hermite {
             cx.open_window(options, |_, cx| cx.new(|_| hermite::HermiteDemo::new()))
                 .expect("open Hermite editor");
+        } else if probe {
+            cx.open_window(options, |_, cx| cx.new(|_| corner_probe::Probe::new()))
+                .expect("open corner command probe");
+        } else if corners {
+            cx.open_window(options, |_, cx| cx.new(|_| corners::CornersLab::new()))
+                .expect("open corner lab");
         } else if brushes || layers {
             cx.open_window(options, |_, cx| cx.new(|_| brushes::BrushDemo::new(layers)))
                 .expect("open brush gallery");

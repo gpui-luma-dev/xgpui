@@ -236,17 +236,12 @@ impl Brush {
                 .map(|e| format!("vec4<f32>({:?},{:?},{:?},{:?})", e[0], e[1], e[2], e[3]))
                 .collect::<Vec<_>>()
                 .join(",");
-            let source = self.program.source.as_ref();
-            let start = source.find("fn shade(").expect("brush shape entry");
-            let end = source[start..].find("\n}").expect("brush shape end") + start + 2;
             let n = edges.len();
-            let source = format!(
-                "{}\n{}\nconst PATH_EDGE_COUNT:u32={n}u;\nconst PATH_EDGES:array<vec4<f32>,{n}>=array<vec4<f32>,{n}>({constants});\n{}",
-                &source[..start],
-                &source[end..],
+            let entry = format!(
+                "const PATH_EDGE_COUNT:u32={n}u;\nconst PATH_EDGES:array<vec4<f32>,{n}>=array<vec4<f32>,{n}>({constants});\n{}",
                 include_str!("direct_path.wgsl")
             );
-            let program = ShaderProgram::new(&source)?;
+            let program = ShaderProgram::new(&self.program.with_coverage(&entry))?;
             programs.valid.insert(key, program.clone());
             program
         };

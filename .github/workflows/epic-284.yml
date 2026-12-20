@@ -63,6 +63,11 @@ jobs:
       - name: Paint lab path readback and retained replay
         if: ${{ !cancelled() }}
         run: cargo test --locked --config .cargo/validation.toml -p xgpui-ext-lab --bin paint-lab --features wgpu path_paints
+      - name: Continuous corners, batching and media readbacks (wgpu)
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test --locked --config .cargo/validation.toml -p xgpui-shader --lib --features portable-shaders,wgpu corner -- --test-threads=1 --nocapture
+          cargo test --locked --config .cargo/validation.toml -p xgpui-ext-lab --bin paint-lab --features portable-shaders,wgpu corner_checks -- --test-threads=1 --nocapture
       - name: SVG lab animated backdrop invalidation
         if: ${{ !cancelled() }}
         run: cargo test --locked --config .cargo/validation.toml -p xgpui-ext-lab --bin svg-lab --features wgpu animation_invalidates_backdrop
@@ -114,6 +119,13 @@ jobs:
       - name: Paint lab path readback and retained replay
         if: ${{ !cancelled() }}
         run: cargo test --locked --config .cargo/validation.toml -p xgpui-ext-lab --bin paint-lab --features wgpu path_paints
+      - name: Continuous corners, batching and media readbacks (D3D11 WARP and wgpu)
+        if: ${{ !cancelled() }}
+        env:
+          XGPUI_BRUSH_NATIVE: '1'
+        run: |
+          cargo test --locked --config .cargo/validation.toml -p xgpui-shader --lib --features portable-shaders,wgpu corner -- --test-threads=1 --nocapture
+          cargo test --locked --config .cargo/validation.toml -p xgpui-ext-lab --bin paint-lab --features portable-shaders,wgpu corner_checks -- --test-threads=1 --nocapture
       - name: SVG lab animated backdrop invalidation
         if: ${{ !cancelled() }}
         run: cargo test --locked --config .cargo/validation.toml -p xgpui-ext-lab --bin svg-lab --features wgpu animation_invalidates_backdrop
@@ -161,6 +173,11 @@ jobs:
       - name: Paint lab path readback and retained replay
         if: ${{ !cancelled() }}
         run: cargo test --locked --config .cargo/validation.toml -p xgpui-ext-lab --bin paint-lab --features runtime-shaders,wgpu path_paints
+      - name: Continuous corners, batching and media readbacks (Metal and wgpu)
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test --locked --config .cargo/validation.toml -p xgpui-shader --lib --features portable-shaders,wgpu,gpui-apple/runtime_shaders corner -- --test-threads=1 --nocapture
+          cargo test --locked --config .cargo/validation.toml -p xgpui-ext-lab --bin paint-lab --features portable-shaders,wgpu,runtime-shaders corner_checks -- --test-threads=1 --nocapture
       - name: SVG lab animated backdrop invalidation
         if: ${{ !cancelled() }}
         run: cargo test --locked --config .cargo/validation.toml -p xgpui-ext-lab --bin svg-lab --features runtime-shaders,wgpu animation_invalidates_backdrop

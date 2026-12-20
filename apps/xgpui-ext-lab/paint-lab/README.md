@@ -15,6 +15,96 @@ resizing its paint field. The default window is 1500x940 logical pixels and the
 three sources are 320x240. Shadows, glyph paints and explicit shared coordinate
 rectangles are not part of this milestone.
 
+## Continuous corners
+
+Open `just paint corners`, or choose **Paints / gradients → Continuous corner
+smoothing** in `just labs`. The browser gallery offers the same controls at
+`/examples/extensions/?demo=corners` after `just extensions-web build`.
+
+- Drag smoothing to zero. Both cards should match. At 0.6 and 1, compare the
+  amber CPU outline to the GPU fill. The comb shows the curvature change near
+  the straight edges. Toggle the reference off to inspect the shadows.
+- Sweep the radius through 80–130 px. The transition should shorten smoothly
+  as the short edge runs out of space. Mixed radii leave one square corner.
+  Try thin and thick borders and toggle dashes. Check all four edges for gaps.
+- The lower row shows a solid fill, unequal widths, a dashed outline and a
+  path-masked photo. The lower samples use 55% of the selected radius.
+
+### Verification and cost
+
+Run `just paint corners-bench --frames 300`, then repeat with `--wgpu`.
+Each case draws 96 tiles of 72 × 72 px on a 960 × 640 background. Recording
+forces a fresh layout and paint, including path construction. Submission
+replays the recorded scene after warmup and includes one synchronous
+readback amortized across all frames. These are separate measurements.
+They exclude decode, initial upload and cold pipeline creation.
+
+The table gives milliseconds per frame on an Apple M4 Max under macOS
+27.2.1, using the median of three 300-frame release runs per backend at
+1×. The final column counts actual Metal draws and render encoders for
+a warm frame, including the background. Both backends produced the same
+counts. Timing varies with the host and workload.
+
+| Case | Metal record | Metal submit | wgpu record | wgpu submit | Draws / passes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Native | 0.077 | 0.060 | 0.065 | 0.098 | 1 / 1 |
+| Painted | 0.071 | 0.053 | 0.072 | 0.072 | 1 / 1 |
+| Explicit 0 | 0.072 | 0.055 | 0.073 | 0.060 | 1 / 1 |
+| 0.6 | 0.115 | 0.097 | 0.115 | 0.083 | 2 / 1 |
+| 1.0 | 0.115 | 0.061 | 0.114 | 0.066 | 2 / 1 |
+| Alternating 0.6 and 1.0 | 0.115 | 0.052 | 0.116 | 0.066 | 2 / 1 |
+| Linear brush | 0.115 | 0.059 | 0.116 | 0.071 | 2 / 1 |
+| Solid border and fill | 0.171 | 0.069 | 0.174 | 0.088 | 2 / 1 |
+| Drop and inset shadows | 0.154 | 0.102 | 0.158 | 0.127 | 4 / 1 |
+| Native gradient | 0.912 | 0.058 | 0.943 | 0.988 | 97 / 1 |
+| Checkerboard | 0.912 | 0.079 | 0.930 | 0.992 | 97 / 1 |
+| Dashed border | 2.914 | 0.122 | 2.978 | 0.953 | 98 / 1 |
+| Dashed brush border | 2.452 | 0.217 | 2.365 | 0.564 | 6 / 5 |
+| Retained media image | 0.761 | 0.187 | 0.743 | 0.343 | 97 / 1 |
+| Custom solid producer | 0.773 | 0.184 | 0.755 | 0.355 | 97 / 1 |
+
+The benchmark prints scene batches. To reproduce the separate API counts,
+run the release binary under LLDB with `--corners --headless --frames 1`
+and repeat with `--wgpu`. Count hits on the Metal device's
+`renderCommandEncoderWithDescriptor:` and `drawPrimitives:vertexStart:vertexCount:`
+selectors, including the instance-count and base-instance variants. Use the
+second `render_scene_to_image` call per case for warm counts. The first
+custom readback took 223 draws and 286 encoders to generate the masks and
+96 individual producer textures. Replaying the scene reused both. Prefer
+a brush for frequently changing gradients and solid borders. Recording
+dashes was the largest CPU cost in this grid.
+
+For browser counts, build the gallery and run `just pages-serve`. Open
+`/examples/extensions/?demo=corners&probe=1&backend=webgpu`, then repeat
+with `backend=webgl`. The probe observes browser draw calls for the same
+grid and compares the first and fourth frames. It counts WebGPU render
+passes and WebGL2 runs of draws to the same color attachment. WebGL2 has
+no explicit render-pass API. Look for **PASS** on both.
+
+At 2× both browser backends matched the table's warm draw counts, including
+one 96-instance draw for mixed fills and one 192-instance draw for fills
+with borders. Media dropped from 223 draws to 97, from 190 WebGPU passes
+to one and from 127 WebGL2 attachment runs to one. The custom case creates
+96 new solid producers on each browser frame, so WebGPU also recorded
+96 clear-only passes there. These clears issue no draws.
+
+The native CI jobs run `corner` in the shader library and `corner_checks`
+in Paint Lab. They verify native batching and pixels on Metal, D3D11 WARP
+and Linux wgpu. The grid compares the mixed frame pixel by pixel with
+the two uniform references and requires exact native, omitted and zero
+parity. A marked image checks translation, stretching, scale changes,
+mask invalidation and replay with one upload. CI timings include debug
+overhead and are for diagnostics only.
+
+The shader crate's `continuous_corner_readback_matches_squircle` test checks
+every partially covered pixel and samples the interior and exterior. White
+on black gives an estimated signed distance of 0.5 minus normalized intensity
+in the antialiasing ramp. Compare it with the nearest CPU path point at
+1×, 1.25×, 1.5×, 2× and 3×, allowing 0.25 device pixels. The lab's
+`corner_checks` tests separately compare shadow alpha to a 2× supersampled
+Gaussian reference at selected probes (absolute tolerance 0.08), exercise
+clipping and opacity, and check wide-SDR coverage on Metal and D3D11.
+
 ## Editor
 
 The left panel edits the selected type; background, border, and path previews
