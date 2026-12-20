@@ -21,6 +21,9 @@ mod color_tasks;
 mod color_tasks_model;
 #[path = "../../paint-lab/src/corners.rs"]
 mod corners;
+#[path = "../../paint-lab/src/corner_grid.rs"]
+mod corner_grid;
+mod corner_probe;
 mod curve;
 mod font_controls;
 mod hermite;
@@ -133,6 +136,10 @@ fn launch() -> anyhow::Result<()> {
     let chromaticity = parameters.contains(&"demo=chromaticity");
     let metadata = parameters.contains(&"demo=pixel-metadata");
     let corners = parameters.contains(&"demo=corners");
+    let probe = corners && parameters.contains(&"probe=1");
+    if probe {
+        corner_probe::install();
+    }
     let brushes = parameters.contains(&"demo=brushes");
     let layers = parameters.contains(&"demo=layers");
     let tiled = parameters.contains(&"demo=media-tiles");
@@ -274,6 +281,9 @@ fn launch() -> anyhow::Result<()> {
         } else if hermite {
             cx.open_window(options, |_, cx| cx.new(|_| hermite::HermiteDemo::new()))
                 .expect("open Hermite editor");
+        } else if probe {
+            cx.open_window(options, |_, cx| cx.new(|_| corner_probe::Probe::new()))
+                .expect("open corner command probe");
         } else if corners {
             cx.open_window(options, |_, cx| cx.new(|_| corners::CornersLab::new()))
                 .expect("open corner lab");

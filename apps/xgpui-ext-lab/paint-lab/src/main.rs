@@ -10,6 +10,7 @@ mod brushes;
 mod checks;
 mod corners;
 mod corner_checks;
+mod corner_grid;
 mod editor;
 #[cfg(feature = "portable-shaders")]
 mod hermite_editor;

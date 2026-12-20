@@ -55,6 +55,11 @@ clipboard access. The supplied server also sends cross-origin isolation headers.
 
 ## Local checks
 
+- Corner smoothing: run `?demo=corners&probe=1&backend=webgpu` and
+  `?demo=corners&probe=1&backend=webgl`. The opt-in probe observes draw
+  commands and checks batching and media mask reuse. See the
+  [Paint Lab results](../paint-lab/README.md#verification-and-cost).
+
 - Color / Gamut: open `?demo=color` with each forced backend. Cycle endpoint
   presets, mapping policy and ending alpha. Check all four interpolation rows
   and the amber out-of-sRGB indicators. Confirm the runtime panel reports the
