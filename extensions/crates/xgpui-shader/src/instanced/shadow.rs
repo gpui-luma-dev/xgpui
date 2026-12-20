@@ -122,12 +122,20 @@ impl ShadowLayer {
         bounds: Bounds<Pixels>,
         radius: Pixels,
         opacity: f32,
+        smoothing: f32,
     ) -> Result<()> {
         let (extent, mut data) = prepare(bounds, radius, &self.style, 1. / window.scale_factor())?;
         ensure!(
             opacity.is_finite() && (0.0..=1.0).contains(&opacity),
             "shadow opacity must be in 0..=1"
         );
+        // The inset flag also carries the transition amount. Circular
+        // instances retain the original 0 (drop) and 1 (inset) values.
+        data.direction[3] = if self.style.inset {
+            1. + smoothing
+        } else {
+            -smoothing
+        };
         for color in [
             &mut data.color0,
             &mut data.color1,
@@ -154,7 +162,10 @@ impl ShadowPainter {
     /// Validate and translate the shared shadow shader for all supported backends.
     pub fn new() -> Result<Self> {
         Ok(Self {
-            program: ShaderProgram::new(include_str!("shadow.wgsl"))?,
+            program: ShaderProgram::new(concat!(
+                include_str!("../corner.wgsl"),
+                include_str!("shadow.wgsl")
+            ))?,
         })
     }
     /// Validate a reusable layer for a styled `painted()` container.

@@ -7523,6 +7523,7 @@ dependencies = [
  "windows 0.62.2",
  "xgpui",
  "xgpui-apple",
+ "xgpui-curve",
  "xgpui-wgpu",
  "xgpui-windows",
 ]

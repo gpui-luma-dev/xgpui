@@ -22,6 +22,7 @@ pub use direct_path::{
     DirectPath, MAX_DIRECT_PATH_EDGES, MAX_DIRECT_PATH_EXTENT, MAX_DIRECT_PATH_TRIANGLES,
 };
 mod spatial;
+mod smooth;
 pub use spatial::{BrushPoint, MAX_FREEFORM_POINTS};
 pub(crate) mod text;
 pub use noise::{BlendMode, Noise, NoiseKind};

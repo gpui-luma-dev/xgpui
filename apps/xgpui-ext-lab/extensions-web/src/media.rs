@@ -65,6 +65,16 @@ impl CustomContent for Placement {
         Ok(Box::new(output))
     }
 }
+pub(crate) fn corner_photo() -> anyhow::Result<Arc<dyn CustomContent>> {
+    let pixels = image::load_from_memory(include_bytes!("../assets/italy/Italy-sRGB.jpg"))?.into_rgba8();
+    let data = xgpui_media::mipmapped_rgba8(pixels.width(), pixels.height(), pixels.into_raw())?;
+    Ok(Arc::new(Placement {
+        source: Arc::new(Source { data, cached: Mutex::new(None), preparations: AtomicUsize::new(0) }),
+        filter: ImageFilter::new(),
+        adjustments: None,
+    }))
+}
+
 pub struct MediaDemo {
     mode: Mode,
     source: Arc<Source>,

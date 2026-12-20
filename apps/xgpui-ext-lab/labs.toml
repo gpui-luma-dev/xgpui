@@ -182,12 +182,18 @@ group = "Main interactive labs"
 title = "Paints / gradients"
 about = "Paints, gradients, brushes and layer effects"
 views = [
+  { name = "corners", title = "Continuous corner smoothing", args = ["--corners"] },
   { name = "linear", title = "Linear gradients", args = ["--effect", "linear"] },
   { name = "radial", title = "Radial gradients", args = ["--effect", "radial"] },
   { name = "conic", title = "Conic gradients", args = ["--effect", "conic"] },
   { name = "diamond", title = "Diamond gradients", args = ["--effect", "diamond"] },
   { name = "mesh", title = "Hermite mesh", args = ["--effect", "mesh"] },
 ]
+
+[[lab.task]]
+name = "corners-bench"
+about = "Corner pixel checks and frame timings for 96 painted surfaces"
+args = ["--corners", "--headless"]
 
 [[lab.task]]
 name = "headless"

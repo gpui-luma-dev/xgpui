@@ -4,6 +4,9 @@ use gpui::*;
 use refineable::Refineable;
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
+#[cfg(feature = "portable-shaders")]
+mod smooth;
+
 enum SurfacePaint {
     Paint(Paint),
     #[cfg(feature = "portable-shaders")]
@@ -23,6 +26,8 @@ impl SurfacePaint {
 /// Material changes are supplied by rebuilding it; native hover refinements do not
 /// carry custom materials. Descendant interaction and parent clip/opacity are native.
 pub struct Painted {
+    #[cfg(feature = "portable-shaders")]
+    smoothing: f32,
     root: Div,
     children: Vec<AnyElement>,
     background: Option<SurfacePaint>,
@@ -41,6 +46,8 @@ pub struct Painted {
 /// Create an opt-in extension paint container.
 pub fn painted() -> Painted {
     Painted {
+        #[cfg(feature = "portable-shaders")]
+        smoothing: 0.,
         root: div(),
         children: Vec::new(),
         background: None,
@@ -64,6 +71,32 @@ pub fn shader(content: Arc<dyn CustomContent>) -> Shader {
     painted().bg_paint(content)
 }
 impl Painted {
+    /// Opt into continuous G² corners on this surface's own decorations.
+    /// Finite values clamp to 0..=1. Zero or non-finite values use ordinary
+    /// painting. Does not clip children or change hit testing.
+    /// A surface with backdrop blur keeps all of its corners circular
+    /// because the shared backdrop compositor only accepts radii.
+    #[cfg(feature = "portable-shaders")]
+    pub fn corner_smoothing(mut self, smoothing: f32) -> Self {
+        self.smoothing = if smoothing.is_finite() {
+            smoothing.clamp(0., 1.)
+        } else {
+            0.
+        };
+        self
+    }
+
+    #[cfg(feature = "portable-shaders")]
+    fn effective_smoothing(&self) -> f32 {
+        // All backdrops in a frame use one program. BackdropPlan supplies
+        // only the four radii, so keep the entire receiver circular.
+        if self.backdrop.is_some() {
+            0.
+        } else {
+            self.smoothing
+        }
+    }
+
     /// Isolate this bounded surface and its children, then apply a group effect.
     /// Overflow is clipped; deferred overlays paint outside the capture.
     #[cfg(feature = "portable-shaders")]
@@ -148,6 +181,8 @@ impl Geometry {
 }
 /// Retained element implementation for `Painted`; its fields are private.
 pub struct PaintedElement {
+    #[cfg(feature = "portable-shaders")]
+    smoothing: f32,
     root: Div,
     geometry: Rc<Geometry>,
     #[cfg(feature = "portable-shaders")]
@@ -178,14 +213,18 @@ impl IntoElement for Painted {
             .background
             .as_ref()
             .is_some_and(|paint| !matches!(paint, SurfacePaint::Paint(Paint::Native(_))));
-        let overlay_border = self.border.is_some() || custom_background;
-        let border = self.border.or_else(|| {
+        #[cfg(feature = "portable-shaders")]
+        let smoothing = self.effective_smoothing();
+        #[cfg(not(feature = "portable-shaders"))]
+        let smoothing = 0.0;
+        let overlay_border = self.border.is_some() || custom_background || smoothing > 0.;
+        let border = self.border.take().or_else(|| {
             style
                 .border_color
                 .map(|color| SurfacePaint::Paint(Paint::from(color)))
         });
         #[cfg(feature = "portable-shaders")]
-        if matches!(border, Some(SurfacePaint::Brush(_))) {
+        if smoothing == 0. && matches!(border, Some(SurfacePaint::Brush(_))) {
             assert!(
                 style.border_style == BorderStyle::Solid,
                 "main-pass brushes require solid borders; use border_paint for dashed borders"
@@ -207,6 +246,10 @@ impl IntoElement for Painted {
             bounds: Cell::new(Bounds::default()),
             clip_style,
         });
+        #[cfg(feature = "portable-shaders")]
+        if smoothing > 0. {
+            self.smooth_background(geometry.clone(), smoothing);
+        }
         match self.background {
             Some(SurfacePaint::Paint(Paint::Native(color))) => {
                 self.root.style().background = Some(Fill::Color(color))
@@ -283,7 +326,7 @@ impl IntoElement for Painted {
                             // Root Div has applied its own opacity; inherited opacity comes from GPUI.
                             for layer in &inset {
                                 layer
-                                    .paint(window, bounds, radius, 1.)
+                                    .paint(window, bounds, radius, 1., smoothing)
                                     .expect("validated inset shadow layer");
                             }
                         },
@@ -307,7 +350,7 @@ impl IntoElement for Painted {
                             .clamp_radii_for_quad_size(bounds.size)
                             .top_left;
                         border
-                            .paint(window, bounds, radius)
+                            .paint(window, bounds, radius, smoothing)
                             .expect("validated animated border");
                     },
                 )
@@ -339,6 +382,16 @@ impl IntoElement for Painted {
                             transparent_black(),
                             border_style,
                         );
+                        #[cfg(feature = "portable-shaders")]
+                        if smoothing > 0. {
+                            return border.paint_smooth(
+                                window,
+                                bounds,
+                                quad.corner_radii,
+                                Some((quad.border_widths, border_style)),
+                                smoothing,
+                            );
+                        }
                         match border {
                             SurfacePaint::Paint(paint) => {
                                 window.paint_quad_with_paints(quad, transparent_black(), paint)
@@ -355,6 +408,8 @@ impl IntoElement for Painted {
             );
         }
         PaintedElement {
+            #[cfg(feature = "portable-shaders")]
+            smoothing,
             root: self.root,
             geometry,
             #[cfg(feature = "portable-shaders")]
@@ -457,9 +512,12 @@ impl Element for PaintedElement {
                             opacity,
                         );
                     }
+                    if self.smoothing > 0. {
+                        self.geometry.shadows(window, self.smoothing, false);
+                    }
                     for layer in self.shadows.iter().filter(|s| !s.is_inset()) {
                         layer
-                            .paint(window, bounds, radius, opacity)
+                            .paint(window, bounds, radius, opacity, self.smoothing)
                             .expect("validated outset shadow layer");
                     }
                 }
@@ -558,6 +616,37 @@ mod tests;
 #[cfg(all(test, feature = "portable-shaders"))]
 mod brush_setter_tests {
     use super::*;
+    #[::core::prelude::v1::test]
+    fn corner_smoothing_is_bounded_and_backdrop_order_independent() {
+        for (input, expected) in [
+            (f32::NAN, 0.),
+            (f32::INFINITY, 0.),
+            (-1., 0.),
+            (0.6, 0.6),
+            (2., 1.),
+        ] {
+            assert_eq!(
+                painted().corner_smoothing(input).effective_smoothing(),
+                expected
+            );
+        }
+        let blur = crate::BackdropBlur::new(px(8.)).unwrap();
+        assert_eq!(
+            painted()
+                .corner_smoothing(0.6)
+                .backdrop_blur(blur.clone())
+                .effective_smoothing(),
+            0.
+        );
+        assert_eq!(
+            painted()
+                .backdrop_blur(blur)
+                .corner_smoothing(1.)
+                .effective_smoothing(),
+            0.
+        );
+    }
+
     #[::core::prelude::v1::test]
     fn explicit_material_setters_use_the_last_value() {
         let brush = crate::Brush::solid([1.; 4]).unwrap();

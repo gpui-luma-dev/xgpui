@@ -4,6 +4,8 @@ use anyhow::{Result, ensure};
 use gpui::{Bounds, Pixels, SceneShaderProgram, ShaderOutputEncoding, Window};
 use std::{marker::PhantomData, sync::Arc};
 mod border;
+mod box_shadow;
+pub(crate) use box_shadow::paint_box_shadow;
 mod compiler;
 pub mod presets;
 mod shadow;

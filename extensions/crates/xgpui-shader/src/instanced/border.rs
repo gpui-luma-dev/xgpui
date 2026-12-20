@@ -81,7 +81,10 @@ impl AnimatedBorder {
     /// Compile once; requires the `portable-shaders` feature.
     pub fn new() -> Result<Self> {
         Ok(Self {
-            program: ShaderProgram::new(include_str!("border.wgsl"))?,
+            program: ShaderProgram::new(concat!(
+                include_str!("../corner.wgsl"),
+                include_str!("border.wgsl")
+            ))?,
         })
     }
     /// Build a frame. Negative phase runs backward; any finite phase wraps in turns.
@@ -120,6 +123,7 @@ impl AnimatedBorderLayer {
         window: &mut Window,
         bounds: Bounds<Pixels>,
         radius: Pixels,
+        smoothing: f32,
     ) -> Result<()> {
         let padding = self.style.softness * 3.;
         let effect_bounds = Bounds::new(
@@ -133,7 +137,7 @@ impl AnimatedBorderLayer {
                 shape: [
                     bounds.size.width.into(),
                     bounds.size.height.into(),
-                    padding.into(),
+                    smoothing,
                     self.style.softness.into(),
                 ],
                 metrics: [

@@ -15,6 +15,46 @@ resizing its paint field. The default window is 1500x940 logical pixels and the
 three sources are 320x240. Shadows, glyph paints and explicit shared coordinate
 rectangles are not part of this milestone.
 
+## Continuous corners
+
+Open `just paint corners`, or choose **Paints / gradients → Continuous corner
+smoothing** in `just labs`. The browser gallery offers the same controls at
+`/examples/extensions/?demo=corners` after `just extensions-web build`.
+
+- Drag smoothing to zero. Both cards should match. At 0.6 and 1, compare the
+  amber CPU outline to the GPU fill. The comb shows the curvature change near
+  the straight edges. Toggle the reference off to inspect the shadows.
+- Sweep the radius through 80–130 px. The transition should shorten smoothly
+  as the short edge runs out of space. Mixed radii leave one square corner.
+  Try thin and thick borders and toggle dashes. Check all four edges for gaps.
+- The lower row shows a solid fill, unequal widths, a dashed outline and a
+  path-masked photo. The lower samples use 55% of the selected radius.
+
+Run `just paint corners-bench --frames 300` and repeat with `--wgpu`. The
+96-tile scene compares native quads, unmodified Painted, zero smoothing,
+0.6, 1.0 and the dash and custom paths. It verifies exact zero-mode readbacks
+and reports scene batches and mean renderer submission time including one
+final synchronous readback. It excludes layout, scene recording and cold
+pipeline creation. Batch counts describe scene runs, not hardware draw calls.
+
+On a local macOS run with 300 frames per case, 96 smooth fills shared one
+shader batch plus the background quad batch. The zero case used only the
+native quad batch. Observed milliseconds per frame are illustrative.
+
+| Renderer | Native | Painted | Zero | 0.6 | 1.0 | Dashes | Custom |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Metal | 0.061 | 0.041 | 0.042 | 0.065 | 0.054 | 0.080 | 0.187 |
+| wgpu on macOS | 0.093 | 0.060 | 0.051 | 0.080 | 0.063 | 0.942 | 0.346 |
+
+The shader crate's `continuous_corner_readback_matches_squircle` test checks
+every partially covered pixel and samples the interior and exterior. White
+on black gives an estimated signed distance of 0.5 minus normalized intensity
+in the antialiasing ramp. Compare it with the nearest CPU path point at
+1×, 1.25×, 1.5×, 2× and 3×, allowing 0.25 device pixels. The lab's
+`corner_checks` tests separately compare shadow alpha to a 2× supersampled
+Gaussian reference at selected probes (absolute tolerance 0.08), exercise
+clipping and opacity, and check wide-SDR coverage on Metal.
+
 ## Editor
 
 The left panel edits the selected type; background, border, and path previews

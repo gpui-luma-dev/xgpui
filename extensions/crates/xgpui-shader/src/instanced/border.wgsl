@@ -8,8 +8,9 @@ fn premultiply(c: vec4<f32>) -> vec4<f32> { return vec4(c.rgb * c.a,c.a); }
 fn shade(input: ShaderInput, p: Parameters) -> vec4<f32> {
     if (p.metrics.y <= 0.) { return vec4(0.); }
     let half_size = p.shape.xy * 0.5;
-    let local = input.uv * input.size - vec2(p.shape.z) - half_size;
-    let d = distance_to_box(local,half_size,p.metrics.x);
+    let local = input.uv * input.size - vec2(3. * p.shape.w) - half_size;
+    var d = distance_to_box(local,half_size,p.metrics.x);
+    if (p.shape.z > 0.) { d = corner_distance(local, half_size, p.metrics.x, p.shape.z).x; }
     let aa = 0.5 / input.scale_factor;
     let coverage = (1.-smoothstep(-aa,aa,d)) * smoothstep(-p.metrics.y-aa,-p.metrics.y+aa,d);
     let angle = fract(atan2(local.y,local.x) / 6.28318530718 - p.metrics.z + 1.);

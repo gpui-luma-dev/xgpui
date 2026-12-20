@@ -8,6 +8,8 @@ use xgpui_shader::{Paint, WindowPaintExt, painted};
 #[cfg(feature = "portable-shaders")]
 mod brushes;
 mod checks;
+mod corners;
+mod corner_checks;
 mod editor;
 #[cfg(feature = "portable-shaders")]
 mod hermite_editor;
@@ -70,6 +72,9 @@ fn gradient_stops() -> Vec<GradientStop> {
 struct Options {
     #[arg(long)]
     headless: bool,
+    /// Open the continuous corner comparison.
+    #[arg(long)]
+    corners: bool,
     /// Use the portable wgpu renderer for headless checks (requires feature wgpu).
     #[arg(long, requires = "headless")]
     wgpu: bool,
@@ -911,6 +916,9 @@ fn main() -> Result<()> {
         (1..=10000).contains(&options.frames),
         "frames must be 1..=10000"
     );
+    if options.headless && options.corners {
+        return corner_checks::run(options.frames, options.wgpu, options.png.as_deref());
+    }
     if options.headless {
         return checks::run(
             options.effect,
@@ -921,6 +929,18 @@ fn main() -> Result<()> {
         );
     }
     gpui_platform::application().run(move |cx: &mut App| {
+        if options.corners {
+            let bounds = Bounds::centered(None, size(px(940.), px(820.)), cx);
+            cx.open_lab_window(WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..Default::default()
+            }, |window, cx| {
+                window.set_lab_title("XGPUI Paint Lab · Corner smoothing");
+                cx.new(|_| corners::CornersLab::new())
+            }).expect("open corner lab");
+            cx.activate(true);
+            return;
+        }
         let bounds = Bounds::centered(None, size(px(1500.), px(940.)), cx);
         cx.open_lab_window(
             WindowOptions {
