@@ -565,6 +565,10 @@ impl WindowsWindowInner {
     ) -> Option<isize> {
         unsafe { SetCapture(handle) };
 
+        // Do this before the click is dispatched: the click may move focus, and the commit
+        // must land in the input that owns the composition.
+        self.end_ime_composition(handle);
+
         let Some(mut func) = self.state.callbacks.input.take() else {
             return Some(1);
         };
@@ -734,6 +738,30 @@ impl WindowsWindowInner {
                     + ((caret_position.size.height.as_f32() * scale_factor) as i32 / 2),
             })
         })
+    }
+
+    /// Commits a composition in progress and unmarks it.
+    ///
+    /// An IME keeps composing through a click, so without this the next keystroke would
+    /// continue the phrase in whichever input the click focused, while the previous input
+    /// keeps its own copy. The text typed so far stays in the input that owns it, as in
+    /// native Windows text boxes.
+    fn end_ime_composition(&self, handle: HWND) {
+        let composing = self
+            .with_input_handler(|input_handler| input_handler.marked_text_range().is_some())
+            .unwrap_or(false);
+        if !composing {
+            return;
+        }
+        if let Some(ctx) = ImeContext::get(handle) {
+            unsafe {
+                ImmNotifyIME(*ctx, NI_COMPOSITIONSTR, CPS_COMPLETE, 0)
+                    .ok()
+                    .log_err();
+            }
+        }
+        // The commit normally clears the marked range; make sure it is gone either way.
+        self.with_input_handler(|input_handler| input_handler.unmark_text());
     }
 
     fn handle_ime_position(&self, handle: HWND) -> Option<isize> {

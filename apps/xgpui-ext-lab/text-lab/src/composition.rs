@@ -29,7 +29,7 @@ impl Render for CompositionLab {
             .font_family("IBM Plex Sans")
             .child(div().text_size(px(24.)).child("Composition and focus"))
             .child("macOS: in the first field, press Option-E (U.S. layout), click the second field and type e. It should read e, not é.")
-            .child("With a Japanese IME: type a phrase without committing it, click the second field and type a. The phrase should stay in the first field only.")
+            .child("With a Japanese IME (macOS or Windows): type a phrase without committing it, click the second field and type a. The phrase should stay in the first field only. On Windows the unfinished phrase is committed to the first field.")
             .child("First field")
             .child(self.first.clone())
             .child("Second field")
