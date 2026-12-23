@@ -21,7 +21,7 @@ enum Layer<'a> {
 }
 
 struct Target {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     texture: ID3D11Texture2D,
     srv: ID3D11ShaderResourceView,
     rtv: ID3D11RenderTargetView,
@@ -51,7 +51,7 @@ impl Target {
             device.CreateRenderTargetView(texture, None, Some(&mut rtv))?;
         }
         Ok(Self {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             texture: texture.unwrap(),
             srv: srv.unwrap(),
             rtv: rtv.unwrap(),
@@ -79,6 +79,8 @@ pub(super) struct Compositor {
     present_fragment: ID3D11PixelShader,
     #[cfg(any(test, feature = "test-support"))]
     preview_fragment: ID3D11PixelShader,
+    #[cfg(any(test, feature = "test-support"))]
+    linear_p3_fragment: ID3D11PixelShader,
     extent: Size<DevicePixels>,
     vertex: ID3D11VertexShader,
     fragment: ID3D11PixelShader,
@@ -101,6 +103,11 @@ impl Compositor {
         let preview_fragment = create_fragment_shader(
             device,
             &crate::custom_draw::compile(source, "preview_main", "ps_5_0")?,
+        )?;
+        #[cfg(any(test, feature = "test-support"))]
+        let linear_p3_fragment = create_fragment_shader(
+            device,
+            &crate::custom_draw::compile(source, "linear_p3_main", "ps_5_0")?,
         )?;
         let vertex = create_vertex_shader(
             device,
@@ -152,6 +159,8 @@ impl Compositor {
             present_fragment,
             #[cfg(any(test, feature = "test-support"))]
             preview_fragment,
+            #[cfg(any(test, feature = "test-support"))]
+            linear_p3_fragment,
             extent,
             vertex,
             fragment,
@@ -566,6 +575,13 @@ impl Compositor {
     pub(super) fn preview(&self, devices: &DirectXRendererDevices) -> Result<ID3D11Texture2D> {
         self.blit(devices, &self.scratch.rtv, &self.preview_fragment, 1.)?;
         Ok(self.scratch.texture.clone())
+    }
+    /// The composition as associated extended linear P3, in its own RGBA16F texture.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn linear_p3(&self, devices: &DirectXRendererDevices) -> Result<ID3D11Texture2D> {
+        let target = Target::new(&devices.device, self.extent)?;
+        self.blit(devices, &target.rtv, &self.linear_p3_fragment, 1.)?;
+        Ok(target.texture)
     }
 }
 #[cfg(test)]

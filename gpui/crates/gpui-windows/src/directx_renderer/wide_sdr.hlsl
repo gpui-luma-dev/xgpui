@@ -42,6 +42,14 @@ float4 present_main(Vertex input) : SV_Target {
     float4 c = source.Load(int3(int2(input.position.xy),0));
     return float4(c.rgb * viewport.z, c.a);
 }
+// Associated linear scRGB -> associated linear P3/D65, the inverse of fragment_main.
+float4 linear_p3_main(Vertex input) : SV_Target {
+    float4 c = source.Load(int3(int2(input.position.xy),0));
+    return float4(
+        dot(c.rgb, float3(0.82246197, 0.17753803, 0)),
+        dot(c.rgb, float3(0.03319420, 0.96680580, 0)),
+        dot(c.rgb, float3(0.01708263, 0.07239744, 0.91051993)), c.a);
+}
 float encode_srgb(float c) {
     c = saturate(c);
     return c <= 0.0031308 ? c*12.92 : 1.055*pow(c,1.0/2.4)-0.055;

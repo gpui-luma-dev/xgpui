@@ -173,6 +173,66 @@ impl DirectXRendererDevices {
     }
 }
 
+/// Copy a texture of `BYTES` per pixel to the CPU, without row padding. Waits for the GPU.
+#[cfg(any(test, feature = "test-support"))]
+fn read_texture<const BYTES: usize>(
+    devices: &DirectXRendererDevices,
+    texture: &ID3D11Texture2D,
+) -> Result<(Size<DevicePixels>, Vec<[u8; BYTES]>)> {
+    let context = &devices.device_context;
+    let mut desc = D3D11_TEXTURE2D_DESC::default();
+    unsafe { texture.GetDesc(&mut desc) };
+    let bytes = match desc.Format {
+        DXGI_FORMAT_B8G8R8A8_UNORM => 4,
+        DXGI_FORMAT_R16G16B16A16_FLOAT => 8,
+        format => anyhow::bail!("unsupported readback format {format:?}"),
+    };
+    anyhow::ensure!(bytes == BYTES, "readback pixel size mismatch");
+    let (width, height) = (desc.Width as usize, desc.Height as usize);
+    let staging_desc = D3D11_TEXTURE2D_DESC {
+        Usage: D3D11_USAGE_STAGING,
+        BindFlags: 0,
+        CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+        MiscFlags: 0,
+        MipLevels: 1,
+        ArraySize: 1,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        ..desc
+    };
+    let mut staging: Option<ID3D11Texture2D> = None;
+    unsafe {
+        devices
+            .device
+            .CreateTexture2D(&staging_desc, None, Some(&mut staging))?
+    };
+    let staging = staging.context("creating staging texture")?;
+    unsafe { context.CopyResource(&staging, texture) };
+
+    let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+    unsafe { context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))? };
+    let mut pixels = vec![[0u8; BYTES]; width * height];
+    // SAFETY: `Map` succeeded, so `pData` points at `RowPitch * height`
+    // readable bytes for as long as the mapping is held, and `RowPitch >=
+    // width * BYTES` because the format's pixel size was checked above.
+    // `pixels` holds `width * height` pixels, so every copy stays in bounds
+    // on both sides, and the regions cannot overlap (`pixels` is a fresh
+    // allocation).
+    unsafe {
+        let src = mapped.pData as *const u8;
+        for row in 0..height {
+            let s = src.add(row * mapped.RowPitch as usize);
+            let d = pixels.as_mut_ptr().add(row * width).cast::<u8>();
+            std::ptr::copy_nonoverlapping(s, d, width * BYTES);
+        }
+        context.Unmap(&staging, 0);
+    }
+    let size = size(DevicePixels(width as i32), DevicePixels(height as i32));
+    Ok((size, pixels))
+}
+
 impl DirectXRenderer {
     pub(crate) fn new(
         hwnd: HWND,
@@ -977,8 +1037,6 @@ impl DirectXRenderer {
         self.render(scene, background_appearance)?;
 
         let devices = self.devices.as_ref().context("devices missing")?;
-        let device = &devices.device;
-        let context = &devices.device_context;
         let resources = self.resources.as_ref().context("resources missing")?;
         let preview;
         let render_target = if let Some(wide) = &self.wide_sdr {
@@ -990,54 +1048,47 @@ impl DirectXRenderer {
                 .as_ref()
                 .context("render target missing")?
         };
-
-        // A CPU-readable copy of the render target.
-        let mut desc = D3D11_TEXTURE2D_DESC::default();
-        unsafe { render_target.GetDesc(&mut desc) };
-        let width = desc.Width;
-        let height = desc.Height;
-        let staging_desc = D3D11_TEXTURE2D_DESC {
-            Usage: D3D11_USAGE_STAGING,
-            BindFlags: 0,
-            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
-            MiscFlags: 0,
-            MipLevels: 1,
-            ArraySize: 1,
-            SampleDesc: DXGI_SAMPLE_DESC {
-                Count: 1,
-                Quality: 0,
-            },
-            ..desc
-        };
-        let mut staging: Option<ID3D11Texture2D> = None;
-        unsafe { device.CreateTexture2D(&staging_desc, None, Some(&mut staging))? };
-        let staging = staging.context("creating staging texture")?;
-        unsafe { context.CopyResource(&staging, render_target) };
-
-        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-        unsafe { context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))? };
-        let row_bytes = (width as usize) * 4;
-        let mut pixels = vec![0u8; row_bytes * height as usize];
-        // SAFETY: `Map` succeeded, so `pData` points at `RowPitch * height`
-        // readable bytes for as long as the mapping is held, and `RowPitch >=
-        // row_bytes` (it only ever adds trailing padding). `pixels` is sized
-        // `row_bytes * height`, so every copy stays in bounds on both sides,
-        // and the regions cannot overlap (`pixels` is a fresh allocation).
-        unsafe {
-            let src = mapped.pData as *const u8;
-            for row in 0..height as usize {
-                let s = src.add(row * mapped.RowPitch as usize);
-                let d = pixels.as_mut_ptr().add(row * row_bytes);
-                std::ptr::copy_nonoverlapping(s, d, row_bytes);
-            }
-            context.Unmap(&staging, 0);
-        }
+        let (size, mut pixels) = read_texture::<4>(devices, render_target)?;
         // The render target is BGRA; image::RgbaImage expects RGBA.
-        for px in pixels.chunks_exact_mut(4) {
+        for px in &mut pixels {
             px.swap(0, 2);
         }
-        image::RgbaImage::from_raw(width, height, pixels)
-            .context("Failed to build RgbaImage from staging readback")
+        image::RgbaImage::from_raw(
+            size.width.0 as u32,
+            size.height.0 as u32,
+            pixels.into_flattened(),
+        )
+        .context("Failed to build RgbaImage from staging readback")
+    }
+
+    /// Render `scene` without presenting and read the composition before display
+    /// color management, as associated extended linear P3. Never substitutes sRGB.
+    #[cfg(feature = "test-support")]
+    pub(crate) fn render_to_linear_p3(
+        &mut self,
+        scene: &Scene,
+        background_appearance: WindowBackgroundAppearance,
+    ) -> Result<gpui::LinearP3Image> {
+        anyhow::ensure!(
+            !self.skip_draws,
+            "linear P3 readback unavailable while recovering from a lost device"
+        );
+        anyhow::ensure!(
+            self.wide_sdr.is_some(),
+            "linear P3 readback requires WideGamutSdr"
+        );
+        self.render(scene, background_appearance)?;
+        let devices = self.devices.as_ref().context("devices missing")?;
+        let wide = self
+            .wide_sdr
+            .as_ref()
+            .context("linear P3 readback requires WideGamutSdr")?;
+        let (size, pixels) = read_texture::<8>(devices, &wide.linear_p3(devices)?)?;
+        let pixels = pixels
+            .iter()
+            .map(|p| std::array::from_fn(|i| u16::from_le_bytes([p[2 * i], p[2 * i + 1]])))
+            .collect();
+        Ok(gpui::LinearP3Image { size, pixels })
     }
 
     pub(crate) fn resize(&mut self, new_size: Size<DevicePixels>) -> Result<()> {

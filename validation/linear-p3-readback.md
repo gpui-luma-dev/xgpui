@@ -7,8 +7,12 @@ RGBA16Float composition target before display color management. They preserve
 binary16 words, including negative and above-one channels. The older image API
 continues to return an 8-bit sRGB preview.
 
-The window API returns an explicit unsupported error on other backends and
-requires WideGamutSdr on Metal. It does not switch the window's color mode.
+The window API also works on Windows. Direct3D 11 composes in linear scRGB, so
+Windows converts a copy to linear P3 on the GPU before reading it back. Its words
+are therefore the converted composition, not the composition target's own bits.
+
+The window API requires WideGamutSdr on both platforms and returns an explicit
+unsupported error on Linux. It does not switch the window's color mode.
 Readback uses a shared staging buffer, aligned rows stripped from the result,
 and checks completion of both scene and copy commands. Existing wide-target
 extent/memory limits apply. This blocks on GPU completion and is intended for
@@ -37,7 +41,13 @@ window, directly (17.2% of budget) and with nested opacity/blur (5.6%). This
 isolates GPU conversion/composition from ingestion; source/ICC precision has
 separate tests. A constant center check does not validate blur edges, and
 neither these tests nor screenshots measure the monitor's physical output.
-Windows/Linux floating-point readback is not implemented by this change.
+
+Windows has a headless test covering primaries, white, partial alpha and opacity,
+odd-width row padding, resize and rejection of the default color mode:
+
+```sh
+cargo test --locked --config .cargo/validation.toml -p xgpui-windows --features test-support --lib wide_sdr
+```
 
 A broader strict Clippy run on the entire macOS crate reports 18 existing
 findings in unchanged code (display link, event handling, pasteboard, callback

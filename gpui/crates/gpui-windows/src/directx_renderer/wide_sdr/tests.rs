@@ -686,6 +686,54 @@ fn integrated_scene_preserves_ui_between_wide_surfaces_and_preview() -> Result<(
     Ok(())
 }
 #[::core::prelude::v1::test]
+fn linear_p3_readback_returns_composed_p3_and_rejects_srgb_windows() -> Result<()> {
+    let opaque = WindowBackgroundAppearance::Opaque;
+    let transparent = WindowBackgroundAppearance::Transparent;
+    let mut r = Dx11HeadlessRenderer::new()?;
+    let empty = Scene::default();
+    assert!(r.0.render_to_linear_p3(&empty, opaque).is_err());
+    r.0.set_color_mode(WindowColorMode::WideGamutSdr, opaque)?;
+    // An odd width leaves padding after each row. The second size replaces the target.
+    for (width, height) in [(13, 9), (11, 8)] {
+        r.0.resize(size(DevicePixels(width), DevicePixels(height)))?;
+        for (color, opacity) in [
+            ([1., 0., 0., 1.], 1.),
+            ([0., 1., 0., 1.], 1.),
+            ([0., 0., 1., 1.], 1.),
+            ([1.; 4], 1.),
+            ([0., 1., 0., 0.5], 1.),
+            ([0.25, 0.5, 0.75, 0.5], 0.5),
+        ] {
+            let mut scene = Scene::default();
+            let bounds = Bounds::new(
+                point(ScaledPixels(0.), ScaledPixels(0.)),
+                size(ScaledPixels(8.), ScaledPixels(8.)),
+            );
+            scene_wide(&mut scene, Arc::new(patch(&r, color)?), bounds, opacity);
+            // sRGB white is also P3 white, so it marks the last column in both spaces.
+            scene_quad(&mut scene, rgb(0xffffff), width as f32 - 1., 1.);
+            scene.finish();
+            let image = r.0.render_to_linear_p3(&scene, transparent)?;
+            assert_eq!(image.size, size(DevicePixels(width), DevicePixels(height)));
+            assert_eq!(image.pixels.len(), (width * height) as usize);
+            let [red, green, blue, a] = color;
+            let expected = [red * a, green * a, blue * a, a].map(|v| v * opacity);
+            for (i, pixel) in image.pixels.iter().enumerate() {
+                let (x, y) = (i as i32 % width, i as i32 / width);
+                let expected = match (x < 8 && y < 8, x == width - 1 && y < 8) {
+                    (true, _) => expected,
+                    (_, true) => [1.; 4],
+                    _ => [0.; 4],
+                };
+                close(pixel.map(reference::half), expected, 0.002);
+            }
+        }
+    }
+    r.0.set_color_mode(WindowColorMode::Default, opaque)?;
+    assert!(r.0.render_to_linear_p3(&empty, opaque).is_err());
+    Ok(())
+}
+#[::core::prelude::v1::test]
 fn integrated_adjacent_wide_and_legacy_custom_draws_keep_types_order_masks_and_opacity()
 -> Result<()> {
     #[derive(Debug)]
