@@ -1638,7 +1638,7 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     }
 
     /// Synchronously re-render and read associated extended linear-P3 FP16 pixels.
-    /// Supported on Metal WideGamutSdr only; never silently returns an sRGB preview.
+    /// Supported in WideGamutSdr on macOS and Windows; never silently returns an sRGB preview.
     #[cfg(any(test, feature = "test-support"))]
     fn render_to_linear_p3(&self, _scene: &Scene) -> Result<LinearP3Image> {
         anyhow::bail!("linear P3 readback is unsupported on this backend")

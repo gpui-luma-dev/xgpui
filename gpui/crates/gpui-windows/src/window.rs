@@ -1195,6 +1195,14 @@ impl PlatformWindow for WindowsWindow {
             .render_to_image(scene, self.state.background_appearance.get())
     }
 
+    #[cfg(feature = "test-support")]
+    fn render_to_linear_p3(&self, scene: &Scene) -> anyhow::Result<gpui::LinearP3Image> {
+        self.state
+            .renderer
+            .borrow_mut()
+            .render_to_linear_p3(scene, self.state.background_appearance.get())
+    }
+
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
         self.state.renderer.borrow().sprite_atlas()
     }

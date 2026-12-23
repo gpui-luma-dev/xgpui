@@ -3544,7 +3544,7 @@ impl Window {
 
     /// Synchronously re-render the last painted scene and read its associated
     /// extended linear-P3 FP16 composition, before display color management.
-    /// Metal WideGamutSdr only. This waits for GPU completion; use on demand.
+    /// WideGamutSdr on macOS and Windows only. This waits for GPU completion; use on demand.
     #[cfg(any(test, feature = "test-support"))]
     pub fn render_to_linear_p3(&self) -> anyhow::Result<crate::LinearP3Image> {
         self.platform_window
