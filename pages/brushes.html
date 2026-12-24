@@ -19,7 +19,7 @@
 <p class="rail-foot">A map of the captured source.<br>Review before changing the contract.</p>
 </aside>
 <main id="content" tabindex="-1">
-<p><a href="extensions.html">← Extensions to GPUI</a></p><p class="guide-intro"><strong>Paint and shader extension.</strong> Opt in through <code>xgpui-shader</code>; ordinary output is sRGB, with explicit native wide-SDR programs.</p><section class="demo-entry" aria-label="Brush and layer live demos"><div class="demo-entry-heading"><span>TRY IT LIVE</span><a href="examples/extensions/">All browser demos →</a></div><div class="demo-launch-grid"><a class="demo-launch" href="examples/extensions/?demo=brushes"><div class="demo-thumb brush-thumb"></div><strong>Open brush gallery ↗</strong><span>Gradients, freeform &amp; Hermite meshes, noise, text and paths.</span></a><a class="demo-launch" href="examples/extensions/?demo=hermite"><div class="demo-thumb brush-thumb"></div><strong>Open Hermite editor ↗</strong><span>Live mesh points, U/V tangent angles and lengths, and direct/legacy comparison.</span></a><a class="demo-launch" href="examples/extensions/?demo=layers"><div class="demo-thumb layer-thumb"></div><strong>Open layer effects ↗</strong><span>Subtree filters, blur, destination blending and backdrops.</span></a></div></section><article class="extension-document"><h1 id="main-pass-brushes">Main-pass brushes</h1>
+<p><a href="extensions.html">← Extensions to GPUI</a></p><p class="guide-intro"><strong>Paint and shader extension.</strong> Opt in through <code>xgpui-shader</code>; ordinary output is sRGB, with explicit native wide-SDR programs.</p><section class="demo-entry" aria-label="Brush and layer live demos"><div class="demo-entry-heading"><span>TRY IT LIVE</span><a href="examples/extensions/">All browser demos →</a></div><div class="demo-launch-grid"><a class="demo-launch" href="examples/extensions/?demo=brushes"><div class="demo-thumb brush-thumb"></div><strong>Open brush gallery ↗</strong><span>Gradients, freeform &amp; Hermite meshes, noise, text and paths.</span></a><a class="demo-launch" href="examples/extensions/?demo=hermite"><div class="demo-thumb brush-thumb"></div><strong>Open Hermite editor ↗</strong><span>Live mesh points, U/V tangent angles and lengths, and direct/legacy comparison.</span></a><a class="demo-launch" href="examples/extensions/?demo=corners"><div class="demo-thumb preview-corners"></div><strong>Open corner smoothing ↗</strong><span>Circular and continuous corners side by side, with live radius, smoothing and border width.</span></a><a class="demo-launch" href="examples/extensions/?demo=layers"><div class="demo-thumb layer-thumb"></div><strong>Open layer effects ↗</strong><span>Subtree filters, blur, destination blending and backdrops.</span></a></div></section><article class="extension-document"><h1 id="main-pass-brushes">Main-pass brushes</h1>
 <p>Issue #22's first milestone adds <code>xgpui_shader::brush</code> under the existing
 <code>portable-shaders</code> feature. <code>Brush</code> supports solid, linear, and elliptical radial
 fills on explicit <code>Painted</code> backgrounds and solid-style borders. It uses the
@@ -81,11 +81,40 @@ before inset shadows and children; borders overlay children. Existing content
 inset clipping, ancestor masks and element opacity remain active.</p>
 <p>Low-level callers can use <code>brush.paint_background(window, bounds, radii)</code> and
 <code>brush.paint_border(window, &amp;quad)</code>, which return validation errors for unsupported
-or invalid geometry. <code>Painted::border_brush</code> requires a solid border style and
-rejects a dashed style when the element is built. Use <code>border_paint</code> for dashed
-borders. Brushes do not currently implement <code>CustomContent</code> or convert into
+or invalid geometry. <code>brush.paint_border</code> requires a solid border style.
+<code>Painted::border_brush</code> also accepts <code>border_dashed()</code> from
+<code>xgpui-shader</code> 0.10.1; dashes use a path mask instead of the direct main-pass
+border. Brushes do not currently implement <code>CustomContent</code> or convert into
 <code>Paint</code>, so they cannot accidentally fall back to an offscreen producer path.
 Existing native styles and <code>Paint</code> serialization are unchanged.</p>
+<h2 id="continuous-corners">Continuous corners</h2>
+<p>An ordinary rounded corner switches abruptly from a straight edge to a circular arc.
+<code>corner_smoothing</code> eases between the two, giving the squircle-like corners common in
+design tools. It needs <code>xgpui-shader</code> 0.10.1 with the <code>portable-shaders</code> feature.</p>
+<pre><code class="language-rust">use gpui::{prelude::*, *};
+use xgpui_shader::painted;
+
+painted()
+    .size(px(200.))
+    .rounded(px(32.))
+    .corner_smoothing(0.6)
+    .bg(rgb(0x252525))
+    .border_1()
+    .border_color(rgb(0x454545))
+    .child("Continuous corners")
+</code></pre>
+<p>Values run from 0 (circular, the default) to 1. The setting shapes the surface's own fill,
+border and shadows. Each corner can use up to half the shorter side; when space runs out,
+the smoothing shortens first, then the radius. The curve matches
+<a href="curve.html"><code>Squircle</code></a> in <code>xgpui-curve</code>.</p>
+<ul>
+<li><strong>Children and hit testing</strong> are unchanged: neither follows the smoothed outline. Native <code>div()</code> and <code>img()</code> elements are unaffected.</li>
+<li><strong>Backdrop blur</strong> keeps all of that surface's corners circular (<a href="https://github.com/gpui-luma-dev/xgpui/issues/628">#628</a>).</li>
+<li><strong>Hover and pressed colors:</strong> a surrounding <code>div()</code>'s <code>.hover(...)</code> and <code>.active(...)</code> do not update the smoothed fill or border. Keep the state in your view and rebuild <code>painted()</code> with the selected colors.</li>
+<li><strong>Cost:</strong> solid colors, brushes and solid borders draw as shader instances. Native gradients and patterns, dashed borders and custom paints such as images use path coverage instead, so prefer a brush for animated fills.</li>
+</ul>
+<p>Try the <a href="examples/extensions/?demo=corners">live corner demo</a>, or run
+<code>just paint corners</code> for the desktop comparison.</p>
 <h2 id="demo-and-verification">Demo and verification</h2>
 <pre><code class="language-sh">cargo run --locked --config .cargo/validation.toml \
   --manifest-path apps/xgpui-ext-lab/Cargo.toml --bin paint-lab --features portable-shaders

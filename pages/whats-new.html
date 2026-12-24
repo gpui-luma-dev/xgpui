@@ -20,6 +20,20 @@
 </aside>
 <main id="content" tabindex="-1">
 <p><a href="index.html">← Overview</a></p><article class="extension-document"><h1 id="whats-new">What's new</h1>
+<h2 id="xgpui-shader-0-10-1">xgpui-shader 0.10.1 and xgpui-windows 8.0.1 — continuous corners</h2>
+<p>A compatible release: smoother corners for painted surfaces, and an input method fix on Windows.</p>
+<ul>
+<li><strong>Continuous corners.</strong> <code>painted().corner_smoothing(0.6)</code> eases a surface’s straight edges into its corners, for fills, borders and shadows. It needs the <code>portable-shaders</code> feature. See <a href="brushes.html#continuous-corners">Continuous corners</a>, the <a href="examples/extensions/?demo=corners">live demo</a> or <code>just paint corners</code>.</li>
+<li><strong>Dashed brush borders.</strong> <code>border_brush</code> now works with <code>border_dashed()</code>. It used to panic.</li>
+<li><strong>Input methods on Windows.</strong> Clicking another text input now commits an unfinished composition to the input it was typed in. Before, the next keystroke continued it in the input you clicked. Focus moved without a click can still carry a composition over.</li>
+<li><strong>Linear P3 readback on Windows.</strong> The <code>test-support</code> method <code>Window::render_to_linear_p3</code> now works in <code>WideGamutSdr</code> mode, as on macOS.</li>
+</ul>
+<p><strong>Upgrading:</strong> there are no breaking changes; <code>cargo update</code> picks up all three crates. <code>xgpui</code> 9.0.1 changes documentation comments only. See <a href="https://github.com/gpui-luma-dev/xgpui/issues/635">release issue #635</a> and the <a href="https://github.com/gpui-luma-dev/xgpui/releases">GitHub releases</a>.</p>
+<details><summary>Crate versions for this release</summary><table><thead><tr><th>Crate</th><th>Previous</th><th>This release</th></tr></thead><tbody>
+<tr><td><code>xgpui</code></td><td>9.0.0</td><td>9.0.1</td></tr>
+<tr><td><code>xgpui-shader</code></td><td>0.10.0</td><td>0.10.1</td></tr>
+<tr><td><code>xgpui-windows</code></td><td>8.0.0</td><td>8.0.1</td></tr>
+</tbody></table></details>
 <h2 id="xgpui-macos-10-0-1">macOS 10.0.1 — pending input no longer follows a click</h2>
 <p>A compatible patch to <code>xgpui-macos</code>. A pending dead key or input method composition is no longer applied to the next text input you click; with a Japanese input method the pending text was also duplicated. A click the input method doesn’t take now ends the composition. Run <code>cargo update -p xgpui-macos</code> to pick it up.</p>
 <p>Focus moved without a click, by app code or when an input disappears, can still carry a composition over. See <a href="https://github.com/gpui-luma-dev/xgpui/issues/623">release issue #623</a> and the <a href="https://github.com/gpui-luma-dev/xgpui/releases">GitHub releases</a>.</p>
