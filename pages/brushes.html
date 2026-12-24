@@ -22,10 +22,11 @@
 <p><a href="extensions.html">← Extensions to GPUI</a></p><p class="guide-intro"><strong>Paint and shader extension.</strong> Opt in through <code>xgpui-shader</code>; ordinary output is sRGB, with explicit native wide-SDR programs.</p><section class="demo-entry" aria-label="Brush and layer live demos"><div class="demo-entry-heading"><span>TRY IT LIVE</span><a href="examples/extensions/">All browser demos →</a></div><div class="demo-launch-grid"><a class="demo-launch" href="examples/extensions/?demo=brushes"><div class="demo-thumb brush-thumb"></div><strong>Open brush gallery ↗</strong><span>Gradients, freeform &amp; Hermite meshes, noise, text and paths.</span></a><a class="demo-launch" href="examples/extensions/?demo=hermite"><div class="demo-thumb brush-thumb"></div><strong>Open Hermite editor ↗</strong><span>Live mesh points, U/V tangent angles and lengths, and direct/legacy comparison.</span></a><a class="demo-launch" href="examples/extensions/?demo=corners"><div class="demo-thumb preview-corners"></div><strong>Open corner smoothing ↗</strong><span>Circular and continuous corners side by side, with live radius, smoothing and border width.</span></a><a class="demo-launch" href="examples/extensions/?demo=layers"><div class="demo-thumb layer-thumb"></div><strong>Open layer effects ↗</strong><span>Subtree filters, blur, destination blending and backdrops.</span></a></div></section><article class="extension-document"><h1 id="main-pass-brushes">Main-pass brushes</h1>
 <p>Issue #22's first milestone adds <code>xgpui_shader::brush</code> under the existing
 <code>portable-shaders</code> feature. <code>Brush</code> supports solid, linear, and elliptical radial
-fills on explicit <code>Painted</code> backgrounds and solid-style borders. It uses the
-existing instanced main-pass shader pipeline on Metal, D3D11, and wgpu. It does
-not allocate an intermediate color texture or a geometry mask texture, and does
-not add a render-pass boundary.</p>
+fills on explicit <code>Painted</code> backgrounds and borders, solid or dashed.
+Backgrounds and solid borders use the existing instanced main-pass shader pipeline
+on Metal, D3D11, and wgpu. They do not allocate an intermediate color texture or a
+geometry mask texture, and do not add a render-pass boundary. Dashed borders use a
+path mask instead.</p>
 <pre><code class="language-rust">use gpui::{prelude::*, *};
 use xgpui_shader::{Brush, BrushStop, painted};
 
@@ -915,7 +916,7 @@ how its native producers were measured and optimized.</p>
 <code>xgpui-shader</code> crate, using explicit <code>Painted</code> receivers rather than adding
 brush setters to every core GPUI element.</p>
 <table><thead><tr><th>RFC phase</th><th>Implemented behavior</th><th>Deliberate limits</th></tr></thead><tbody>
-<tr><td>1. Universal brushes</td><td>Solid, linear and radial backgrounds and borders in the main pass</td><td>SDR; up to three stops; solid-style borders</td></tr>
+<tr><td>1. Universal brushes</td><td>Solid, linear and radial backgrounds and borders in the main pass</td><td>SDR; up to three stops; dashed borders use a path mask</td></tr>
 <tr><td>2. Noise and dithering</td><td>Simplex, Worley F1/F2, blue-noise ranked dithering; all seven brush blend modes</td><td>Bounded octave counts and fixed procedural dither pattern</td></tr>
 <tr><td>3. Glyph masks</td><td><code>text_brush</code> evaluates color through the existing monochrome glyph atlas in the main pass</td><td>Color emoji retain native rendering; colored text uses coverage rather than native subpixel color blending</td></tr>
 <tr><td>4. Freeform and mesh</td><td>IDW freeform fields; instanced Hermite patches with per-point U/V tangent controls</td><td>Up to 16 freeform points and 3×3 mesh grids; certified distortion; biharmonic diffusion deferred</td></tr>
