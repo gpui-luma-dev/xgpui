@@ -1,6 +1,6 @@
 [package]
 name = "xgpui"
-version = "9.0.0"
+version = "9.0.1"
 edition = "2024"
 description = "GPU-accelerated application framework with xgpui rendering extensions"
 repository = "https://github.com/gpui-luma-dev/xgpui"
