@@ -12,7 +12,7 @@ For application setup, use the matching framework packages:
 
 ```toml
 [dependencies]
-gpui = { package = "xgpui", version = "9.0.0" }
+gpui = { package = "xgpui", version = "9.0.1" }
 gpui_platform = { package = "xgpui-platform", version = "8.0.0" }
 ```
 
