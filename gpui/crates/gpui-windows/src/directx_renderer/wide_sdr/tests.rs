@@ -919,3 +919,166 @@ fn integrated_failed_preparation_preserves_previous_frame_and_abandons_staged_ou
     r.render_scene(&white, extent())?;
     Ok(())
 }
+
+// Stands in for a generated path-brush program: it reads native coverage at t0 and
+// writes a solid red, in the output space that `ShaderDraw`'s encoding names.
+const PATH_MASK_HLSL: &str = r#"
+cbuffer Host : register(b0) { float2 viewport; uint premultiplied; uint pad; };
+Texture2D<float4> coverage : register(t0);
+float4 vertex_main(float4 bounds : LOC0, uint id : SV_VertexID) : SV_Position {
+    float2 unit = float2(id == 1 || id == 4 || id == 5, id == 2 || id == 3 || id == 5);
+    float2 xy = bounds.xy + unit * bounds.zw;
+    return float4(xy / viewport * float2(2, -2) + float2(-1, 1), 0, 1);
+}
+float4 fragment_main(float4 position : SV_Position) : SV_Target {
+    float alpha = coverage.Load(int3(position.xy, 0)).a;
+    float3 red = float3(1, 0, 0);
+    if (pad != 0) red = float3(1.2249401763, -0.0420569547, -0.0196375546); // P3 -> scRGB
+    return float4(premultiplied != 0 ? red * alpha : red, alpha);
+}
+"#;
+fn path_mask_program(encoding: gpui::ShaderOutputEncoding) -> Arc<gpui::SceneShaderProgram> {
+    let source = || {
+        (
+            PATH_MASK_HLSL.to_owned(),
+            "vertex_main".to_owned(),
+            "fragment_main".to_owned(),
+        )
+    };
+    Arc::new(
+        gpui::SceneShaderProgram::new_with_output_encoding(
+            String::new(),
+            source(),
+            source(),
+            encoding,
+        )
+        .with_path_mask(),
+    )
+}
+fn full_bounds() -> Bounds<ScaledPixels> {
+    Bounds::new(
+        point(ScaledPixels(0.), ScaledPixels(0.)),
+        size(ScaledPixels(8.), ScaledPixels(8.)),
+    )
+}
+/// A path-masked shader covering the left half of the viewport.
+fn scene_left_half_path(scene: &mut Scene, program: Arc<gpui::SceneShaderProgram>) {
+    let mut path = Path::new(point(px(0.), px(0.)));
+    path.line_to(point(px(4.), px(0.)));
+    path.line_to(point(px(4.), px(8.)));
+    path.line_to(point(px(0.), px(8.)));
+    let mut path = path.scale(1.);
+    path.content_mask = ContentMask {
+        bounds: full_bounds(),
+    };
+    path.color = white().into();
+    scene.insert_primitive(gpui::Primitive::Shader(gpui::ShaderDraw {
+        order: 0,
+        bounds: full_bounds(),
+        content_mask: ContentMask {
+            bounds: full_bounds(),
+        },
+        opacity: 1.,
+        scale_factor: 1.,
+        program,
+        glyph_mask: None,
+        path_mask: Some(Arc::new(path)),
+        data: [[0.; 4]; gpui::SHADER_DATA_SLOTS],
+    }));
+}
+fn wide_renderer() -> Result<Dx11HeadlessRenderer> {
+    let mut r = Dx11HeadlessRenderer::new()?;
+    r.0.set_color_mode(
+        WindowColorMode::WideGamutSdr,
+        WindowBackgroundAppearance::Opaque,
+    )?;
+    Ok(r)
+}
+fn render_wide(r: &mut Dx11HeadlessRenderer, scene: &Scene) -> Result<Vec<[f32; 4]>> {
+    r.render_scene_to_image(scene, extent())?;
+    read(r, &r.0.wide_sdr.as_ref().unwrap().target)
+}
+
+#[::core::prelude::v1::test]
+fn wide_scene_draws_path_masked_shaders_in_order() -> Result<()> {
+    for (encoding, color) in [
+        (gpui::ShaderOutputEncoding::EncodedSrgb, [1., 0., 0., 1.]),
+        (
+            gpui::ShaderOutputEncoding::LinearDisplayP3,
+            reference::p3([1., 0., 0., 1.]),
+        ),
+    ] {
+        let mut r = wide_renderer()?;
+        let mut scene = Scene::default();
+        scene_quad(&mut scene, rgb(0), 0., 8.);
+        scene_left_half_path(&mut scene, path_mask_program(encoding));
+        scene_quad(&mut scene, rgb(0xffffff), 0., 2.);
+        scene.finish();
+        for _ in 0..2 {
+            let pixels = render_wide(&mut r, &scene)?;
+            close(pixels[3 * 8 + 1], [1.; 4], 0.003);
+            close(pixels[3 * 8 + 3], color, 0.003);
+            close(pixels[3 * 8 + 6], [0., 0., 0., 1.], 0.003);
+        }
+    }
+    Ok(())
+}
+
+fn capture(program: Arc<gpui::SceneShaderProgram>, opacity: f32) -> Arc<gpui::LayerCapture> {
+    Arc::new(gpui::LayerCapture {
+        blur_quality: Default::default(),
+        blur_radius: ScaledPixels(0.),
+        blend_mode: gpui::LayerBlendMode::Normal,
+        bounds: full_bounds(),
+        clip: None,
+        opacity,
+        saturation: 0.,
+        brightness: 1.,
+        contrast: 1.,
+        invert: 0.,
+        program,
+    })
+}
+
+#[::core::prelude::v1::test]
+fn wide_scene_draws_without_unsupported_effects() -> Result<()> {
+    let mut r = wide_renderer()?;
+    // Never compiled: wide mode skips the effect before building its pipeline.
+    let program = path_mask_program(gpui::ShaderOutputEncoding::EncodedSrgb);
+    let viewport = ContentMask {
+        bounds: full_bounds(),
+    };
+    let mut scene = Scene::default();
+    scene_quad(&mut scene, rgb(0), 0., 8.);
+    let visible = capture(program.clone(), 0.5);
+    scene.begin_layer_capture(visible.clone(), viewport);
+    scene_quad(&mut scene, rgb(0xff0000), 0., 4.);
+    scene.end_layer_capture(visible, viewport);
+    // A fully transparent group must stay hidden, including its nested groups.
+    let hidden = capture(program.clone(), 0.);
+    let nested = capture(program.clone(), 1.);
+    scene.begin_layer_capture(hidden.clone(), viewport);
+    scene.begin_layer_capture(nested.clone(), viewport);
+    scene_quad(&mut scene, rgb(0x00ff00), 0., 8.);
+    scene.end_layer_capture(nested, viewport);
+    scene.end_layer_capture(hidden, viewport);
+    scene.insert_primitive(gpui::Primitive::Backdrop(gpui::BackdropDraw {
+        order: 0,
+        bounds: full_bounds(),
+        content_mask: viewport,
+        surface_bounds: full_bounds(),
+        clip: viewport,
+        corner_radii: Corners::default(),
+        radius: 4.,
+        opacity: 1.,
+        program,
+    }));
+    scene_quad(&mut scene, rgb(0xffffff), 6., 2.);
+    scene.finish();
+    let pixels = render_wide(&mut r, &scene)?;
+    close(pixels[3 * 8 + 1], [1., 0., 0., 1.], 0.003);
+    close(pixels[3 * 8 + 5], [0., 0., 0., 1.], 0.003);
+    close(pixels[3 * 8 + 7], [1.; 4], 0.003);
+    assert_eq!(r.0.backdrops.as_ref().map_or(0, |e| e.texture_count()), 0);
+    Ok(())
+}
