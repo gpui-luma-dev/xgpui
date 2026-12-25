@@ -565,27 +565,32 @@ impl DirectXRenderer {
         scene: &Scene,
         background_appearance: WindowBackgroundAppearance,
     ) -> Result<()> {
-        if scene.backdrops.is_empty() && scene.layer_boundaries.is_empty() {
-            if let Some(effects) = &mut self.backdrops {
-                effects.clear();
-            }
+        let has_effects = !scene.backdrops.is_empty() || !scene.layer_boundaries.is_empty();
+        // Wide composition has no capture pass yet: draw the content unfiltered
+        // rather than rejecting the frame, which would freeze the window.
+        let capture_effects = has_effects && self.wide_sdr.is_none();
+        if has_effects && !capture_effects {
+            static WARNED: std::sync::Once = std::sync::Once::new();
+            WARNED.call_once(|| {
+                log::warn!(
+                    "backdrop blur and layer effects are not supported in WideGamutSdr; \
+                     drawing their content without them"
+                )
+            });
+        }
+        if !capture_effects && let Some(effects) = &mut self.backdrops {
+            effects.clear();
         }
 
         anyhow::ensure!(self.wide_sdr.is_some() || scene.shader_draws.iter().all(|d|
             d.program.output_encoding() == gpui::ShaderOutputEncoding::EncodedSrgb),
             "linear P3 shaders require WideGamutSdr");
-        anyhow::ensure!(
-            self.wide_sdr.is_none()
-                || (scene.backdrops.is_empty()
-                    && scene.layer_boundaries.is_empty()
-                    && scene.shader_draws.iter().all(|d| d.path_mask.is_none())),
-            "captured effects require SDR presentation"
-        );
-        if let Some(program) = scene
-            .backdrops
-            .first()
-            .map(|d| &d.program)
-            .or_else(|| scene.layer_boundaries.first().map(|b| &b.capture.program))
+        if capture_effects
+            && let Some(program) = scene
+                .backdrops
+                .first()
+                .map(|d| &d.program)
+                .or_else(|| scene.layer_boundaries.first().map(|b| &b.capture.program))
         {
             let devices = self.devices.as_ref().context("devices missing")?;
             if self.backdrops.is_none() {

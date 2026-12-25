@@ -398,3 +398,38 @@ fn disjoint_path_batches_preserve_pixels() {
         assert_eq!(actual.as_raw(), expected.as_raw());
     }
 }
+
+// Generated path programs, the ones behind dashed brush borders and brush path
+// fills, must draw the same in a wide-gamut window as in an SDR one.
+#[cfg(target_os = "windows")]
+#[test]
+fn wide_windows_path_brush_matches_sdr() {
+    let mut scene = Scene::default();
+    let full = Bounds::new(point(px(0.), px(0.)), size(px(120.), px(80.))).scale(1.);
+    scene.insert_primitive(Quad {
+        bounds: full,
+        content_mask: ContentMask { bounds: full },
+        background: gpui::black().into(),
+        ..Default::default()
+    });
+    scene.insert_primitive(Primitive::Shader(
+        Brush::linear(75., stops())
+            .unwrap()
+            .path_draw(shape(1), clip(), 1., 1.)
+            .unwrap(),
+    ));
+    scene.finish();
+    let extent = size(DevicePixels(120), DevicePixels(80));
+    let mut renderer = gpui_windows::Dx11HeadlessRenderer::new().unwrap();
+    let sdr = renderer.render_scene_to_image(&scene, extent).unwrap();
+    assert!(sdr.pixels().any(|p| p.0[..3] != [0, 0, 0]));
+    renderer
+        .set_color_mode(gpui::WindowColorMode::WideGamutSdr)
+        .unwrap();
+    let wide = renderer.render_scene_to_image(&scene, extent).unwrap();
+    for (a, b) in wide.pixels().zip(sdr.pixels()) {
+        for channel in 0..4 {
+            assert!(a.0[channel].abs_diff(b.0[channel]) <= 2, "{a:?} != {b:?}");
+        }
+    }
+}

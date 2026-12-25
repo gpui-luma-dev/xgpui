@@ -421,7 +421,23 @@ impl Compositor {
                 [0.; 4]
             })?;
             let mut dirty = true; // includes the initial window background
+            // Depth inside a fully transparent layer group, whose content stays hidden.
+            let mut hidden = 0usize;
             for batch in scene.batches() {
+                // Effects are unsupported here (see `render_inner`): draw group
+                // content directly and leave backdrops unfiltered.
+                if let PrimitiveBatch::LayerBoundary(index) = batch {
+                    let boundary = &scene.layer_boundaries[index];
+                    if !boundary.begin {
+                        hidden = hidden.saturating_sub(1);
+                    } else if hidden > 0 || boundary.capture.opacity <= 0. {
+                        hidden += 1;
+                    }
+                    continue;
+                }
+                if hidden > 0 || matches!(batch, PrimitiveBatch::Backdrop(_)) {
+                    continue;
+                }
                 if let PrimitiveBatch::Shaders {
                     program_id,
                     ref range,
@@ -430,9 +446,27 @@ impl Compositor {
                     if scene.shader_draws[range.start].program.output_encoding()
                         != gpui::ShaderOutputEncoding::EncodedSrgb
                     {
+                        let masked = scene.shader_draws[range.start].path_mask.is_some();
+                        if masked {
+                            // Coverage goes to the path intermediate, not the UI scratch.
+                            let paths: Vec<_> = scene.shader_draws[range.clone()]
+                                .iter()
+                                .map(|draw| draw.path_mask.as_ref().unwrap().as_ref().clone())
+                                .collect();
+                            renderer.draw_paths_to_intermediate(&paths)?;
+                        }
                         if dirty {
                             self.flush_ui(&devices)?;
                         }
+                        let mask = if masked {
+                            let resources =
+                                renderer.resources.as_ref().context("resources missing")?;
+                            Some([resources.path_intermediate_srv.clone()])
+                        } else {
+                            scene.shader_draws[range.start]
+                                .glyph_mask
+                                .and_then(|tile| renderer.atlas.get_texture_view(tile.texture_id))
+                        };
                         renderer
                             .shaders
                             .as_ref()
@@ -443,9 +477,7 @@ impl Compositor {
                                 self.extent,
                                 program_id,
                                 range.clone(),
-                                scene.shader_draws[range.start].glyph_mask.and_then(|tile| {
-                                    renderer.atlas.get_texture_view(tile.texture_id)
-                                }),
+                                mask,
                             )?;
                         renderer.pre_draw(&[0.; 4])?;
                         dirty = false;
