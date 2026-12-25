@@ -323,6 +323,7 @@ about = "Color swatches and CIE chromaticity"
 views = [
   { name = "chromaticity", title = "CIE chromaticity", args = ["--chromaticity"] },
   { name = "uv", title = "CIE u-prime/v-prime", args = ["--uv"] },
+  { name = "effects", title = "Wide-gamut layer blur and opacity (macOS, Windows)", args = ["--effects"] },
   { name = "photo", title = "Italy photo comparison", args = ["--photo"] },
   { name = "flowers", title = "Flowers ProPhoto RGB comparison", args = ["--flowers"] },
   { name = "white-balance", title = "White balance: CCT, Duv, the ACES gamuts and ICC export", args = ["--white-balance"] },

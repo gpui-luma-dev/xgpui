@@ -94,7 +94,7 @@ struct Options {
     /// Select the synthetic ICC sampled fixture.
     #[arg(long)]
     icc_sampled: bool,
-    /// Enable nested wide captures/blur in chromaticity (macOS Metal only).
+    /// Enable nested wide captures/blur in chromaticity (macOS Metal or Windows D3D11).
     #[arg(long)]
     effects: bool,
 }
@@ -116,8 +116,8 @@ impl Options {
             "Chromaticity options cannot be used with --white-balance"
         );
         anyhow::ensure!(
-            !self.effects || cfg!(target_os = "macos"),
-            "--effects requires macOS Metal; omit it for the Windows/Linux color workspace"
+            !self.effects || cfg!(any(target_os = "macos", target_os = "windows")),
+            "--effects requires macOS Metal or Windows D3D11; omit it on Linux"
         );
         Ok(self
             .mode

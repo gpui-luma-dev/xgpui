@@ -21,6 +21,31 @@ const REC_TO_P3: [[f64; 3]; 3] = [
     ],
 ];
 
+/// Widen each P3 channel's error scale by what an scRGB round trip mixes into it.
+fn scrgb_energy(energy: [f64; 3], expected: [f64; 4]) -> [f64; 3] {
+    const P3_TO_SRGB: [[f64; 3]; 3] = [
+        [1.224940176, -0.224940176, 0.],
+        [-0.042056955, 1.042056955, 0.],
+        [-0.019637555, -0.078636046, 1.098273600],
+    ];
+    const SRGB_TO_P3: [[f64; 3]; 3] = [
+        [0.822461969, 0.177538031, 0.],
+        [0.033194199, 0.966805801, 0.],
+        [0.017082631, 0.072397441, 0.910519928],
+    ];
+    let stored: [f64; 3] = std::array::from_fn(|k| {
+        (0..3)
+            .map(|j| P3_TO_SRGB[k][j] * expected[j])
+            .sum::<f64>()
+            .abs()
+    });
+    std::array::from_fn(|c| {
+        let mixed: f64 = (0..3).map(|k| SRGB_TO_P3[c][k].abs() * stored[k]).sum();
+        // The budget already counts the channel's own expected value.
+        energy[c] + (mixed - expected[c].abs()).max(0.)
+    })
+}
+
 fn reference(stored: [f64; 4], rec: bool, effects: bool) -> ([f64; 4], [f64; 4]) {
     let rgb: [f64; 3] = std::array::from_fn(|c| {
         if rec {
@@ -55,6 +80,13 @@ fn reference(stored: [f64; 4], rec: bool, effects: bool) -> ([f64; 4], [f64; 4])
     // Sum absolute source terms handles cancellation; alpha error propagates
     // through the white backdrop in captures. f32 matrix arithmetic is separate.
     let writes = if effects { 12. } else { 3. };
+    // D3D11 stores linear scRGB, so rounding follows the scRGB magnitudes,
+    // even into channels that are zero in P3.
+    let energy = if cfg!(target_os = "windows") {
+        scrgb_energy(energy, expected)
+    } else {
+        energy
+    };
     let budget = std::array::from_fn(|c| {
         if c == 3 {
             return 0.;

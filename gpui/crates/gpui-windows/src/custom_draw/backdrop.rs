@@ -1,6 +1,17 @@
 use super::*;
 mod groups;
 use gpui::{BackdropPlan, MAX_BACKDROPS, Scene, SceneShaderProgram};
+fn bytes_per_pixel(format: DXGI_FORMAT) -> u64 {
+    if format == DXGI_FORMAT_R16G16B16A16_FLOAT {
+        8
+    } else {
+        4
+    }
+}
+/// The largest capture either plan type allows, 1024x1024.
+fn max_capture_bytes(format: DXGI_FORMAT) -> u64 {
+    1024 * 1024 * bytes_per_pixel(format)
+}
 struct Slot {
     size: [u32; 2],
     textures: [TextureBundle; 3],
@@ -12,11 +23,18 @@ pub(crate) struct Backdrops {
     slots: Vec<Slot>,
     plans: Vec<BackdropPlan>,
     program: u64,
+    format: DXGI_FORMAT,
     pub groups: groups::Groups,
     pub cache: gpui::BackdropCache,
 }
 impl Backdrops {
-    pub fn new(device: &ID3D11Device, program: &SceneShaderProgram) -> Result<Self> {
+    /// `format` is the composition's: BGRA8 for encoded sRGB, or RGBA16F for
+    /// associated extended linear scRGB in wide-gamut windows.
+    pub fn new(
+        device: &ID3D11Device,
+        program: &SceneShaderProgram,
+        format: DXGI_FORMAT,
+    ) -> Result<Self> {
         let (source, vertex, fragment) = program.hlsl();
         let pipeline = CompositorPipeline::new(device, source, vertex, fragment)?;
         let mut uniform = None;
@@ -40,9 +58,13 @@ impl Backdrops {
             slots: Vec::new(),
             plans: Vec::new(),
             program: program.id(),
+            format,
             groups: Default::default(),
             cache: Default::default(),
         })
+    }
+    pub fn format(&self) -> DXGI_FORMAT {
+        self.format
     }
     /// Release frame-owned captures while preserving pipelines and lifetime statistics.
     pub fn clear(&mut self) {
@@ -91,9 +113,9 @@ impl Backdrops {
                     allocate_texture_limited(
                         device,
                         gpui::size(DevicePixels(sz[0] as i32), DevicePixels(sz[1] as i32)),
-                        DXGI_FORMAT_B8G8R8A8_UNORM,
-                        4,
-                        4 * 1024 * 1024,
+                        self.format,
+                        bytes_per_pixel(self.format),
+                        max_capture_bytes(self.format),
                     )
                 };
                 let slot = Slot {
@@ -110,7 +132,7 @@ impl Backdrops {
         self.slots.truncate(self.plans.len());
         self.cache
             .prepare(scene.backdrop_cache_keys(size)?, context);
-        self.groups.prepare(device, scene, size)?;
+        self.groups.prepare(device, scene, size, self.format)?;
         Ok(())
     }
     pub fn group_boundary(

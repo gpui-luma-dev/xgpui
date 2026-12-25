@@ -26,9 +26,9 @@ rather than under gamut-lab. The source build uses the shared lab manifest,
 lockfile and target directory. Use `just labs --profile dev color` when iterating.
 
 Chromaticity options automatically select that workspace. An explicit
-`--mode swatches` cannot be combined with them. `--effects` enables the existing
-nested wide capture/blur diagnostic on macOS Metal; it fails explicitly on other
-hosts instead of silently ignoring the request. Controls in the window retain
+`--mode swatches` cannot be combined with them. `--effects` (`just color effects`)
+enables the nested wide capture/blur diagnostic on macOS Metal and Windows D3D11;
+it fails explicitly on Linux instead of silently ignoring the request. Controls in the window retain
 their existing platform capability checks and report effective output/fallback.
 
 ## What to inspect
@@ -38,7 +38,7 @@ their existing platform capability checks and report effective output/fallback.
 - Chromaticity compares CIE xy/u′v′, RGB primaries and transfer functions,
   simulated gamut/luminance fills, FP16 storage and ICC interpretation.
 - Hidden-symbol and Italy photo comparisons remain accessible inside the
-  chromaticity workspace. Its Metal GPU check is a composition readback, not a
+  chromaticity workspace. Its GPU check is a composition readback, not a
   display measurement. Native-wide captures/readback remain platform limited.
 - Change a chromaticity setting, switch to Swatches, then return: the setting
   should be retained. The chart and previews should load without errors.
