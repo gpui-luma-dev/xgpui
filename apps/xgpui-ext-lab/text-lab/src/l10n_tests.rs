@@ -96,43 +96,59 @@ fn has(findings: &[Finding], locale: &str, problem: Problem) -> bool {
 
 #[test]
 fn check_breaks_follows_icu_line_breaks_and_clusters() {
-    // English: a break after a space is allowed; inside a word it isn't.
-    assert!(l10n::check_breaks("one two", "one \ntwo").is_empty());
+    let strict = |text: &str, wrapped: &str| l10n::check_breaks(text, wrapped, |_| false);
     assert_eq!(
-        l10n::check_breaks("one two", "on\ne two"),
-        [(Problem::BadBreak, 2)]
+        l10n::check_breaks("one two", "on\ne two", |word| word == "one"),
+        [(Problem::EmergencyWrap, 2)]
     );
+    assert_eq!(
+        l10n::check_breaks("one two", "one t\nwo", |word| word == "one"),
+        [(Problem::BadBreak, 5)]
+    );
+    // English: a break after a space is allowed; inside a word it isn't.
+    assert!(strict("one two", "one \ntwo").is_empty());
+    assert_eq!(strict("one two", "on\ne two"), [(Problem::BadBreak, 2)]);
     // Thai: between the words ข้อมูล and ทั้งหมด is allowed; inside the
     // syllable ทั้ง (after ทั้), as GPUI's flat lines break it, isn't.
     let thai = "ข้อมูลทั้งหมด";
     let word = "ข้อมูล".len();
-    assert!(l10n::check_breaks(thai, &format!("{}\n{}", &thai[..word], &thai[word..])).is_empty());
+    assert!(strict(thai, &format!("{}\n{}", &thai[..word], &thai[word..])).is_empty());
     let inside = word + "ทั้".len();
     assert_eq!(
-        l10n::check_breaks(thai, &format!("{}\n{}", &thai[..inside], &thai[inside..])),
+        strict(thai, &format!("{}\n{}", &thai[..inside], &thai[inside..])),
         [(Problem::BadBreak, inside)]
     );
     // A break between a base letter and its vowel sign splits a cluster.
     let khmer = "នៃ";
     let base = "ន".len();
     assert_eq!(
-        l10n::check_breaks(khmer, &format!("{}\n{}", &khmer[..base], &khmer[base..])),
+        l10n::check_breaks(
+            khmer,
+            &format!("{}\n{}", &khmer[..base], &khmer[base..]),
+            |_| true
+        ),
         [(Problem::SplitCluster, base)]
     );
     // Lines that don't rebuild the text (truncation) aren't checked.
-    assert!(l10n::check_breaks("one two", "one…").is_empty());
+    assert!(strict("one two", "one…").is_empty());
 }
 
 #[test]
-fn parley_breaks_every_locale_at_allowed_points() {
+fn parley_keeps_the_long_label_inside_its_row() {
     let findings = findings(Path::Parley);
-    let breaks: Vec<_> = findings
-        .iter()
-        .filter(|finding| finding.problem != Problem::Overflow)
-        .collect();
-    assert!(breaks.is_empty(), "{breaks:#?}");
-    // Parley doesn't break inside a word, so the German compound overflows.
-    assert!(has(&findings, "de", Problem::Overflow), "{findings:#?}");
+    assert!(!findings.iter().any(|f| f.problem.is_error()));
+    assert!(
+        matches!(
+            findings.as_slice(),
+            [Finding {
+                locale: "de",
+                element: "row 3",
+                problem: Problem::EmergencyWrap,
+                ..
+            }]
+        ),
+        "{findings:#?}"
+    );
 }
 
 #[test]
@@ -141,7 +157,10 @@ fn gpui_lines_break_thai_inside_words() {
     // GPUI's line breaker has no dictionary for Thai.
     assert!(has(&findings, "th", Problem::BadBreak), "{findings:#?}");
     // The German compound gets an emergency break instead of overflowing.
-    assert!(has(&findings, "de", Problem::BadBreak), "{findings:#?}");
+    assert!(
+        has(&findings, "de", Problem::EmergencyWrap),
+        "{findings:#?}"
+    );
     assert!(!has(&findings, "de", Problem::Overflow), "{findings:#?}");
 }
 
@@ -165,10 +184,11 @@ fn l10n_report() {
     ];
     for path in paths {
         let findings = findings(path);
-        println!("\n## {} — {} problems", path.label(), findings.len());
+        let errors = findings.iter().filter(|f| f.problem.is_error()).count();
+        println!("\n## {} — {} problems", path.label(), errors);
         println!(
-            "{:<6} {:>10} {:>14} {:>9}",
-            "locale", "bad break", "split cluster", "overflow"
+            "{:<6} {:>10} {:>14} {:>9} {:>14}",
+            "locale", "bad break", "split cluster", "overflow", "emergency wrap"
         );
         for locale in LOCALES {
             let count = |problem| {
@@ -178,11 +198,12 @@ fn l10n_report() {
                     .count()
             };
             println!(
-                "{:<6} {:>10} {:>14} {:>9}",
+                "{:<6} {:>10} {:>14} {:>9} {:>14}",
                 locale.tag,
                 count(Problem::BadBreak),
                 count(Problem::SplitCluster),
-                count(Problem::Overflow)
+                count(Problem::Overflow),
+                count(Problem::EmergencyWrap)
             );
         }
         for finding in &findings {
