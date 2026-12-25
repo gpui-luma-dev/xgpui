@@ -21,7 +21,6 @@ enum Layer<'a> {
 }
 
 struct Target {
-    #[cfg(any(test, feature = "test-support"))]
     texture: ID3D11Texture2D,
     srv: ID3D11ShaderResourceView,
     rtv: ID3D11RenderTargetView,
@@ -51,7 +50,6 @@ impl Target {
             device.CreateRenderTargetView(texture, None, Some(&mut rtv))?;
         }
         Ok(Self {
-            #[cfg(any(test, feature = "test-support"))]
             texture: texture.unwrap(),
             srv: srv.unwrap(),
             rtv: rtv.unwrap(),
@@ -421,21 +419,60 @@ impl Compositor {
                 [0.; 4]
             })?;
             let mut dirty = true; // includes the initial window background
-            // Depth inside a fully transparent layer group, whose content stays hidden.
-            let mut hidden = 0usize;
+            let mut executed_backdrops = Vec::new();
+            let mut executed_groups = Vec::new();
+            let mut skip_group_end = None;
             for batch in scene.batches() {
-                // Effects are unsupported here (see `render_inner`): draw group
-                // content directly and leave backdrops unfiltered.
-                if let PrimitiveBatch::LayerBoundary(index) = batch {
-                    let boundary = &scene.layer_boundaries[index];
-                    if !boundary.begin {
-                        hidden = hidden.saturating_sub(1);
-                    } else if hidden > 0 || boundary.capture.opacity <= 0. {
-                        hidden += 1;
+                if let Some(end) = skip_group_end {
+                    if !matches!(&batch, PrimitiveBatch::LayerBoundary(index) if *index == end) {
+                        continue;
                     }
+                    skip_group_end = None;
+                }
+                // Effects capture the FP16 composition, so it must first hold
+                // all preceding UI and wide draws.
+                if let PrimitiveBatch::LayerBoundary(index) = batch {
+                    if dirty {
+                        self.flush_ui(&devices)?;
+                    }
+                    let effects = renderer.backdrops.as_mut().context("effects missing")?;
+                    let (slot, begin) = effects.groups.boundary(index);
+                    if begin {
+                        effects.groups.start(slot);
+                        executed_groups.push(slot);
+                        if effects.groups.hit(slot) {
+                            skip_group_end = Some(effects.groups.end(slot));
+                        }
+                    }
+                    effects.group_boundary(
+                        &devices.device_context,
+                        &self.target.texture,
+                        &self.target.rtv,
+                        self.extent,
+                        index,
+                    )?;
+                    renderer.pre_draw(&[0.; 4])?;
+                    dirty = false;
                     continue;
                 }
-                if hidden > 0 || matches!(batch, PrimitiveBatch::Backdrop(_)) {
+                if let PrimitiveBatch::Backdrop(index) = batch {
+                    if dirty {
+                        self.flush_ui(&devices)?;
+                    }
+                    executed_backdrops.push(index);
+                    renderer
+                        .backdrops
+                        .as_mut()
+                        .context("backdrop renderer missing")?
+                        .draw(
+                            &devices.device_context,
+                            &self.target.texture,
+                            &self.target.rtv,
+                            self.extent,
+                            index,
+                        )?;
+                    renderer.pre_draw(&[0.; 4])?;
+                    dirty = false;
                     continue;
                 }
                 if let PrimitiveBatch::Shaders {
@@ -520,6 +557,10 @@ impl Compositor {
             }
             if dirty {
                 self.flush_ui(&devices)?;
+            }
+            if let Some(effects) = &mut renderer.backdrops {
+                effects.groups.commit(&executed_groups);
+                effects.cache.commit(&executed_backdrops);
             }
             Ok(())
         })();

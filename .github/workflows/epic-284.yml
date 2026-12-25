@@ -126,6 +126,9 @@ jobs:
         run: |
           cargo test --locked --config .cargo/validation.toml -p xgpui-shader --lib --features portable-shaders,wgpu corner -- --test-threads=1 --nocapture
           cargo test --locked --config .cargo/validation.toml -p xgpui-ext-lab --bin paint-lab --features portable-shaders,wgpu corner_checks -- --test-threads=1 --nocapture
+      - name: Wide-gamut backdrop and layer effect readbacks (D3D11 WARP)
+        if: ${{ !cancelled() }}
+        run: cargo test --locked --config .cargo/validation.toml -p xgpui-shader --lib --features portable-shaders,wgpu wide_capture -- --test-threads=1
       - name: SVG lab animated backdrop invalidation
         if: ${{ !cancelled() }}
         run: cargo test --locked --config .cargo/validation.toml -p xgpui-ext-lab --bin svg-lab --features wgpu animation_invalidates_backdrop

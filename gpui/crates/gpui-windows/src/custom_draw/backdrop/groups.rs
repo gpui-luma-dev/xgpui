@@ -29,7 +29,11 @@ impl Groups {
         self.slots
             .iter()
             .flat_map(|slot| &slot.textures)
-            .map(|texture| texture.extent.width.0 as u64 * texture.extent.height.0 as u64 * 4)
+            .map(|texture| {
+                let mut desc = D3D11_TEXTURE2D_DESC::default();
+                unsafe { texture.texture.GetDesc(&mut desc) };
+                desc.Width as u64 * desc.Height as u64 * bytes_per_pixel(desc.Format)
+            })
             .sum()
     }
     pub fn prepare(
@@ -37,8 +41,34 @@ impl Groups {
         device: &ID3D11Device,
         scene: &Scene,
         size: Size<DevicePixels>,
+        format: DXGI_FORMAT,
     ) -> Result<()> {
         self.plans = scene.layer_plans(size)?;
+        // Four bounded 1024-square groups, with up to four FP16 textures each.
+        let bytes: u64 = self
+            .plans
+            .iter()
+            .map(|p| {
+                let mut pixels = 2 * p.size[0] as u64 * p.size[1] as u64;
+                if p.blur_radius > 0. {
+                    pixels += 2 * p.blur_size[0] as u64 * p.blur_size[1] as u64;
+                }
+                pixels * bytes_per_pixel(format)
+            })
+            .sum();
+        ensure!(
+            bytes <= 128 * 1024 * 1024,
+            "layer capture targets exceed 128 MiB"
+        );
+        if format == DXGI_FORMAT_R16G16B16A16_FLOAT {
+            // Tell the filter the captures are linear scRGB: it keeps extended
+            // values and applies color math in linear P3.
+            for plan in &mut self.plans {
+                for parameters in &mut plan.parameters {
+                    parameters[0][3] = 3.;
+                }
+            }
+        }
         self.hits.clear();
         for (i, p) in self.plans.iter().enumerate() {
             if self.slots.get(i).is_none_or(|s| s.size != p.size) {
@@ -83,9 +113,9 @@ impl Groups {
                         DevicePixels(extent[0] as i32),
                         DevicePixels(extent[1] as i32),
                     ),
-                    DXGI_FORMAT_B8G8R8A8_UNORM,
-                    4,
-                    4 * 1024 * 1024,
+                    format,
+                    bytes_per_pixel(format),
+                    max_capture_bytes(format),
                 )?);
             }
             self.hits.push(

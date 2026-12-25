@@ -56,9 +56,13 @@ fn preview(p3: [f64; 4]) -> [u8; 4] {
     });
     [encoded[0], encoded[1], encoded[2], a].map(|v| (v * 255.).round() as u8)
 }
-fn renderer() -> gpui_apple::metal_renderer::MetalHeadlessRenderer {
-    let mut r = gpui_apple::metal_renderer::MetalHeadlessRenderer::new()
-        .expect("Metal renderer initialization");
+#[cfg(target_os = "macos")]
+type NativeRenderer = gpui_apple::metal_renderer::MetalHeadlessRenderer;
+/// D3D11 on WARP, so these run without a window or a GPU.
+#[cfg(target_os = "windows")]
+type NativeRenderer = gpui_windows::Dx11HeadlessRenderer;
+fn renderer() -> NativeRenderer {
+    let mut r = NativeRenderer::new().expect("headless renderer initialization");
     assert_eq!(
         r.set_color_mode(WindowColorMode::WideGamutSdr)
             .unwrap()
@@ -356,6 +360,31 @@ fn rec2020_grayscale_uses_physical_luminance() {
     pixel(&image, 48, 32, preview([y, y, y, 1.]));
 }
 
+fn scrgb_energy(channel: usize, rec: bool, rgb: [f32; 3], scale: f64) -> f64 {
+    const P3_TO_SRGB: [[f64; 3]; 3] = [
+        [1.224940176, -0.224940176, 0.],
+        [-0.042056955, 1.042056955, 0.],
+        [-0.019637555, -0.078636046, 1.098273600],
+    ];
+    const SRGB_TO_P3: [[f64; 3]; 3] = [
+        [0.822461969, 0.177538031, 0.],
+        [0.033194199, 0.966805801, 0.],
+        [0.017082631, 0.072397441, 0.910519928],
+    ];
+    const REC_TO_SRGB: [[f64; 3]; 3] = [
+        [1.660491002, -0.587641139, -0.072849864],
+        [-0.124550475, 1.132899897, -0.008349423],
+        [-0.018150763, -0.100578898, 1.118729662],
+    ];
+    let matrix = if rec { REC_TO_SRGB } else { P3_TO_SRGB };
+    (0..3)
+        .map(|k| {
+            let stored: f64 = (0..3).map(|j| matrix[k][j] * f64::from(rgb[j])).sum();
+            SRGB_TO_P3[channel][k].abs() * stored.abs() * scale
+        })
+        .sum()
+}
+
 #[test]
 fn fp16_readback_checks_extended_conversion_alpha_and_nested_blur() {
     let rec = ShaderProgram::<Tint>::new_linear_rec2020(
@@ -430,7 +459,12 @@ fn fp16_readback_checks_extended_conversion_alpha_and_nested_blur() {
                             coefficient * f64::from(rgb[j]) * f64::from(alpha) * opacity
                         });
                         let expected: f64 = terms.into_iter().sum();
-                        let energy: f64 = terms.into_iter().map(f64::abs).sum();
+                        let mut energy: f64 = terms.into_iter().map(f64::abs).sum();
+                        // D3D11 stores linear scRGB, so rounding follows the
+                        // scRGB magnitudes, even into channels that are zero in P3.
+                        if cfg!(target_os = "windows") {
+                            energy = scrgb_energy(c, rec_space, rgb, f64::from(alpha) * opacity);
+                        }
                         // 3 direct or 12 capture/blur FP16 rounding stages, plus
                         // f32 matrix arithmetic and half-subnormal roundoff.
                         let stages = if radius.is_some() { 12. } else { 3. };
@@ -454,4 +488,31 @@ fn fp16_readback_checks_extended_conversion_alpha_and_nested_blur() {
             }
         }
     }
+}
+
+#[test]
+fn wide_capture_blend_modes_clamp_to_p3_and_not_srgb() {
+    let p = wide_program();
+    let mut r = renderer();
+    let mut s = Scene::default();
+    wide_rect(&mut s, &p, viewport().bounds, [1., 0., 0., 1.]);
+    let mut c = capture(1.);
+    Arc::get_mut(&mut c).unwrap().blend_mode = gpui::LayerBlendMode::Screen;
+    s.begin_layer_capture(c.clone(), viewport());
+    wide_rect(&mut s, &p, c.bounds, [0., 1., 0., 1.]);
+    s.end_layer_capture(c, viewport());
+    s.finish();
+    let image = r
+        .render_scene_to_image(&s, size(DevicePixels(96), DevicePixels(64)))
+        .unwrap();
+    pixel(&image, 48, 32, preview([1., 1., 0., 1.]));
+    // The preview clips to sRGB, so check the P3 blue channel before it does.
+    let image = r
+        .render_scene_to_linear_p3(&s, size(DevicePixels(96), DevicePixels(64)))
+        .unwrap();
+    // Binary16 1.0 is 0x3c00; a clamp in sRGB would leave about 0.09 of blue.
+    let [red, green, blue, _] = image.pixels[32 * 96 + 48];
+    assert!(red.abs_diff(0x3c00) <= 8 && green.abs_diff(0x3c00) <= 8);
+    let exponent = (blue >> 10) & 31;
+    assert!(exponent < 5, "blue {blue:#06x}");
 }

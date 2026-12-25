@@ -720,6 +720,6 @@ mod blur_tests;
 #[path = "effect_cleanup_tests.rs"]
 mod effect_cleanup_tests;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 #[path = "wide_capture_tests.rs"]
 mod wide_capture_tests;
