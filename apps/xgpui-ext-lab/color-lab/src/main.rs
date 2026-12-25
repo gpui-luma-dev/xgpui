@@ -3,6 +3,7 @@
 use xgpui_ext_lab::{LabApp, LabWindowTitle};
 mod chromaticity;
 mod diagnostics;
+mod effects_test;
 mod icc_export;
 mod white_balance;
 use clap::{Parser, ValueEnum};
@@ -97,6 +98,9 @@ struct Options {
     /// Enable nested wide captures/blur in chromaticity (macOS Metal or Windows D3D11).
     #[arg(long)]
     effects: bool,
+    /// Open only the wide-gamut effects test: references, effects and PASS/FAIL.
+    #[arg(long, conflicts_with_all = ["mode", "chromaticity", "white_balance", "effects"])]
+    effects_test: bool,
 }
 impl Options {
     fn initial_mode(&self) -> anyhow::Result<Mode> {
@@ -225,6 +229,11 @@ fn main() -> anyhow::Result<()> {
             }
         })
         .detach();
+        if options.effects_test {
+            effects_test::open(cx);
+            cx.activate(true);
+            return;
+        }
         let bounds = Bounds::centered(None, size(px(1220.), px(960.)), cx);
         cx.open_lab_window(
             WindowOptions {

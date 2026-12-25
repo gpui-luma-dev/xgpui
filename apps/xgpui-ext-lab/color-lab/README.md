@@ -26,10 +26,15 @@ rather than under gamut-lab. The source build uses the shared lab manifest,
 lockfile and target directory. Use `just labs --profile dev color` when iterating.
 
 Chromaticity options automatically select that workspace. An explicit
-`--mode swatches` cannot be combined with them. `--effects` (`just color effects`)
-enables the nested wide capture/blur diagnostic on macOS Metal and Windows D3D11;
-it fails explicitly on Linux instead of silently ignoring the request. Controls in the window retain
-their existing platform capability checks and report effective output/fallback.
+`--mode swatches` cannot be combined with them. `--effects` enables the nested
+wide capture/blur diagnostic in the chromaticity workspace. Controls in the
+window retain their existing platform capability checks and report effective
+output/fallback.
+
+`just color effects` (`--effects-test`) opens one screen with no controls: layer
+blur, backdrop blur, layer opacity and grayscale, each beside its reference. It
+reads the frame back and shows PASS or FAIL, which it also prints. macOS Metal
+and Windows D3D11 only; elsewhere it fails.
 
 ## What to inspect
 
