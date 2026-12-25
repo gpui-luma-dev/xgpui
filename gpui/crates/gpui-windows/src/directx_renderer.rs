@@ -566,37 +566,32 @@ impl DirectXRenderer {
         background_appearance: WindowBackgroundAppearance,
     ) -> Result<()> {
         let has_effects = !scene.backdrops.is_empty() || !scene.layer_boundaries.is_empty();
-        // Wide composition has no capture pass yet: draw the content unfiltered
-        // rather than rejecting the frame, which would freeze the window.
-        let capture_effects = has_effects && self.wide_sdr.is_none();
-        if has_effects && !capture_effects {
-            static WARNED: std::sync::Once = std::sync::Once::new();
-            WARNED.call_once(|| {
-                log::warn!(
-                    "backdrop blur and layer effects are not supported in WideGamutSdr; \
-                     drawing their content without them"
-                )
-            });
-        }
-        if !capture_effects && let Some(effects) = &mut self.backdrops {
+        if !has_effects && let Some(effects) = &mut self.backdrops {
             effects.clear();
         }
 
         anyhow::ensure!(self.wide_sdr.is_some() || scene.shader_draws.iter().all(|d|
             d.program.output_encoding() == gpui::ShaderOutputEncoding::EncodedSrgb),
             "linear P3 shaders require WideGamutSdr");
-        if capture_effects
-            && let Some(program) = scene
-                .backdrops
-                .first()
-                .map(|d| &d.program)
-                .or_else(|| scene.layer_boundaries.first().map(|b| &b.capture.program))
+        if let Some(program) = scene
+            .backdrops
+            .first()
+            .map(|d| &d.program)
+            .or_else(|| scene.layer_boundaries.first().map(|b| &b.capture.program))
         {
             let devices = self.devices.as_ref().context("devices missing")?;
-            if self.backdrops.is_none() {
+            // Captures hold the composition's own format, so a color mode
+            // change rebuilds them and drops what they retained.
+            let format = if self.wide_sdr.is_some() {
+                DXGI_FORMAT_R16G16B16A16_FLOAT
+            } else {
+                RENDER_TARGET_FORMAT
+            };
+            if self.backdrops.as_ref().is_none_or(|e| e.format() != format) {
                 self.backdrops = Some(crate::custom_draw::Backdrops::new(
                     &devices.device,
                     program,
+                    format,
                 )?);
             }
             self.backdrops.as_mut().unwrap().prepare(
@@ -2817,6 +2812,19 @@ impl Dx11HeadlessRenderer {
             .as_ref()
             .map(|e| e.groups.stats)
             .unwrap_or_default()
+    }
+
+    /// Render `scene` at `extent` and read the composition before display color
+    /// management, as associated extended linear P3. Requires `WideGamutSdr`.
+    #[cfg(feature = "test-support")]
+    pub fn render_scene_to_linear_p3(
+        &mut self,
+        scene: &Scene,
+        extent: Size<DevicePixels>,
+    ) -> Result<gpui::LinearP3Image> {
+        self.0.resize(extent)?;
+        self.0
+            .render_to_linear_p3(scene, WindowBackgroundAppearance::Opaque)
     }
 
     /// Configure native wide-SDR composition for offscreen validation.

@@ -62,6 +62,17 @@ fn blend_group(source: vec4<f32>, destination: vec4<f32>, mode: u32) -> vec4<f32
  return vec4(source.rgb * (1. - destination.a) + destination.rgb * (1. - source.a)
      + source.a * destination.a * blended, source.a + destination.a * (1. - source.a));
 }
+// Linear scRGB <-> linear Display P3 (both D65), on associated RGB.
+fn scrgb_to_p3(c: vec4<f32>) -> vec4<f32> {
+ return vec4(dot(c.rgb, vec3(0.822461969, 0.177538031, 0.)),
+     dot(c.rgb, vec3(0.033194199, 0.966805801, 0.)),
+     dot(c.rgb, vec3(0.017082631, 0.072397441, 0.910519928)), c.a);
+}
+fn p3_to_scrgb(c: vec4<f32>) -> vec4<f32> {
+ return vec4(dot(c.rgb, vec3(1.224940176, -0.224940176, 0.)),
+     dot(c.rgb, vec3(-0.042056955, 1.042056955, 0.)),
+     dot(c.rgb, vec3(-0.019637555, -0.078636046, 1.098273600)), c.a);
+}
 // Area-average the source cell before horizontal filtering. For factors <=4,
 // each footprint intersects at most five texels per axis, including odd sizes.
 // Zero padding is applied in cell space, rather than repeating crop edges.
@@ -108,11 +119,15 @@ fn layer_cell(cell: vec2<i32>, output_size: vec2<i32>) -> vec4<f32> {
  // saved background and applies opacity once to the completed group.
  if p.viewport.z == 3. { return vec4(0.); }
  if p.viewport.z == 4. {
-  let destination = sample_image(original,v.uv);
+  var destination = sample_image(original,v.uv);
   // The main target was used as temporary isolation storage over the halo.
   // Restore saved destination pixels outside the final output clip.
   if any(v.screen.xy < p.clip.xy) || any(v.screen.xy >= p.clip.zw) { return destination; }
-  let captured = sample_image(image,v.uv);
+  var captured = sample_image(image,v.uv);
+  // D3D11 wide captures carry linear scRGB (viewport.w=3). Filter and blend
+  // them in linear P3 so they match Metal, then convert the result back.
+  let scrgb = p.viewport.w >= 3.;
+  if scrgb { captured = scrgb_to_p3(captured); destination = scrgb_to_p3(destination); }
   // The matrix is linear on associated RGB. Clamping to [0,alpha] is
   // equivalent to filtering/clamping straight RGB, without dividing tiny alpha.
   // Metal wide captures carry associated extended linear P3 (viewport.w=2).
@@ -131,7 +146,9 @@ fn layer_cell(cell: vec2<i32>, output_size: vec2<i32>) -> vec4<f32> {
   // Complement associated RGB around alpha to preserve transparent pixels.
   let inverted = mix(contrasted,vec3(captured.a)-contrasted,p.radii.z);
   let group = vec4(inverted,captured.a) * p.metrics.z;
-  return blend_group(group, destination, u32(p.radii.w));
+  let result = blend_group(group, destination, u32(p.radii.w));
+  if scrgb { return p3_to_scrgb(result); }
+  return result;
  }
  if p.viewport.z < 2. {
   let step = p.metrics.xy / vec2<f32>(textureDimensions(image));
