@@ -974,11 +974,6 @@ impl PlatformWindow for WindowsWindow {
             // here left callers retrying every frame without ever switching. Queue
             // the request for the next frame's `prepare_frame`; `Window::set_color_mode`
             // refreshes the window, so that frame is drawn.
-            anyhow::ensure!(
-                mode != WindowColorMode::WideGamutSdr
-                    || self.state.background_appearance.get() == WindowBackgroundAppearance::Opaque,
-                "wide SDR requires an opaque window"
-            );
             let effective = self.state.renderer.borrow().color_status().effective();
             self.state
                 .pending_color_mode
@@ -1047,37 +1042,15 @@ impl PlatformWindow for WindowsWindow {
     }
 
     fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance) {
-        if self.color_status().effective() == WindowColorMode::WideGamutSdr
-            && background_appearance != WindowBackgroundAppearance::Opaque
-        {
-            log::warn!("disable wide SDR before requesting a transparent/backdrop window");
-            return;
-        }
         self.state.background_appearance.set(background_appearance);
         let hwnd = self.0.hwnd;
         let build_number = self.0.windows_build_number;
 
-        // using Dwm APIs for Mica and MicaAlt backdrops.
-        // others follow the set_window_composition_attribute approach
-        match background_appearance {
-            WindowBackgroundAppearance::Opaque => {
-                set_window_composition_attribute(hwnd, build_number, None, 0);
-            }
-            WindowBackgroundAppearance::Transparent => {
-                set_window_composition_attribute(hwnd, build_number, None, 2);
-            }
-            WindowBackgroundAppearance::Blurred => {
-                set_window_composition_attribute(hwnd, build_number, Some((0, 0, 0, 0)), 4);
-            }
-            WindowBackgroundAppearance::MicaBackdrop => {
-                // DWMSBT_MAINWINDOW => MicaBase
-                dwm_set_window_composition_attribute(hwnd, build_number, 2);
-            }
-            WindowBackgroundAppearance::MicaAltBackdrop => {
-                // DWMSBT_TABBEDWINDOW => MicaAlt
-                dwm_set_window_composition_attribute(hwnd, build_number, 4);
-            }
-        }
+        // Set both attributes every time: an accent policy left by Transparent or
+        // Blurred hides Mica.
+        let (accent_state, backdrop_type) = backdrop_attributes(background_appearance);
+        set_window_composition_attribute(hwnd, build_number, None, accent_state);
+        dwm_set_window_composition_attribute(hwnd, build_number, backdrop_type);
     }
 
     fn minimize(&self) {
@@ -1786,6 +1759,20 @@ fn retrieve_window_placement(
     Ok(placement)
 }
 
+/// The accent state and `DWM_SYSTEMBACKDROP_TYPE` that draw `appearance`.
+fn backdrop_attributes(appearance: WindowBackgroundAppearance) -> (u32, u32) {
+    // Backdrop type 0 is DWMSBT_AUTO, what a new window has.
+    match appearance {
+        WindowBackgroundAppearance::Opaque => (0, 0),
+        WindowBackgroundAppearance::Transparent => (2, 0),
+        WindowBackgroundAppearance::Blurred => (4, 0),
+        // DWMSBT_MAINWINDOW => MicaBase
+        WindowBackgroundAppearance::MicaBackdrop => (0, 2),
+        // DWMSBT_TABBEDWINDOW => MicaAlt
+        WindowBackgroundAppearance::MicaAltBackdrop => (0, 4),
+    }
+}
+
 fn dwm_set_window_composition_attribute(hwnd: HWND, windows_build_number: u32, backdrop_type: u32) {
     // DWMWA_SYSTEMBACKDROP_TYPE is available only on version 22621 or later
     // using SetWindowCompositionAttributeType as a fallback
@@ -1908,9 +1895,20 @@ fn is_cloaked(hwnd: HWND) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::ClickState;
-    use gpui::{DevicePixels, MouseButton, point};
+    use super::{ClickState, backdrop_attributes};
+    use gpui::{DevicePixels, MouseButton, WindowBackgroundAppearance, point};
     use std::time::Duration;
+
+    #[test]
+    fn mica_clears_the_accent_and_other_backgrounds_clear_mica() {
+        use WindowBackgroundAppearance::*;
+        for appearance in [MicaBackdrop, MicaAltBackdrop] {
+            assert_eq!(backdrop_attributes(appearance).0, 0, "{appearance:?}");
+        }
+        for appearance in [Opaque, Transparent, Blurred] {
+            assert_eq!(backdrop_attributes(appearance).1, 0, "{appearance:?}");
+        }
+    }
 
     #[test]
     fn test_double_click_interval() {
@@ -1969,7 +1967,7 @@ fn apply_color_mode(
     renderer: &mut DirectXRenderer,
     mode: WindowColorMode,
 ) -> Result<WindowColorStatus> {
-    let result = renderer.set_color_mode(mode, state.background_appearance.get());
+    let result = renderer.set_color_mode(mode);
     if result.is_err() && renderer.needs_color_recovery() {
         state
             .invalidate_devices

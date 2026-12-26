@@ -24,7 +24,8 @@
 <a target="_blank" rel="noopener noreferrer" href="https://en.wikipedia.org/wiki/SRGB">sRGB ↗</a> controls in one window. Windows native labs and <code>just labs test</code> passed in owner
 testing on 2026-11-04; the earlier native paint/gamut CI baseline also passed. Physical display checks
 retain their separate scope. Linux, <a target="_blank" rel="noopener noreferrer" href="https://en.wikipedia.org/wiki/High_dynamic_range">HDR ↗</a>
-content and transparent wide windows remain deferred.</p>
+content remain deferred. Wide windows can be transparent, blurred or Mica; see
+<a href="#wide-window-backgrounds">window backgrounds</a>.</p>
 <h2 id="gpui-public-api-changes-additions-and-compatibility">GPUI public API changes: additions and compatibility</h2>
 <p>This crate requires per-window color request/status APIs and typed wide-SDR
 backend outputs. <code>PlatformWindow</code> supplies default request/report methods, so
@@ -88,8 +89,8 @@ let supported = status.supports_wide_gamut_sdr();
 let display = status.display_wide_gamut(); // Option&lt;bool&gt;: None means unknown.
 let fallback = status.fallback();
 
-// Disable before switching to a transparent top-level window:
-window.set_color_mode(WindowColorMode::Default)?;
+// Window backgrounds work in either mode, in either order:
+window.set_background_appearance(WindowBackgroundAppearance::Blurred);
 </code></pre>
 <p>Call during <code>open_window</code> construction or an event/update outside drawing.
 Unsupported requests fail with the previous configuration intact. Each window
@@ -109,10 +110,34 @@ cannot promise identical physical output everywhere.</p>
 <tr><td><code>set_color_mode(WideGamutSdr)</code></td><td>Stage compatible pipelines/layer configuration, then refresh. Size-dependent allocation remains fallible at draw/resize.</td></tr>
 <tr><td>Same mode again</td><td>Reuse compatible pipelines.</td></tr>
 <tr><td>Setter during drawing</td><td>Error before changing platform state.</td></tr>
-<tr><td>Unsupported backend or transparent window</td><td>Error; previous configuration/status stays valid.</td></tr>
+<tr><td>Unsupported backend</td><td>Error; previous configuration/status stays valid.</td></tr>
 <tr><td><code>Default</code></td><td>Restore legacy presentation; queued commands retain their resources. Subsequent wide outputs are rejected.</td></tr>
-<tr><td>Transparency requested while wide</td><td>The existing infallible background setter preserves the opaque window and logs a warning. Disable wide mode first.</td></tr>
+<tr><td>Window background changed while wide</td><td>Applies as it does in <code>Default</code>; the mode is kept.</td></tr>
 </tbody></table>
+<h2 id="wide-window-backgrounds">Window backgrounds in wide mode</h2>
+<p>Every <code>WindowBackgroundAppearance</code> the platform draws in <code>Default</code>
+also works in <code>WideGamutSdr</code>, including <code>WindowOptions::window_background</code>
+at creation, with or without <code>use_display_p3</code> on macOS. Mica and Mica Alt
+are Windows backdrops and keep their existing OS version requirements.</p>
+<ul>
+<li>The composition and the presented FP16 buffer use associated (premultiplied)
+alpha in linear light. Unpainted pixels of a non-opaque window have zero alpha.</li>
+<li>Translucent content is composited with what is behind the window by the OS,
+on that associated linear output. It is not promised to match the <code>Default</code>
+mode blend of the same colors.</li>
+<li>Windows shows the desktop through the DirectComposition swap chain only. With
+DirectComposition disabled, the HWND swap chain ignores alpha, as in <code>Default</code>.</li>
+<li>SDR-white scaling on Windows multiplies color and leaves alpha unchanged.</li>
+<li>Native views still require <code>Default</code>.</li>
+</ul>
+<p><strong>Compatibility.</strong> No signatures or serialized types change.
+<code>set_color_mode(WideGamutSdr)</code> no longer returns an error for a non-opaque
+window, and <code>set_background_appearance</code> is no longer ignored while wide. That
+includes the initial background: a macOS window that asks for both <code>use_display_p3</code>
+and a non-opaque <code>window_background</code> was opaque before and is now non-opaque. Code
+that relied on the refusal to keep a window opaque must request
+<code>WindowBackgroundAppearance::Opaque</code> itself. This is backend behavior, so an
+extension could not provide it.</p>
 <h2 id="metal-backend-contract">Metal backend contract</h2>
 <p><code>WideColor</code> implements the existing <code>CustomContent</code> protocol. Its Metal adapter
 uses the typed constructor below; custom producers can use the same contract.</p>
@@ -281,8 +306,8 @@ capture     explicit clipped sRGB preview; not a wide-gamut export
 pixel diagnostics remain in backend tests; no generic headless trait or image
 API expansion. Backend tests cover queued scratch reuse, P3 preservation, low-alpha
 edges, masks/order/resize, rejection before submission, mode switches, legacy
-outputs and queue-scoped pending/submitted reuse. Native tests create separate
-native platform windows and verify independent requests and transparency rejection. Compile
+outputs, transparent-window alpha and queue-scoped pending/submitted reuse. Native
+tests create separate native platform windows and verify independent requests. Compile
 checks preserve complete window-option literals and unchanged platform defaults.</p>
 <h2 id="limits-and-acceptance">Limits and acceptance</h2>
 <ul>
@@ -306,9 +331,6 @@ window.set_color_mode(WindowColorMode::WideGamutSdr)?;
 let status = window.color_status(); // cached; does not query DXGI
 let patch = Arc::new(WideColor::linear_p3([1.0, 0.0, 0.0, 0.5])?);
 painted().bg_paint(patch).child(div().child("Native sRGB controls"));
-
-// Disable before requesting transparency, blur or a Mica backdrop:
-window.set_color_mode(WindowColorMode::Default)?;
 </code></pre>
 <pre><code class="language-text">real Scene::batches(), including each custom draw within a batch:
   native UI + BGRA8/sRGB custom paints → transparent BGRA8 scratch
@@ -341,7 +363,7 @@ B = -0.01963755 * r - 0.07863605 * g + 1.09827360 * b
 <tr><td>Rollback also fails</td><td>Preserve prior intent/status, pause drawing and request existing GPU recovery</td></tr>
 <tr><td>Resize</td><td>Preserve active format; reacquire views and reapply scRGB tag</td></tr>
 <tr><td>Device replacement</td><td>Drop device-bound outputs/pipelines, restore requested mode and pending size, force scene/atlas rebuild</td></tr>
-<tr><td>Transparent/backdrop window</td><td>Reject enabling; while wide, preserve opaque appearance and log a warning</td></tr>
+<tr><td>Transparent/backdrop window</td><td>Supported; the composition swap chain stays premultiplied-alpha across format changes</td></tr>
 <tr><td>Profile/monitor/white changes</td><td>Dirty on move/size/DPI/display/settings messages; resample at frame boundaries, with a one-second fallback on requested frames</td></tr>
 <tr><td>Missing HDR white evidence</td><td>Defer presentation until a valid snapshot is available; no guessed brightness</td></tr>
 </tbody></table>
