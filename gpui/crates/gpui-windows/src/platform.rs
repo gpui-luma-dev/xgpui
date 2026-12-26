@@ -196,11 +196,25 @@ impl Drop for PowerRequest {
     }
 }
 
+/// WinRT factories are cached for the life of the process, but dropping the
+/// last platform can shut COM down and unload them. Holding the multithreaded
+/// apartment open keeps them valid (#654).
+fn keep_com_loaded() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: the usage is never released, so the cookie isn't kept.
+        unsafe { CoIncrementMTAUsage() }
+            .context("unable to keep COM loaded")
+            .log_err();
+    });
+}
+
 impl WindowsPlatform {
     pub fn new(headless: bool) -> Result<Self> {
         unsafe {
             OleInitialize(None).context("unable to initialize Windows OLE")?;
         }
+        keep_com_loaded();
         // A platform that can become windowed needs the real text system from the start: the app
         // keeps the one it's created with.
         let text_system: Arc<dyn PlatformTextSystem> = if !headless {
@@ -2111,7 +2125,23 @@ mod tests {
     };
     use windows::core::{PCWSTR, PWSTR};
 
-    use super::{encode_restart_arguments, username_and_password};
+    use super::{WindowsPlatform, encode_restart_arguments, username_and_password};
+
+    /// The platform holds and reads WinRT objects, which have to survive it
+    /// shutting OLE down (#654).
+    #[test]
+    fn the_platform_can_be_dropped_and_created_again() {
+        // On a new thread, so the platform owns the thread's COM apartment.
+        std::thread::spawn(|| {
+            for _ in 0..3 {
+                let platform = WindowsPlatform::new(true).expect("headless platform");
+                assert!(platform._text_scale_watcher.is_some());
+                drop(platform);
+            }
+        })
+        .join()
+        .expect("platform teardown");
+    }
 
     #[test]
     fn test_read_credential_with_username() {

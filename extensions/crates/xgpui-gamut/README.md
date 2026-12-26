@@ -32,7 +32,7 @@ painted()
     .child("Normal sRGB controls")
 ```
 
-Add `xgpui-shader = "0.9.0"` for that container example. The default producer can
+Add `xgpui-shader = "0.10.1"` for that container example. The default producer can
 also be used without the shader extension. Inspect the window's reported color
 status; requesting wide output is not proof that the display is presenting it.
 
