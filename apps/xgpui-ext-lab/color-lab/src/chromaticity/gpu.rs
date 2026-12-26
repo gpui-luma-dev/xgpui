@@ -188,3 +188,113 @@ mod tests {
         assert!(verify(&frame, b, [-0.125, 1.25, 0., 1.], false, false).is_err());
     }
 }
+
+/// The app's sample painted on D3D11 WARP and read back through `verify`, so the
+/// tolerances are exercised against the real scRGB round trip.
+#[cfg(all(test, target_os = "windows"))]
+mod composition_tests {
+    use super::super::{Lab, SPACES};
+    use super::verify;
+    use crate::effects_test::tests::wide_context;
+    use anyhow::{Context as _, Result};
+    use gpui::{prelude::*, *};
+    use std::time::{Duration, Instant};
+
+    struct Sample(Lab);
+
+    impl Render for Sample {
+        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(620.)).child(self.0.patch(
+                self.0.images.first().cloned(),
+                true,
+                window.scale_factor(),
+            ))
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn native_sample_passes_the_gpu_check() -> Result<()> {
+        let (mut cx, frame) = wide_context();
+        let window = cx.open_window(size(px(620.), px(400.)), |_, cx| {
+            cx.new(|_| {
+                let mut lab = Lab::initial();
+                lab.wide = true;
+                Sample(lab)
+            })
+        })?;
+        cx.simulate_window_scale_factor_change(window.into(), 1.);
+        let colors: [[f32; 3]; 6] = [
+            [1., 0., 0.],
+            [0., 1., 0.],
+            [0., 0., 1.],
+            [1., 1., 1.],
+            [0.5, 0.18, 0.001],
+            [0.0001, 0.001, 0.],
+        ];
+        let mut checked = 0;
+        for source in 0..SPACES.len() {
+            for rec in [false, true] {
+                for rgb in colors {
+                    for alpha in [0.5, 1.] {
+                        let case = format!("source {source} rec {rec} {rgb:?} alpha {alpha}");
+                        window.update(&mut cx, |view, _, _| {
+                            let lab = &mut view.0;
+                            (lab.source, lab.rec, lab.rgb, lab.alpha) = (source, rec, rgb, alpha);
+                            lab.reload();
+                            assert!(lab.error.is_none(), "{:?}", lab.error);
+                        })?;
+                        let deadline = Instant::now() + Duration::from_secs(20);
+                        let image = loop {
+                            if let Some(image) =
+                                window.update(&mut cx, |view, _, _| view.0.jobs[0].try_take())?
+                            {
+                                break image;
+                            }
+                            anyhow::ensure!(Instant::now() < deadline, "preparation timed out");
+                            std::thread::sleep(Duration::from_millis(1));
+                        };
+                        window.update(&mut cx, |view, _, _| view.0.images = vec![image.clone()])?;
+                        for effects in [false, true] {
+                            window.update(&mut cx, |view, _, cx| {
+                                view.0.effects = effects;
+                                cx.notify();
+                            })?;
+                            // The first capture can upload; the second shows the image.
+                            loop {
+                                cx.update_window(window.into(), |_, window, cx| {
+                                    window.draw(cx).clear(cx)
+                                })?;
+                                cx.capture_screenshot(window.into())?;
+                                if image.upload_status() == xgpui_media::UploadStatus::Ready {
+                                    break;
+                                }
+                                anyhow::ensure!(Instant::now() < deadline, "upload timed out");
+                                std::thread::sleep(Duration::from_millis(1));
+                            }
+                            cx.update_window(window.into(), |_, window, cx| {
+                                window.draw(cx).clear(cx)
+                            })?;
+                            cx.capture_screenshot(window.into())?;
+                            let (bounds, stored) = window.update(&mut cx, |view, _, _| {
+                                let lab = &view.0;
+                                let stored = lab.inspection.as_ref().map(|i| i.stored);
+                                (*lab.gpu_bounds.lock().unwrap(), stored)
+                            })?;
+                            verify(
+                                &frame.borrow_mut().take().context("no frame")?,
+                                bounds.context("sample has not painted")?,
+                                stored.context("no inspection")?,
+                                rec,
+                                effects,
+                            )
+                            .with_context(|| format!("{case} effects {effects}"))?;
+                            checked += 1;
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("chromaticity GPU check passed {checked} cases");
+        Ok(())
+    }
+}

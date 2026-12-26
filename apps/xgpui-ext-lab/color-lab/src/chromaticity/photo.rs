@@ -127,7 +127,7 @@ impl Photo {
         let result = (|| -> anyhow::Result<String> {
             anyhow::ensure!(
                 window.color_status().effective() == WindowColorMode::WideGamutSdr,
-                "Select Window output: Extended for Metal FP16 readback"
+                "Select Window output: Extended for the FP16 readback"
             );
             anyhow::ensure!(
                 self.images
@@ -141,8 +141,14 @@ impl Photo {
             let read = |index: usize| -> anyhow::Result<[f64; 4]> {
                 let b = bounds[index]
                     .ok_or_else(|| anyhow::anyhow!("Comparison panel has not painted"))?;
-                let x = (b.origin.x.0 + b.size.width.0 * 0.86).floor() as usize;
-                let y = (b.origin.y.0 + b.size.height.0 * 0.55).floor() as usize;
+                let x = (b.origin.x.0 + b.size.width.0 * 0.86).floor();
+                let y = (b.origin.y.0 + b.size.height.0 * 0.55).floor();
+                // Negative positions are panels scrolled above the window.
+                anyhow::ensure!(
+                    x >= 0. && y >= 0.,
+                    "Show both comparison panels before checking"
+                );
+                let (x, y) = (x as usize, y as usize);
                 anyhow::ensure!(
                     x < frame.size.width.0 as usize && y < frame.size.height.0 as usize,
                     "Show both comparison panels before checking"
@@ -155,7 +161,7 @@ impl Photo {
                 .map(|i| (preview[i] - native[i]).abs())
                 .fold(0., f64::max);
             Ok(format!(
-                "Displayed Metal FP16 at the orange umbrella: sRGB {:.5?}; native {:.5?}; max channel difference {delta:.5}. These are composition values before OS display mapping, not monitor measurements.",
+                "Displayed FP16 at the orange umbrella: sRGB {:.5?}; native {:.5?}; max channel difference {delta:.5}. These are composition values before OS display mapping, not monitor measurements.",
                 preview, native
             ))
         })();
@@ -240,11 +246,25 @@ impl Lab {
                                             this.photo_selection = selection;
                                             cx.notify();
                                         }))
-                                        .child(photo.picture(selection, self.wide, false)),
+                                        // The readback samples these thumbnails.
+                                        .child(photo.picture(selection, self.wide, true)),
                                 )
                                 .child(self.button(labels[selection].into(), 24 + selection, cx))
                         })),
                 )
+                .child(
+                    self.button(
+                        if cfg!(any(target_os = "macos", target_os = "windows")) {
+                            "Check displayed comparison (FP16)"
+                        } else {
+                            "Displayed comparison (macOS, Windows only)"
+                        }
+                        .into(),
+                        28,
+                        cx,
+                    ),
+                )
+                .child(photo.report.clone())
                 .child(
                     div()
                         .w_full()
@@ -266,9 +286,9 @@ mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
     use std::prelude::v1::test;
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     #[test]
-    fn photo_native_and_preview_produce_different_metal_composition_pixels() -> anyhow::Result<()> {
+    fn photo_native_and_preview_produce_different_composition_pixels() -> anyhow::Result<()> {
         use std::time::{Duration, Instant};
         let source_pixels: Vec<_> = BUFFERS[..2]
             .iter()
@@ -329,7 +349,7 @@ mod tests {
             });
         }
         scene.finish();
-        let mut renderer = gpui_apple::metal_renderer::MetalHeadlessRenderer::new()?;
+        let mut renderer = crate::chromaticity::HeadlessRenderer::new()?;
         renderer.set_color_mode(WindowColorMode::WideGamutSdr)?;
         let frame = loop {
             let frame = renderer.render_scene_to_linear_p3(
@@ -366,14 +386,28 @@ mod tests {
         let delta = (0..3)
             .map(|i| (native[i] - preview[i]).abs())
             .fold(0., f64::max);
-        eprintln!(
-            "Photo Metal FP16: preview {preview:?}; native {native:?}; max channel delta {delta}"
-        );
+        eprintln!("Photo FP16: preview {preview:?}; native {native:?}; max channel delta {delta}");
         anyhow::ensure!(
             delta > 0.02,
             "photo paint paths collapsed: {preview:?} / {native:?}"
         );
         Ok(())
+    }
+    #[gpui::test]
+    fn drawing_the_view_records_the_panels_the_readback_samples(cx: &mut gpui::TestAppContext) {
+        let window = cx.add_window(|_, _| {
+            let mut lab = Lab::initial();
+            lab.set_photo();
+            lab
+        });
+        let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+        visual.update(|window, app| window.draw(app).clear(app));
+        let bounds = window
+            .read_with(&visual, |lab, _| {
+                *lab.photo.as_ref().unwrap().bounds.lock().unwrap()
+            })
+            .unwrap();
+        assert!(bounds[0].is_some() && bounds[1].is_some(), "{bounds:?}");
     }
     #[test]
     fn all_three_reference_images_finish_preparation() -> anyhow::Result<()> {

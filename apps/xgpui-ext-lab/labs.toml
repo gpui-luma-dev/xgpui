@@ -336,7 +336,7 @@ cargo = ["test", "--bin", "color-lab"]
 
 [[lab.task]]
 name = "flowers-test"
-about = "Flowers ProPhoto assets, profile, gamut analysis, storage and Metal composition checks"
+about = "Flowers ProPhoto assets, profile, gamut analysis, storage and composition checks"
 cargo = ["test", "--bin", "color-lab", "chromaticity::flowers", "--", "--nocapture"]
 
 [[lab]]
