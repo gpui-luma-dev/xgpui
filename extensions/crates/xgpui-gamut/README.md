@@ -51,7 +51,8 @@ are not automatically valid upload parameters.
 
 The native integration targets macOS Metal and Windows D3D11. Windows native
 execution and physical-display validation remain separate from cross-compilation.
-Linux wide presentation, HDR content and transparent wide windows are deferred.
+Wide windows can be transparent, blurred or, on Windows, Mica. Linux wide
+presentation and HDR content are deferred.
 This API does not reinterpret existing shaders or sRGB paints as Display P3.
 
 ## Guides and examples

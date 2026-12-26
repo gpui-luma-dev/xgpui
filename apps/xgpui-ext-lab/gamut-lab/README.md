@@ -18,6 +18,13 @@ Both paths use the same overlays, opacity, backdrop, ordering and presentation
 controls. `--sdr` selects the existing solid sRGB baseline. Headless capture works
 with either flag; it reports encode + readback time, not isolated GPU timing.
 
+## Window backgrounds
+
+`just gamut backgrounds` starts wide output in a transparent window. The
+`Background` button cycles Opaque, Transparent, Blurred and, on Windows, Mica
+and Mica Alt. Unpainted areas show the desktop or backdrop, and the blue square
+is a half-alpha P3 surface.
+
 ## Native color comparison
 
 On macOS (Metal) or Windows (D3D11), run:

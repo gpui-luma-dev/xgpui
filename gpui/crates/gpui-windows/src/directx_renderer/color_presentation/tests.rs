@@ -64,10 +64,7 @@ fn monitor_overlap_uses_largest_area_without_integer_overflow() {
 #[::core::prelude::v1::test]
 fn uncertain_display_white_defers_wide_presentation_without_changing_intent() -> Result<()> {
     let mut renderer = Dx11HeadlessRenderer::new()?;
-    renderer.0.set_color_mode(
-        WindowColorMode::WideGamutSdr,
-        WindowBackgroundAppearance::Opaque,
-    )?;
+    renderer.0.set_color_mode(WindowColorMode::WideGamutSdr)?;
     renderer.0.color_display.valid = false;
     let error = renderer
         .0
@@ -78,9 +75,7 @@ fn uncertain_display_white_defers_wide_presentation_without_changing_intent() ->
         renderer.0.color_status().requested(),
         WindowColorMode::WideGamutSdr
     );
-    renderer
-        .0
-        .set_color_mode(WindowColorMode::Default, WindowBackgroundAppearance::Opaque)?;
+    renderer.0.set_color_mode(WindowColorMode::Default)?;
     assert!(renderer.0.ensure_color_ready().is_ok());
     Ok(())
 }
@@ -146,6 +141,19 @@ fn warp_devices() -> Result<DirectXDevices> {
         device_context: devices.device_context.clone(),
     })
 }
+fn chain_alpha(renderer: &DirectXRenderer) -> Result<DXGI_ALPHA_MODE> {
+    Ok(unsafe {
+        renderer
+            .resources
+            .as_ref()
+            .unwrap()
+            .swap_chain
+            .as_ref()
+            .unwrap()
+            .GetDesc1()?
+    }
+    .AlphaMode)
+}
 fn chain_format(renderer: &DirectXRenderer) -> Result<DXGI_FORMAT> {
     Ok(unsafe {
         renderer
@@ -170,31 +178,27 @@ fn native_swap_chains_toggle_resize_isolate_and_restore_after_device_replacement
         let mut first = DirectXRenderer::new(a.0, &devices, disable_composition)?;
         let second = DirectXRenderer::new(b.0, &devices, disable_composition)?;
         first.resize(size(DevicePixels(32), DevicePixels(24)))?;
-        first.set_color_mode(
-            WindowColorMode::WideGamutSdr,
-            WindowBackgroundAppearance::Opaque,
-        )?;
+        first.set_color_mode(WindowColorMode::WideGamutSdr)?;
         assert_eq!(chain_format(&first)?, DXGI_FORMAT_R16G16B16A16_FLOAT);
         assert_eq!(chain_format(&second)?, DXGI_FORMAT_B8G8R8A8_UNORM);
         assert_eq!(second.color_status().effective(), WindowColorMode::Default);
         let pipeline = first.wide_sdr.as_ref().unwrap().fragment_identity();
-        first.set_color_mode(
-            WindowColorMode::WideGamutSdr,
-            WindowBackgroundAppearance::Opaque,
-        )?;
+        first.set_color_mode(WindowColorMode::WideGamutSdr)?;
         assert_eq!(
             first.wide_sdr.as_ref().unwrap().fragment_identity(),
             pipeline
         );
-        assert!(
-            first
-                .set_color_mode(
-                    WindowColorMode::WideGamutSdr,
-                    WindowBackgroundAppearance::Transparent
-                )
-                .is_err()
-        );
         first.draw(&Scene::default(), WindowBackgroundAppearance::Opaque)?;
+        first.draw(&Scene::default(), WindowBackgroundAppearance::Transparent)?;
+        // Only the composition chain can show the desktop through the window.
+        assert_eq!(
+            chain_alpha(&first)?,
+            if disable_composition {
+                DXGI_ALPHA_MODE_IGNORE
+            } else {
+                DXGI_ALPHA_MODE_PREMULTIPLIED
+            }
+        );
         first.resize(size(DevicePixels(64), DevicePixels(48)))?;
         assert_eq!(chain_format(&first)?, DXGI_FORMAT_R16G16B16A16_FLOAT);
         first.draw(&Scene::default(), WindowBackgroundAppearance::Opaque)?;
@@ -207,7 +211,7 @@ fn native_swap_chains_toggle_resize_isolate_and_restore_after_device_replacement
         );
         assert_eq!(chain_format(&first)?, DXGI_FORMAT_R16G16B16A16_FLOAT);
         first.draw(&Scene::default(), WindowBackgroundAppearance::Opaque)?;
-        first.set_color_mode(WindowColorMode::Default, WindowBackgroundAppearance::Opaque)?;
+        first.set_color_mode(WindowColorMode::Default)?;
         assert_eq!(chain_format(&first)?, DXGI_FORMAT_B8G8R8A8_UNORM);
         first.draw(&Scene::default(), WindowBackgroundAppearance::Opaque)?;
     }
@@ -224,10 +228,7 @@ fn native_retained_back_buffer_rejects_transition_then_recovery_restores_renderi
         let retained = renderer.resources.as_ref().unwrap().render_target.clone();
         assert!(
             renderer
-                .set_color_mode(
-                    WindowColorMode::WideGamutSdr,
-                    WindowBackgroundAppearance::Opaque
-                )
+                .set_color_mode(WindowColorMode::WideGamutSdr)
                 .is_err()
         );
         assert_eq!(
@@ -238,10 +239,7 @@ fn native_retained_back_buffer_rejects_transition_then_recovery_restores_renderi
         drop(retained);
         renderer.handle_device_lost(&warp_devices()?)?;
         renderer.mark_drawable();
-        renderer.set_color_mode(
-            WindowColorMode::WideGamutSdr,
-            WindowBackgroundAppearance::Opaque,
-        )?;
+        renderer.set_color_mode(WindowColorMode::WideGamutSdr)?;
         renderer.draw(&Scene::default(), WindowBackgroundAppearance::Opaque)?;
     }
     Ok(())

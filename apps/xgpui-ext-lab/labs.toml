@@ -252,6 +252,7 @@ views = [
   { name = "sdr", title = "Standard SDR baseline", args = ["--sdr"] },
   { name = "instanced", title = "Instanced gamut fills", args = ["--instanced"] },
   { name = "instanced-gradient", title = "Instanced gamut gradients", args = ["--instanced", "--gradient"] },
+  { name = "backgrounds", title = "Transparent, blurred and Mica windows in wide mode (macOS, Windows)", args = ["--backgrounds"] },
 ]
 
 [[lab.task]]

@@ -23,6 +23,9 @@ struct Options {
     /// Use two-stop OkLab gradients on the instanced path.
     #[arg(long, requires = "instanced")]
     gradient: bool,
+    /// Start in a transparent window and cycle the platform's window backgrounds.
+    #[arg(long, conflicts_with = "headless")]
+    backgrounds: bool,
     /// Run the unchanged native sRGB renderer and sRGB paint producers.
     #[arg(long)]
     sdr: bool,
@@ -44,6 +47,19 @@ struct Lab {
     reverse: bool,
     painter: Option<WidePainter>,
     gradient: bool,
+    /// The window background being shown, in the `--backgrounds` view only.
+    background: Option<WindowBackgroundAppearance>,
+}
+/// The next background this platform can draw.
+fn next_background(background: WindowBackgroundAppearance) -> WindowBackgroundAppearance {
+    use WindowBackgroundAppearance::*;
+    match background {
+        Opaque => Transparent,
+        Transparent => Blurred,
+        Blurred if cfg!(target_os = "windows") => MicaBackdrop,
+        MicaBackdrop => MicaAltBackdrop,
+        _ => Opaque,
+    }
 }
 impl Lab {
     fn source(&self, color: [f64; 4]) -> Arc<dyn CustomContent> {
@@ -154,12 +170,18 @@ impl Render for Lab {
         } else {
             "sRGB baseline"
         };
+        // Any other background shows through wherever nothing is painted.
+        let solid = self
+            .background
+            .is_none_or(|background| background == WindowBackgroundAppearance::Opaque);
         let mut canvas = div()
             .relative()
             .w(px(960.))
             .h(px(640.))
             .overflow_hidden()
-            .bg(rgb(if self.dark { 0x101010 } else { 0xf0f0f0 }));
+            .when(solid, |canvas| {
+                canvas.bg(rgb(if self.dark { 0x101010 } else { 0xf0f0f0 }))
+            });
         let red = self.surface(70., 70., 560., 400., [1., 0., 0., 1.]);
         let green = self.surface(390., 260., 470., 300., [0., 1., 0., 1.]);
         let mid = div()
@@ -186,6 +208,9 @@ impl Render for Lab {
             self.surface(390., 260., 470., 300., [0., 1., 0., 1.])
         };
         canvas = canvas.child(second);
+        if self.background.is_some() {
+            canvas = canvas.child(self.surface(680., 40., 240., 180., [0., 0., 1., 0.5]));
+        }
         if self.overlay {
             canvas = canvas.child(
                 div()
@@ -253,18 +278,42 @@ impl Render for Lab {
                 "Reverse surfaces".into(),
                 |s| s.reverse = !s.reverse,
                 cx,
-            ));
-        div().size_full().flex().flex_col().gap_4().p_6()
-            .bg(rgb(0x202025)).text_color(white())
+            ))
+            .children(self.background.map(|background| {
+                div()
+                    .id("window-background")
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .bg(rgb(0x374151))
+                    .hover(|s| s.bg(rgb(0x4b5563)))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let next = next_background(this.background.unwrap_or_default());
+                        this.background = Some(next);
+                        window.set_background_appearance(next);
+                        cx.notify();
+                    }))
+                    .child(format!("Background: {background:?}"))
+            }));
+        // Keeps the text and controls legible over whatever is behind the window.
+        let header = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .when(!solid, |header| header.p_3().rounded_lg().bg(rgba(0x202025e0)))
             .child(div().text_xl().child(if self.wide { "Gamut Lab — wide SDR composition" } else { "Gamut Lab — standard SDR baseline" }))
             .child(div().child(mode))
             .child(div().text_sm().child(format!("Requested: {:?} · Effective: {:?} · Display wide gamut: {:?}", status.requested(), status.effective(), status.display_wide_gamut())))
             .when(!self.wide, |body| body.child(div().text_color(rgb(0xfbbf24)).child(
                 self.notice.clone().unwrap_or_else(|| "Standard SDR output is active. These are sRGB baseline colors, not native P3 output.".into())
             )))
-            .child(controls)
+            .child(controls);
+        div().size_full().flex().flex_col().gap_4().p_6()
+            .when(solid, |body| body.bg(rgb(0x202025)))
+            .text_color(white())
+            .child(header)
             .child(canvas)
-            .child(div().text_sm().child("Controls remain sRGB. Overlays use linear composition at surface boundaries. HDR is off."))
+            .when(solid, |body| body.child(div().text_sm().child("Controls remain sRGB. Overlays use linear composition at surface boundaries. HDR is off.")))
     }
 }
 fn main() -> Result<()> {
@@ -278,12 +327,16 @@ fn main() -> Result<()> {
     let headless = options.headless;
     gpui_platform::application().run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(1100.), px(920.)), cx);
+        let background = options
+            .backgrounds
+            .then_some(WindowBackgroundAppearance::Transparent);
         let window = cx
             .open_lab_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     show: !options.headless,
                     focus: !options.headless,
+                    window_background: background.unwrap_or_default(),
                     ..Default::default()
                 },
                 |window, cx| {
@@ -316,6 +369,7 @@ fn main() -> Result<()> {
                         reverse: false,
                         painter,
                         gradient: options.gradient,
+                        background,
                     })
                 },
             )

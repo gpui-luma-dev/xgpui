@@ -3061,8 +3061,7 @@ pub struct WindowOptions {
 
     /// Request wide-gamut SDR presentation on macOS using the Display P3
     /// compositor. Existing UI colors retain their sRGB interpretation.
-    /// Unsupported requests (including transparent windows) keep the default
-    /// presentation mode; inspect [`Window::color_status`] after creation.
+    /// Unsupported requests keep the default presentation mode; inspect [`Window::color_status`] after creation.
     pub use_display_p3: bool,
 }
 
