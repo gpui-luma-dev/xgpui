@@ -674,12 +674,12 @@ impl Flowers {
     fn check(&mut self, window: &mut Window) {
         let result = (|| -> anyhow::Result<String> {
             anyhow::ensure!(
-                cfg!(target_os = "macos"),
-                "available on macOS (Metal) only; this host cannot read back the extended frame"
+                cfg!(any(target_os = "macos", target_os = "windows")),
+                "available on macOS and Windows only; this host cannot read back the extended frame"
             );
             anyhow::ensure!(
                 window.color_status().effective() == WindowColorMode::WideGamutSdr && !self.preview,
-                "Select Window output: Extended and ProPhoto image: extended for the Metal FP16 readback"
+                "Select Window output: Extended and ProPhoto image: extended for the FP16 readback"
             );
             anyhow::ensure!(self.view == View::Wipe, "Use the wipe view");
             anyhow::ensure!(
@@ -726,7 +726,7 @@ impl Flowers {
                 .map(|i| (actual[i] - expected[i]).abs())
                 .fold(0., f64::max);
             Ok(format!(
-                "Metal FP16 at ({x}, {y}): {:.5?}; CPU stored→linear P3 {:.5?}; max difference {delta:.5} ({}). Composition values before OS display mapping, not monitor measurements.",
+                "FP16 readback at ({x}, {y}): {:.5?}; CPU stored→linear P3 {:.5?}; max difference {delta:.5} ({}). Composition values before OS display mapping, not monitor measurements.",
                 &actual[..3],
                 expected,
                 if delta <= 2e-3 {
@@ -876,7 +876,7 @@ impl Lab {
                 .child(self.flowers_button(format!("Zoom: {}×", ZOOM[f.zoom]), "flowers-zoom", cx, |f, _| f.zoom = (f.zoom + 1) % ZOOM.len()))
                 .child(self.flowers_button(format!("Wipe: {:.0}%", f.wipe * 100.), "flowers-wipe", cx, |f, _| f.wipe = if f.wipe >= 1. { 0. } else { f.wipe + 0.25 }))
                 .child(self.flowers_button(format!("Patch blur (sRGB preview): {}", if f.blur { "2 px" } else { "off" }), "flowers-blur", cx, |f, _| f.blur = !f.blur))
-                .child(self.flowers_button(if cfg!(target_os = "macos") { "Check composition readback (Metal FP16)" } else { "Composition readback (macOS only)" }.into(), "flowers-check", cx, |f, window| f.check(window))))
+                .child(self.flowers_button(if cfg!(any(target_os = "macos", target_os = "windows")) { "Check composition readback (FP16)" } else { "Composition readback (macOS, Windows only)" }.into(), "flowers-check", cx, |f, window| f.check(window))))
             .child(format!("Source: ProPhoto RGB / ROMM RGB, named xgpui interpretation of raw 8-bit JPEG channels • Storage: {storage} • Mapping: {mapping} • Window mode: requested {:?}, effective {:?}, OS display evidence {:?}", status.requested(), status.effective(), status.display_wide_gamut()))
             .child(f.status.clone());
         if let Some(a) = &f.analysis {
@@ -1186,11 +1186,11 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     #[test]
-    fn prophoto_native_composition_matches_cpu_storage_on_metal() -> anyhow::Result<()> {
+    fn prophoto_native_composition_matches_cpu_storage() -> anyhow::Result<()> {
         // Saturated ProPhoto colors through each storage/mapping, composed by the
-        // native Metal wide-SDR path, against the CPU stored value as linear P3.
+        // native wide-SDR path, against the CPU stored value as linear P3.
         let colors = [
             [0.95, 0.25, 0.2, 1.],
             [0.2, 0.8, 0.2, 1.],
@@ -1243,7 +1243,21 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(2));
             }
         }
+        let width = images.len() as i32 * 16;
         let mut scene = gpui::Scene::default();
+        // Backends clear an empty frame differently, so paint the black backdrop.
+        let frame_bounds = Bounds::new(
+            point(ScaledPixels(0.), ScaledPixels(0.)),
+            size(ScaledPixels(width as f32), ScaledPixels(16.)),
+        );
+        scene.insert_primitive(gpui::Quad {
+            bounds: frame_bounds,
+            content_mask: gpui::ContentMask {
+                bounds: frame_bounds,
+            },
+            background: gpui::black().into(),
+            ..Default::default()
+        });
         for (i, image) in images.iter().enumerate() {
             let bounds = Bounds::new(
                 point(ScaledPixels(i as f32 * 16.), ScaledPixels(0.)),
@@ -1260,8 +1274,7 @@ mod tests {
             });
         }
         scene.finish();
-        let width = images.len() as i32 * 16;
-        let mut renderer = gpui_apple::metal_renderer::MetalHeadlessRenderer::new()?;
+        let mut renderer = crate::chromaticity::HeadlessRenderer::new()?;
         renderer.set_color_mode(WindowColorMode::WideGamutSdr)?;
         loop {
             renderer.render_scene_to_linear_p3(
@@ -1283,7 +1296,7 @@ mod tests {
         )?;
         let mut worst = 0_f64;
         for (i, (_, p3, _)) in cases.iter().enumerate() {
-            // Opaque black frame: composed RGB equals the associated stored value,
+            // Opaque black backdrop: composed RGB equals the associated stored value,
             // so fractional alpha is checked through its RGB contribution.
             let actual = frame.pixels[8 * width as usize + i * 16 + 8].map(half);
             for c in 0..3 {
@@ -1293,7 +1306,7 @@ mod tests {
             }
         }
         eprintln!(
-            "ProPhoto Metal composition: {} cases, worst channel delta {worst:e}",
+            "ProPhoto composition: {} cases, worst channel delta {worst:e}",
             cases.len()
         );
         Ok(())
