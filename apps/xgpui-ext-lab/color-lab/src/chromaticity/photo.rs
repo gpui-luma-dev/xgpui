@@ -127,7 +127,7 @@ impl Photo {
         let result = (|| -> anyhow::Result<String> {
             anyhow::ensure!(
                 window.color_status().effective() == WindowColorMode::WideGamutSdr,
-                "Select Window output: Extended for Metal FP16 readback"
+                "Select Window output: Extended for the FP16 readback"
             );
             anyhow::ensure!(
                 self.images
@@ -155,7 +155,7 @@ impl Photo {
                 .map(|i| (preview[i] - native[i]).abs())
                 .fold(0., f64::max);
             Ok(format!(
-                "Displayed Metal FP16 at the orange umbrella: sRGB {:.5?}; native {:.5?}; max channel difference {delta:.5}. These are composition values before OS display mapping, not monitor measurements.",
+                "Displayed FP16 at the orange umbrella: sRGB {:.5?}; native {:.5?}; max channel difference {delta:.5}. These are composition values before OS display mapping, not monitor measurements.",
                 preview, native
             ))
         })();
@@ -266,9 +266,9 @@ mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
     use std::prelude::v1::test;
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     #[test]
-    fn photo_native_and_preview_produce_different_metal_composition_pixels() -> anyhow::Result<()> {
+    fn photo_native_and_preview_produce_different_composition_pixels() -> anyhow::Result<()> {
         use std::time::{Duration, Instant};
         let source_pixels: Vec<_> = BUFFERS[..2]
             .iter()
@@ -329,7 +329,7 @@ mod tests {
             });
         }
         scene.finish();
-        let mut renderer = gpui_apple::metal_renderer::MetalHeadlessRenderer::new()?;
+        let mut renderer = crate::chromaticity::HeadlessRenderer::new()?;
         renderer.set_color_mode(WindowColorMode::WideGamutSdr)?;
         let frame = loop {
             let frame = renderer.render_scene_to_linear_p3(
@@ -366,9 +366,7 @@ mod tests {
         let delta = (0..3)
             .map(|i| (native[i] - preview[i]).abs())
             .fold(0., f64::max);
-        eprintln!(
-            "Photo Metal FP16: preview {preview:?}; native {native:?}; max channel delta {delta}"
-        );
+        eprintln!("Photo FP16: preview {preview:?}; native {native:?}; max channel delta {delta}");
         anyhow::ensure!(
             delta > 0.02,
             "photo paint paths collapsed: {preview:?} / {native:?}"

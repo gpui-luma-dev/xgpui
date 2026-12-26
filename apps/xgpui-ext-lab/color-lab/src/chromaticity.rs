@@ -13,6 +13,12 @@ use xgpui_media::{
     pipeline::{self, AlphaMode, ImageColor, ImagePrimaries, TransferFunction},
 };
 
+/// The offscreen renderer behind the composition tests.
+#[cfg(all(test, target_os = "macos"))]
+use gpui_apple::metal_renderer::MetalHeadlessRenderer as HeadlessRenderer;
+#[cfg(all(test, target_os = "windows"))]
+use gpui_windows::Dx11HeadlessRenderer as HeadlessRenderer;
+
 const SPACES: [RgbSpace; 4] = [
     RgbSpace::Srgb,
     RgbSpace::DisplayP3,
@@ -458,7 +464,7 @@ impl Lab {
                         let result = (|| -> anyhow::Result<String> {
                             anyhow::ensure!(
                                 s.wide,
-                                "Enable the wide-gamut window first (Metal only)"
+                                "Select Window output: Extended first"
                             );
                             anyhow::ensure!(
                                 s.images.first().is_some_and(
