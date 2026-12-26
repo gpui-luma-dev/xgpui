@@ -80,7 +80,7 @@ struct Options {
     /// Open AppKit views composited into GPUI layout (macOS; a notice elsewhere).
     #[arg(long, conflicts_with_all = ["client_decorations", "fixed_size", "compare_caption_heights", "linux_cursor_gallery", "macos_cursor_gallery", "windows_cursor_gallery", "custom_cursor_gallery"])]
     native_views: bool,
-    /// Try desktop preferences, the appearance override and file drag-out.
+    /// Try desktop preferences and the appearance override.
     #[arg(long, conflicts_with_all = ["client_decorations", "fixed_size", "compare_caption_heights", "linux_cursor_gallery", "macos_cursor_gallery", "windows_cursor_gallery", "custom_cursor_gallery", "native_views"])]
     platform_features: bool,
     /// Open the Windows hover gallery for GPUI cursor styles.

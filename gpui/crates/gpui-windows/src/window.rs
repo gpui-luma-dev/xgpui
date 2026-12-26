@@ -93,8 +93,6 @@ pub struct WindowsWindowState {
     /// Shared with [`WindowsPlatformState::draw_coordinator`] and every other window.
     pub(crate) draw_coordinator: Rc<DrawCoordinator>,
     pub(crate) appearance_override: Rc<Cell<Option<WindowAppearance>>>,
-    /// The files of a drag that left the window, until its session starts.
-    pub(crate) pending_external_drag: Cell<Option<IDataObject>>,
     fullscreen: Cell<Option<StyleAndBounds>>,
     initial_placement: Cell<Option<WindowOpenStatus>>,
     hwnd: HWND,
@@ -215,7 +213,6 @@ impl WindowsWindowState {
             invalidate_devices,
             draw_coordinator,
             appearance_override,
-            pending_external_drag: Cell::new(None),
             direct_manipulation,
             a11y: RefCell::new(None),
             last_mouse_position: Cell::new(None),
@@ -750,30 +747,6 @@ impl PlatformWindow for WindowsWindow {
 
     fn appearance(&self) -> WindowAppearance {
         self.state.appearance.get()
-    }
-
-    fn can_start_external_drag(&self) -> bool {
-        !self.0.state.destroyed.get()
-    }
-
-    fn start_external_drag(&self, payload: &ExternalDragPayload) -> bool {
-        let ExternalDragPayload::Files(paths) = payload;
-        let Some(data) = crate::file_data_object(paths).log_err() else {
-            return false;
-        };
-        self.0.state.pending_external_drag.set(Some(data));
-        // `DoDragDrop` runs a modal loop, so start it after the app update
-        // that asked for it has returned.
-        unsafe {
-            PostMessageW(
-                Some(self.0.hwnd),
-                WM_GPUI_START_EXTERNAL_DRAG,
-                WPARAM(self.0.validation_number),
-                LPARAM(0),
-            )
-        }
-        .log_err()
-        .is_some()
     }
 
     fn display(&self) -> Option<Rc<dyn PlatformDisplay>> {

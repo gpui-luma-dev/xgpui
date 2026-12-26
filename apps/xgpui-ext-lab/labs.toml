@@ -37,7 +37,7 @@ title = "Shell / window controls"
 about = "Desktop preference inspector and per-window shell override and state controls"
 views = [
   { name = "native-views", title = "Native AppKit views (macOS)", args = ["--native-views"] },
-  { name = "platform-features", title = "Appearance, preferences and file drag-out", args = ["--platform-features"] },
+  { name = "platform-features", title = "Appearance and desktop preferences", args = ["--platform-features"] },
 ]
 
 [[lab.task]]
