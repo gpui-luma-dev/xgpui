@@ -1597,6 +1597,9 @@ impl Drop for WindowsPlatform {
             if let Some(notification) = self.power_saving_notification.borrow_mut().take() {
                 UnregisterPowerSettingNotification(notification).log_err();
             }
+            // Fields drop after this body, which is too late for a WinRT
+            // object: COM is gone by then.
+            drop(self._text_scale_watcher.take());
             DestroyWindow(self.handle)
                 .context("Destroying platform window")
                 .log_err();
