@@ -713,7 +713,7 @@ Everything else is standalone math on xgpui-owned types. See the <a href="curve.
 </tbody></table>
 <p>Existing <code>WindowButtonLayout</code> Linux helpers also become available under <code>test-support</code> for host-independent frame tests. Their production platform availability is unchanged. None of these additions changes an existing serialized format or requires existing applications to migrate.</p>
 <h2 id="headless-wide-readback-642">Headless wide readback on Windows (#642)</h2>
-<p>Ships in the <code>xgpui-windows</code> release after 8.0.1. Final release approval is pending.</p>
+<p>Ships in the <code>xgpui-windows</code> release after 8.0.1. Approved in the #658 API review (2026-12-26).</p>
 <table><thead><tr><th>Core addition</th><th>Purpose</th><th>Compatibility and migration</th><th>Why core</th></tr></thead><tbody>
 <tr><td><code>Dx11HeadlessRenderer::render_scene_to_linear_p3(&amp;Scene, Size&lt;DevicePixels&gt;) -&gt; Result&lt;LinearP3Image&gt;</code> (<code>test-support</code>)</td><td>Render offscreen and read the composition before display color management, so wide capture tests also run on D3D11. Requires <code>WideGamutSdr</code>. Matches the <code>gpui-apple</code> method of the same name.</td><td>Additive, test-support only; no serialized state and nothing to migrate.</td><td>The FP16 composition is private to the renderer, so an extension cannot read it.</td></tr>
 </tbody></table>
