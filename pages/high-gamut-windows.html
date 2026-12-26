@@ -138,6 +138,10 @@ and a non-opaque <code>window_background</code> was opaque before and is now non
 that relied on the refusal to keep a window opaque must request
 <code>WindowBackgroundAppearance::Opaque</code> itself. This is backend behavior, so an
 extension could not provide it.</p>
+<p><strong>Windows layer effects.</strong> Update <code>xgpui-shader</code> together with
+<code>xgpui-windows</code>, to a release newer than 0.10.1. Wide-gamut layer captures on Windows are
+linear scRGB, and 0.10.1 does not convert them to linear P3, so filtered or blended layers
+get the wrong color math. Cargo does not enforce this pairing.</p>
 <h2 id="metal-backend-contract">Metal backend contract</h2>
 <p><code>WideColor</code> implements the existing <code>CustomContent</code> protocol. Its Metal adapter
 uses the typed constructor below; custom producers can use the same contract.</p>
