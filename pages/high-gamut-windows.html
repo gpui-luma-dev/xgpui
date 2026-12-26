@@ -117,7 +117,7 @@ cannot promise identical physical output everywhere.</p>
 <h2 id="wide-window-backgrounds">Window backgrounds in wide mode</h2>
 <p>Every <code>WindowBackgroundAppearance</code> the platform draws in <code>Default</code>
 also works in <code>WideGamutSdr</code>, including <code>WindowOptions::window_background</code>
-at creation and <code>use_display_p3</code> on a transparent macOS window. Mica and Mica Alt
+at creation, with or without <code>use_display_p3</code> on macOS. Mica and Mica Alt
 are Windows backdrops and keep their existing OS version requirements.</p>
 <ul>
 <li>The composition and the presented FP16 buffer use associated (premultiplied)
@@ -132,8 +132,9 @@ DirectComposition disabled, the HWND swap chain ignores alpha, as in <code>Defau
 </ul>
 <p><strong>Compatibility.</strong> No signatures or serialized types change.
 <code>set_color_mode(WideGamutSdr)</code> no longer returns an error for a non-opaque
-window, <code>set_background_appearance</code> is no longer ignored while wide, and
-<code>use_display_p3</code> now selects wide output on a transparent macOS window. Code
+window, and <code>set_background_appearance</code> is no longer ignored while wide. That
+includes the initial background: a macOS window that asks for both <code>use_display_p3</code>
+and a non-opaque <code>window_background</code> was opaque before and is now non-opaque. Code
 that relied on the refusal to keep a window opaque must request
 <code>WindowBackgroundAppearance::Opaque</code> itself. This is backend behavior, so an
 extension could not provide it.</p>
