@@ -141,8 +141,14 @@ impl Photo {
             let read = |index: usize| -> anyhow::Result<[f64; 4]> {
                 let b = bounds[index]
                     .ok_or_else(|| anyhow::anyhow!("Comparison panel has not painted"))?;
-                let x = (b.origin.x.0 + b.size.width.0 * 0.86).floor() as usize;
-                let y = (b.origin.y.0 + b.size.height.0 * 0.55).floor() as usize;
+                let x = (b.origin.x.0 + b.size.width.0 * 0.86).floor();
+                let y = (b.origin.y.0 + b.size.height.0 * 0.55).floor();
+                // Negative positions are panels scrolled above the window.
+                anyhow::ensure!(
+                    x >= 0. && y >= 0.,
+                    "Show both comparison panels before checking"
+                );
+                let (x, y) = (x as usize, y as usize);
                 anyhow::ensure!(
                     x < frame.size.width.0 as usize && y < frame.size.height.0 as usize,
                     "Show both comparison panels before checking"
@@ -240,11 +246,25 @@ impl Lab {
                                             this.photo_selection = selection;
                                             cx.notify();
                                         }))
-                                        .child(photo.picture(selection, self.wide, false)),
+                                        // The readback samples these thumbnails.
+                                        .child(photo.picture(selection, self.wide, true)),
                                 )
                                 .child(self.button(labels[selection].into(), 24 + selection, cx))
                         })),
                 )
+                .child(
+                    self.button(
+                        if cfg!(any(target_os = "macos", target_os = "windows")) {
+                            "Check displayed comparison (FP16)"
+                        } else {
+                            "Displayed comparison (macOS, Windows only)"
+                        }
+                        .into(),
+                        28,
+                        cx,
+                    ),
+                )
+                .child(photo.report.clone())
                 .child(
                     div()
                         .w_full()
@@ -372,6 +392,22 @@ mod tests {
             "photo paint paths collapsed: {preview:?} / {native:?}"
         );
         Ok(())
+    }
+    #[gpui::test]
+    fn drawing_the_view_records_the_panels_the_readback_samples(cx: &mut gpui::TestAppContext) {
+        let window = cx.add_window(|_, _| {
+            let mut lab = Lab::initial();
+            lab.set_photo();
+            lab
+        });
+        let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+        visual.update(|window, app| window.draw(app).clear(app));
+        let bounds = window
+            .read_with(&visual, |lab, _| {
+                *lab.photo.as_ref().unwrap().bounds.lock().unwrap()
+            })
+            .unwrap();
+        assert!(bounds[0].is_some() && bounds[1].is_some(), "{bounds:?}");
     }
     #[test]
     fn all_three_reference_images_finish_preparation() -> anyhow::Result<()> {
