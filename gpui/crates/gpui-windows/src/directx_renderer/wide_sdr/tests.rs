@@ -312,10 +312,7 @@ fn cached_subpixel_tiles_use_scalar_alpha_and_restore_legacy_pipeline() -> Resul
     }
     // Legacy rendering still uses its original pipeline after the scoped override.
     r.0.render(&text, WindowBackgroundAppearance::Opaque)?;
-    r.0.set_color_mode(
-        WindowColorMode::WideGamutSdr,
-        WindowBackgroundAppearance::Opaque,
-    )?;
+    r.0.set_color_mode(WindowColorMode::WideGamutSdr)?;
     let image = r.render_scene_to_image(&text, size(DevicePixels(8), DevicePixels(8)))?;
     let p = image.get_pixel(3, 3).0;
     assert!(p[3] > 0 && p[3] < 255);
@@ -644,10 +641,7 @@ fn scene_quad(scene: &mut Scene, color: Rgba, x: f32, width: f32) {
 #[::core::prelude::v1::test]
 fn integrated_scene_preserves_ui_between_wide_surfaces_and_preview() -> Result<()> {
     let mut r = Dx11HeadlessRenderer::new()?;
-    r.0.set_color_mode(
-        WindowColorMode::WideGamutSdr,
-        WindowBackgroundAppearance::Opaque,
-    )?;
+    r.0.set_color_mode(WindowColorMode::WideGamutSdr)?;
     let red = Arc::new(patch(&r, [1., 0., 0., 1.])?);
     let blue = Arc::new(patch(&r, [0., 0., 1., 0.5])?);
     let bounds = Bounds::new(
@@ -686,13 +680,78 @@ fn integrated_scene_preserves_ui_between_wide_surfaces_and_preview() -> Result<(
     Ok(())
 }
 #[::core::prelude::v1::test]
+fn transparent_and_backdrop_windows_keep_associated_alpha() -> Result<()> {
+    let mut r = Dx11HeadlessRenderer::new()?;
+    r.0.set_color_mode(WindowColorMode::WideGamutSdr)?;
+    r.0.resize(size(DevicePixels(16), DevicePixels(8)))?;
+    let mut scene = Scene::default();
+    // Columns: half-alpha sRGB UI, then nothing, then a half-alpha P3 surface.
+    scene_quad(&mut scene, rgba(0xff000080), 0., 4.);
+    let green = Arc::new(patch(&r, [0., 1., 0., 0.5])?);
+    let bounds = Bounds::new(
+        point(ScaledPixels(8.), ScaledPixels(0.)),
+        size(ScaledPixels(8.), ScaledPixels(8.)),
+    );
+    scene_wide(&mut scene, green, bounds, 1.);
+    scene.finish();
+
+    let a = 128. / 255.;
+    let red = [0.822_461_96 * a, 0.033_194_2 * a, 0.017_082_63 * a, a];
+    let wide = [0., 0.5, 0., 0.5];
+    for background in [
+        WindowBackgroundAppearance::Transparent,
+        WindowBackgroundAppearance::Blurred,
+        WindowBackgroundAppearance::MicaBackdrop,
+        WindowBackgroundAppearance::MicaAltBackdrop,
+    ] {
+        let image = r.0.render_to_linear_p3(&scene, background)?;
+        let at = |x: usize| image.pixels[3 * 16 + x].map(reference::half);
+        close(at(1), red, 0.002);
+        close(at(6), [0.; 4], 0.00001);
+        close(at(12), wide, 0.002);
+    }
+    // An opaque window composes the same scene over white.
+    let image =
+        r.0.render_to_linear_p3(&scene, WindowBackgroundAppearance::Opaque)?;
+    let at = |x: usize| image.pixels[3 * 16 + x].map(reference::half);
+    // UI over the initial background still blends encoded sRGB, then converts.
+    let g = reference::decode(127. / 255.);
+    let over_white = [
+        0.822_461_96 + 0.177_538_04 * g,
+        0.033_194_2 + 0.966_805_8 * g,
+        0.017_082_63 + 0.982_917_37 * g,
+        1.,
+    ];
+    close(at(1), over_white, 0.003);
+    close(at(6), [1.; 4], 0.002);
+    close(at(12), reference::over(wide, [1.; 4]), 0.003);
+
+    // SDR white scaling at presentation multiplies color and leaves alpha.
+    r.0.render_to_linear_p3(&scene, WindowBackgroundAppearance::Transparent)?;
+    let devices = r.0.devices.as_ref().unwrap();
+    let compositor = r.0.wide_sdr.as_ref().unwrap();
+    let target = Target::new(&devices.device, compositor.extent)?;
+    compositor.present(devices, &target.rtv, 2.5)?;
+    let composed = read(&r, &compositor.target)?;
+    let presented = read(&r, &target)?;
+    for (composed, presented) in composed.iter().zip(presented) {
+        let [red, green, blue, alpha] = *composed;
+        close(
+            presented,
+            [red * 2.5, green * 2.5, blue * 2.5, alpha],
+            0.004,
+        );
+    }
+    Ok(())
+}
+#[::core::prelude::v1::test]
 fn linear_p3_readback_returns_composed_p3_and_rejects_srgb_windows() -> Result<()> {
     let opaque = WindowBackgroundAppearance::Opaque;
     let transparent = WindowBackgroundAppearance::Transparent;
     let mut r = Dx11HeadlessRenderer::new()?;
     let empty = Scene::default();
     assert!(r.0.render_to_linear_p3(&empty, opaque).is_err());
-    r.0.set_color_mode(WindowColorMode::WideGamutSdr, opaque)?;
+    r.0.set_color_mode(WindowColorMode::WideGamutSdr)?;
     // An odd width leaves padding after each row. The second size replaces the target.
     for (width, height) in [(13, 9), (11, 8)] {
         r.0.resize(size(DevicePixels(width), DevicePixels(height)))?;
@@ -729,7 +788,7 @@ fn linear_p3_readback_returns_composed_p3_and_rejects_srgb_windows() -> Result<(
             }
         }
     }
-    r.0.set_color_mode(WindowColorMode::Default, opaque)?;
+    r.0.set_color_mode(WindowColorMode::Default)?;
     assert!(r.0.render_to_linear_p3(&empty, opaque).is_err());
     Ok(())
 }
@@ -748,10 +807,7 @@ fn integrated_adjacent_wide_and_legacy_custom_draws_keep_types_order_masks_and_o
         }
     }
     let mut r = Dx11HeadlessRenderer::new()?;
-    r.0.set_color_mode(
-        WindowColorMode::WideGamutSdr,
-        WindowBackgroundAppearance::Opaque,
-    )?;
+    r.0.set_color_mode(WindowColorMode::WideGamutSdr)?;
     let bounds = Bounds::new(
         point(ScaledPixels(0.), ScaledPixels(0.)),
         size(ScaledPixels(8.), ScaledPixels(8.)),
@@ -826,24 +882,10 @@ fn integrated_adjacent_wide_and_legacy_custom_draws_keep_types_order_masks_and_o
 fn integrated_mode_isolation_resize_and_canonical_readback_ignore_display_white() -> Result<()> {
     let mut a = Dx11HeadlessRenderer::new()?;
     let b = Dx11HeadlessRenderer::new()?;
-    assert!(
-        a.0.set_color_mode(
-            WindowColorMode::WideGamutSdr,
-            WindowBackgroundAppearance::Transparent
-        )
-        .is_err()
-    );
-    assert_eq!(a.0.color_status().effective(), WindowColorMode::Default);
-    a.0.set_color_mode(
-        WindowColorMode::WideGamutSdr,
-        WindowBackgroundAppearance::Opaque,
-    )?;
+    a.0.set_color_mode(WindowColorMode::WideGamutSdr)?;
     assert_eq!(b.0.color_status().effective(), WindowColorMode::Default);
     let pipeline = a.0.wide_sdr.as_ref().unwrap().fragment.as_raw();
-    a.0.set_color_mode(
-        WindowColorMode::WideGamutSdr,
-        WindowBackgroundAppearance::Opaque,
-    )?;
+    a.0.set_color_mode(WindowColorMode::WideGamutSdr)?;
     assert_eq!(a.0.wide_sdr.as_ref().unwrap().fragment.as_raw(), pipeline);
     let scene = scene(rgb(0x808080), 0., 8.);
     let image = a.render_scene_to_image(&scene, extent())?;
@@ -868,7 +910,7 @@ fn integrated_mode_isolation_resize_and_canonical_readback_ignore_display_white(
         a.0.wide_sdr.as_ref().unwrap().extent,
         size(DevicePixels(16), DevicePixels(16))
     );
-    a.0.set_color_mode(WindowColorMode::Default, WindowBackgroundAppearance::Opaque)?;
+    a.0.set_color_mode(WindowColorMode::Default)?;
     assert!(a.0.wide_sdr.is_none());
     assert_eq!(a.0.color_status().effective(), WindowColorMode::Default);
     Ok(())
@@ -889,10 +931,7 @@ fn integrated_failed_preparation_preserves_previous_frame_and_abandons_staged_ou
         }
     }
     let mut r = Dx11HeadlessRenderer::new()?;
-    r.0.set_color_mode(
-        WindowColorMode::WideGamutSdr,
-        WindowBackgroundAppearance::Opaque,
-    )?;
+    r.0.set_color_mode(WindowColorMode::WideGamutSdr)?;
     let white = scene(rgb(0xffffff), 0., 8.);
     r.render_scene(&white, extent())?;
     let producer = Arc::new(RecordingPatch::default());
@@ -988,10 +1027,7 @@ fn scene_left_half_path(scene: &mut Scene, program: Arc<gpui::SceneShaderProgram
 }
 fn wide_renderer() -> Result<Dx11HeadlessRenderer> {
     let mut r = Dx11HeadlessRenderer::new()?;
-    r.0.set_color_mode(
-        WindowColorMode::WideGamutSdr,
-        WindowBackgroundAppearance::Opaque,
-    )?;
+    r.0.set_color_mode(WindowColorMode::WideGamutSdr)?;
     Ok(r)
 }
 fn render_wide(r: &mut Dx11HeadlessRenderer, scene: &Scene) -> Result<Vec<[f32; 4]>> {

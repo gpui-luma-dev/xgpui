@@ -302,10 +302,10 @@ let scene = gpui::Scene {
 // Per-window; call outside drawing. Existing default windows stay unchanged.
 let status = window.set_color_mode(WindowColorMode::WideGamutSdr)?;
 let current = window.color_status();
-
-// Restore before requesting a transparent top-level window:
-window.set_color_mode(WindowColorMode::Default)?;
 </code></pre>
+<p>Wide windows accept every window background; they no longer have to be opaque.
+See <a href="high-gamut-windows.html#wide-window-backgrounds">window backgrounds in wide mode</a>
+for the behavior change.</p>
 <table><thead><tr><th>Surface</th><th>Addition</th></tr></thead><tbody>
 <tr><td>GPUI</td><td><code>WindowColorMode</code>, opaque <code>WindowColorStatus</code>, <code>WindowColorFallback</code>; two <code>Window</code> methods.</td></tr>
 <tr><td><code>PlatformWindow</code></td><td>Same request/report pair with defaults; no required backend overrides.</td></tr>

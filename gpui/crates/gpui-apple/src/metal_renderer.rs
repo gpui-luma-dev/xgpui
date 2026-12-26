@@ -205,7 +205,6 @@ impl MetalRenderer {
             }
             #[cfg(target_os = "macos")]
             gpui::WindowColorMode::WideGamutSdr => {
-                anyhow::ensure!(self.opaque, "wide-gamut SDR requires an opaque window");
                 if self.wide_sdr.is_none() {
                     let compositor = wide_sdr::Compositor::new(&self.device)?;
                     if let Some(layer) = &self.layer {
@@ -653,13 +652,8 @@ impl MetalRenderer {
         }
     }
 
-    /// Update layer opacity. Transparent requests during wide-SDR mode are
-    /// ignored with a warning; disable the mode first to preserve valid state.
+    /// Update layer opacity.
     pub fn update_transparency(&mut self, transparent: bool) {
-        if transparent && self.color_status().requested() == gpui::WindowColorMode::WideGamutSdr {
-            log::warn!("disable wide-gamut SDR before enabling transparency");
-            return;
-        }
         self.opaque = !transparent;
         if let Some(layer) = &self.layer {
             layer.setOpaque(self.opaque && !self.shows_native_views);
@@ -741,7 +735,7 @@ impl MetalRenderer {
             }
         }
 
-        // WideGamutSdr presents RGBA16Float into an opaque layer, and its
+        // WideGamutSdr presents RGBA16Float, and its
         // compositor has no erase pass (#583 D1). Window paths refuse the
         // combination earlier; this keeps a direct scene from reaching it.
         anyhow::ensure!(
@@ -751,7 +745,6 @@ impl MetalRenderer {
         #[cfg(target_os = "macos")]
         if let Some(lab) = &mut self.wide_sdr {
             wide_sdr::validate_viewport(viewport_size)?;
-            anyhow::ensure!(self.opaque, "wide SDR requires an opaque top-level window");
             lab.wide.clear();
         }
         #[cfg(target_os = "macos")]
@@ -3204,7 +3197,7 @@ mod tests {
         Ok(())
     }
 
-    /// #583 D1: WideGamutSdr has no erase pass and presents an opaque layer.
+    /// #583 D1: WideGamutSdr has no erase pass.
     #[test]
     fn wide_gamut_sdr_refuses_native_views() -> Result<()> {
         let mut renderer = MetalRenderer::new_headless(Default::default())?;

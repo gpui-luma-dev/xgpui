@@ -1600,8 +1600,8 @@ impl PlatformWindow for MacWindow {
         mode: gpui::WindowColorMode,
     ) -> anyhow::Result<gpui::WindowColorStatus> {
         let mut state = self.0.lock();
-        // WideGamutSdr presents into an opaque RGBA16Float layer with no erase
-        // pass, so it can't show native views (#583 D1).
+        // WideGamutSdr has no erase pass, so it can't
+        // show native views (#583 D1).
         anyhow::ensure!(
             mode != gpui::WindowColorMode::WideGamutSdr || !state.native_views.has_attached(),
             "native views require the Default color mode: this window has native views attached"
@@ -2045,14 +2045,6 @@ impl PlatformWindow for MacWindow {
 
     fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance) {
         let mut this = self.0.as_ref().lock();
-        // Existing setter is infallible. Preserve the last valid opaque window
-        // rather than creating an unsupported partially configured wide window.
-        if background_appearance != WindowBackgroundAppearance::Opaque
-            && this.renderer.color_status().requested() == gpui::WindowColorMode::WideGamutSdr
-        {
-            log::warn!("disable wide-gamut SDR before enabling a transparent window");
-            return;
-        }
         this.background_appearance = background_appearance;
 
         let opaque = background_appearance == WindowBackgroundAppearance::Opaque;
@@ -2331,8 +2323,8 @@ impl PlatformWindow for MacWindow {
         id: gpui::NativeViewId,
         view: NonNull<c_void>,
     ) -> Option<Box<dyn std::any::Any>> {
-        // WideGamutSdr presents into an opaque RGBA16Float layer with no erase
-        // pass, so it can't show native views (#583 D1).
+        // WideGamutSdr has no erase pass, so it can't
+        // show native views (#583 D1).
         if self.0.lock().renderer.color_status().requested() == gpui::WindowColorMode::WideGamutSdr
         {
             log::warn!("a window in WideGamutSdr can't show native views");

@@ -445,8 +445,7 @@ impl DirectXRenderer {
         self.direct_composition = direct_composition;
         self.color_mode = WindowColorMode::Default;
         self.skip_draws = true;
-        if let Err(error) = self.set_color_mode(requested_color, WindowBackgroundAppearance::Opaque)
-        {
+        if let Err(error) = self.set_color_mode(requested_color) {
             self.color_mode = requested_color;
             return Err(error);
         }
@@ -2829,8 +2828,7 @@ impl Dx11HeadlessRenderer {
 
     /// Configure native wide-SDR composition for offscreen validation.
     pub fn set_color_mode(&mut self, mode: WindowColorMode) -> Result<gpui::WindowColorStatus> {
-        self.0
-            .set_color_mode(mode, WindowBackgroundAppearance::Opaque)
+        self.0.set_color_mode(mode)
     }
     pub fn new() -> Result<Self> {
         let (mut device, mut immediate) = (None, None);

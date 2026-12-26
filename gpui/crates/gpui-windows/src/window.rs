@@ -974,11 +974,6 @@ impl PlatformWindow for WindowsWindow {
             // here left callers retrying every frame without ever switching. Queue
             // the request for the next frame's `prepare_frame`; `Window::set_color_mode`
             // refreshes the window, so that frame is drawn.
-            anyhow::ensure!(
-                mode != WindowColorMode::WideGamutSdr
-                    || self.state.background_appearance.get() == WindowBackgroundAppearance::Opaque,
-                "wide SDR requires an opaque window"
-            );
             let effective = self.state.renderer.borrow().color_status().effective();
             self.state
                 .pending_color_mode
@@ -1047,12 +1042,6 @@ impl PlatformWindow for WindowsWindow {
     }
 
     fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance) {
-        if self.color_status().effective() == WindowColorMode::WideGamutSdr
-            && background_appearance != WindowBackgroundAppearance::Opaque
-        {
-            log::warn!("disable wide SDR before requesting a transparent/backdrop window");
-            return;
-        }
         self.state.background_appearance.set(background_appearance);
         let hwnd = self.0.hwnd;
         let build_number = self.0.windows_build_number;
@@ -1969,7 +1958,7 @@ fn apply_color_mode(
     renderer: &mut DirectXRenderer,
     mode: WindowColorMode,
 ) -> Result<WindowColorStatus> {
-    let result = renderer.set_color_mode(mode, state.background_appearance.get());
+    let result = renderer.set_color_mode(mode);
     if result.is_err() && renderer.needs_color_recovery() {
         state
             .invalidate_devices

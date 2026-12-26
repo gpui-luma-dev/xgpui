@@ -3772,9 +3772,7 @@ impl Window {
         self.platform_window.color_status()
     }
 
-    /// Sets the window background appearance. Native Metal wide-SDR mode requires
-    /// opacity: disable it before requesting transparency. While it is enabled,
-    /// transparent requests preserve the opaque window and emit a warning.
+    /// Sets the window background appearance. It applies in both color modes.
     pub fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance) {
         self.platform_window
             .set_background_appearance(background_appearance);
