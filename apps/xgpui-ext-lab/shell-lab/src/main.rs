@@ -4,6 +4,7 @@ mod custom_cursor_gallery;
 mod linux_cursor_gallery;
 mod macos_cursor_gallery;
 mod native_views;
+mod platform_features;
 mod titlebar;
 // Reuse GPUI's example editor (as text-lab does) for the GPUI side of the
 // native-views keyboard demo; do not maintain a second editing implementation.
@@ -79,6 +80,9 @@ struct Options {
     /// Open AppKit views composited into GPUI layout (macOS; a notice elsewhere).
     #[arg(long, conflicts_with_all = ["client_decorations", "fixed_size", "compare_caption_heights", "linux_cursor_gallery", "macos_cursor_gallery", "windows_cursor_gallery", "custom_cursor_gallery"])]
     native_views: bool,
+    /// Try desktop preferences, the appearance override and file drag-out.
+    #[arg(long, conflicts_with_all = ["client_decorations", "fixed_size", "compare_caption_heights", "linux_cursor_gallery", "macos_cursor_gallery", "windows_cursor_gallery", "custom_cursor_gallery", "native_views"])]
+    platform_features: bool,
     /// Open the Windows hover gallery for GPUI cursor styles.
     #[arg(long, alias = "cursor-gallery", conflicts_with_all = ["client_decorations", "fixed_size", "compare_caption_heights"])]
     windows_cursor_gallery: bool,
@@ -1482,7 +1486,9 @@ fn main() {
                 } else {
                     WindowDecorations::Server
                 };
-            let result = if options.native_views {
+            let result = if options.platform_features {
+                platform_features::open(cx)
+            } else if options.native_views {
                 native_views::open(cx)
             } else if options.custom_cursor_gallery {
                 custom_cursor_gallery::open(cx)
