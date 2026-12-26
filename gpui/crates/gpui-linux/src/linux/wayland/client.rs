@@ -242,6 +242,7 @@ pub(crate) fn take_wayland_socket_from_environment() -> Option<UnixStream> {
 
 #[derive(Clone)]
 pub struct Globals {
+    pub(super) color: Option<Rc<super::color::ColorManager>>,
     pub qh: QueueHandle<WaylandClientStatePtr>,
     pub activation: Option<xdg_activation_v1::XdgActivationV1>,
     pub compositor: wl_compositor::WlCompositor,
@@ -271,6 +272,7 @@ pub struct Globals {
 impl Globals {
     fn new(
         globals: GlobalList,
+        conn: &Connection,
         executor: ForegroundExecutor,
         qh: QueueHandle<WaylandClientStatePtr>,
         seat: wl_seat::WlSeat,
@@ -278,6 +280,7 @@ impl Globals {
     ) -> anyhow::Result<Self> {
         let dialog_v = XdgWmDialogV1::interface().version;
         Ok(Globals {
+            color: super::color::ColorManager::bind(&globals, conn).map(Rc::new),
             activation: globals.bind(&qh, 1..=1, ()).ok(),
             compositor: globals
                 .bind(
@@ -360,7 +363,7 @@ pub struct Output {
 
 pub(crate) struct WaylandClientState {
     serial_tracker: SerialTracker,
-    globals: Globals,
+    pub(super) globals: Globals,
     pub gpu_context: GpuContext,
     pub compositor_gpu: Option<CompositorGpuHint>,
     wl_seat: wl_seat::WlSeat, // TODO: Multi seat support
@@ -590,7 +593,7 @@ impl WaylandClientStatePtr {
     /// Reports that the outputs may have changed. The client state and
     /// `LinuxCommon` must not be borrowed, since GPUI reads the displays while
     /// handling it.
-    fn report_displays_changed(&self) {
+    pub(super) fn report_displays_changed(&self) {
         let common = self.get_client().borrow().common.clone();
         let callback = common.borrow_mut().callbacks.displays_changed.take();
         if let Some(mut callback) = callback {
@@ -1084,6 +1087,7 @@ impl WaylandConnection {
         let background_executor = common.borrow().background_executor.clone();
         let globals = Globals::new(
             globals,
+            &conn,
             foreground_executor,
             qh.clone(),
             seat.clone(),
@@ -1091,6 +1095,11 @@ impl WaylandConnection {
         )
         .context("failed to bind required Wayland globals")?;
 
+        if let Some(manager) = &globals.color {
+            for output in wl_outputs.values() {
+                manager.watch(output, &qh);
+            }
+        }
         let data_device = globals
             .data_device_manager
             .as_ref()
@@ -1731,6 +1740,9 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WaylandClientStat
                         .in_progress_outputs
                         .insert(output.id(), InProgressOutput::default());
                     state.output_globals.insert(name, output.id());
+                    if let Some(manager) = &state.globals.color {
+                        manager.watch(&output, qh);
+                    }
                     state.wl_outputs.insert(output.id(), output);
                 }
                 _ => {}
@@ -1739,6 +1751,9 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WaylandClientStat
                 let Some(id) = state.output_globals.remove(&name) else {
                     return;
                 };
+                if let Some(manager) = &state.globals.color {
+                    manager.remove(&id);
+                }
                 let was_complete = state.outputs.remove(&id).is_some();
                 state.in_progress_outputs.remove(&id);
                 if let Some(output) = state.wl_outputs.remove(&id)

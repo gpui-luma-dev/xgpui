@@ -379,10 +379,21 @@ fn quad_sdf_impl(corner_center_to_point: vec2<f32>, corner_radius: f32) -> f32 {
 
 // Abstract away the final color transformation based on the
 // target alpha compositing mode.
+// Bits 30–31 are shared with the instanced fragment ABI. Convert straight
+// colors before alpha association, leaving coverage and mask data alone.
+fn presentation_rgb(rgb: vec3<f32>) -> vec3<f32> {
+    let encoding = globals.opaque_quad_reverse_index >> 30u;
+    if encoding == 0u { return rgb; }
+    let c = srgb_to_linear(saturate(rgb));
+    let p3 = vec3(dot(c,vec3(0.82246197,0.17753803,0.)),dot(c,vec3(0.03319420,0.96680580,0.)),dot(c,vec3(0.01708263,0.07239744,0.91051993)));
+    if encoding == 2u { return linear_to_srgb(saturate(p3)); }
+    return pow(saturate(p3), vec3(1. / 2.2));
+}
+
 fn blend_color(color: vec4<f32>, alpha_factor: f32) -> vec4<f32> {
     let alpha = color.a * alpha_factor;
     let multiplier = select(1.0, alpha, globals.premultiplied_alpha != 0u);
-    return vec4<f32>(color.rgb * multiplier, alpha);
+    return vec4<f32>(presentation_rgb(color.rgb) * multiplier, alpha);
 }
 
 
@@ -534,7 +545,7 @@ fn vs_quad(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) insta
 
 @vertex
 fn vs_opaque_quad(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) instance_id: u32) -> QuadVarying {
-    var out = quad_vertex(vertex_id, globals.opaque_quad_reverse_index - instance_id);
+    var out = quad_vertex(vertex_id, ((globals.opaque_quad_reverse_index & 0x3fffffffu) >> 2u) - instance_id);
     // Issue the frontmost quad first. Depth values are exact within the host's index bound.
     out.position.z = f32(instance_id) / 16777216.0;
     return out;
@@ -1146,7 +1157,7 @@ fn fs_path_rasterization(input: PathRasterizationVarying) -> @location(0) vec4<f
     );
     let color = gradient_color(background, input.position.xy, bounds,
         prepared_gradient.solid, prepared_gradient.color0, prepared_gradient.color1);
-    return vec4<f32>(color.rgb * color.a * alpha, color.a * alpha);
+    return vec4<f32>(presentation_rgb(color.rgb) * color.a * alpha, color.a * alpha);
 }
 
 // --- paths --- //
@@ -1380,7 +1391,8 @@ fn fs_surface(input: SurfaceVarying) -> @location(0) vec4<f32> {
         textureSampleLevel(t_cb_cr, s_surface, input.texture_position, 0.0).rg,
         1.0);
 
-    return ycbcr_to_RGB * y_cb_cr;
+    let rgba = ycbcr_to_RGB * y_cb_cr;
+    return vec4(presentation_rgb(rgba.rgb), rgba.a);
 }
 
 // --- path tiles --- //

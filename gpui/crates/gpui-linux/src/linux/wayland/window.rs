@@ -111,6 +111,7 @@ pub struct WaylandWindowState {
     /// block, popups don't). Children are closed before this window closes.
     children: FxHashMap<ObjectId, bool>,
     pub surface: wl_surface::WlSurface,
+    color: Option<super::color::ColorSurface>,
     app_id: Option<String>,
     appearance: WindowAppearance,
     kde_blur: Option<org_kde_kwin_blur::OrgKdeKwinBlur>,
@@ -619,6 +620,10 @@ impl WaylandWindowState {
             surface_state,
             parent,
             children: FxHashMap::default(),
+            color: globals
+                .color
+                .as_ref()
+                .and_then(|m| m.surface(&surface, &globals.qh, &renderer)),
             surface,
             app_id: options.app_id,
             kde_blur: None,
@@ -797,6 +802,7 @@ impl Drop for WaylandWindow {
         let client = state.client.clone();
 
         state.renderer.take();
+        state.color.take();
 
         // Destroy blur first, this has no dependencies.
         if let Some(blur) = &state.kde_blur {
@@ -1830,6 +1836,42 @@ impl rwh::HasDisplayHandle for WaylandWindow {
 }
 
 impl PlatformWindow for WaylandWindow {
+    fn color_status(&self) -> gpui::WindowColorStatus {
+        let state = self.borrow();
+        let Some(color) = &state.color else {
+            return Default::default();
+        };
+        let mode = if color.wide {
+            gpui::WindowColorMode::WideGamutSdr
+        } else {
+            gpui::WindowColorMode::Default
+        };
+        let display = state
+            .display
+            .as_ref()
+            .map(|(id, _)| id.clone())
+            .or_else(|| state.client.sole_output().map(|(id, _)| id))
+            .and_then(|id| state.globals.color.as_ref()?.wide(&id));
+        gpui::WindowColorStatus::new(mode, mode, true, display, None)
+    }
+
+    fn set_color_mode(
+        &mut self,
+        mode: gpui::WindowColorMode,
+    ) -> anyhow::Result<gpui::WindowColorStatus> {
+        let wide = match mode {
+            gpui::WindowColorMode::Default => false,
+            gpui::WindowColorMode::WideGamutSdr => true,
+            _ => anyhow::bail!("unsupported Wayland color mode"),
+        };
+        if let Some(color) = &mut self.borrow_mut().color {
+            color.wide = wide;
+        } else if wide {
+            anyhow::bail!("Wayland SDR Display P3 presentation is unavailable");
+        }
+        Ok(self.color_status())
+    }
+
     fn bounds(&self) -> Bounds<Pixels> {
         self.borrow().bounds
     }
@@ -2172,7 +2214,14 @@ impl PlatformWindow for WaylandWindow {
             let callback = state.surface.frame(&state.globals.qh, state.surface.id());
             state.pending_frame_callback = Some(callback);
         }
-        if renderer.draw(scene) {
+        // The description is double buffered. Queue it only after a successful
+        // draw, immediately before the WSI commits the matching pixels.
+        let wide = state.color.as_ref().is_some_and(|color| color.wide);
+        if renderer.draw_with_presentation(scene, wide, || {
+            if let Some(color) = &mut state.color {
+                color.before_present();
+            }
+        }) {
             state.presentation = PresentationState::Presented;
             self.0.frame_loop.set(FrameLoop::AwaitingCallback);
             let mut wait = self.0.callback_wait.get();

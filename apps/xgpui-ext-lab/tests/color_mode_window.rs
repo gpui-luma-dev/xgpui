@@ -6,7 +6,7 @@
 //! Windows draw/transition"), so an app that switches to SDR for captured effects
 //! retried every frame and showed its placeholder until a focus change. The request
 //! is now queued and applied by the next frame.
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 fn main() {
     use gpui::{prelude::*, *};
     use std::{cell::RefCell, rc::Rc, time::Duration};
@@ -24,7 +24,10 @@ fn main() {
     }
     impl Render for Probe {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let effective = window.color_status().effective();
+            let status = window.color_status();
+            let effective = status.effective();
+            #[cfg(target_os = "linux")]
+            eprintln!("Linux color probe stage {}: {status:?}", self.stage);
             if self.stage == 2 && effective == WindowColorMode::Default {
                 self.log.borrow_mut().renders_seeing_default += 1;
             }
@@ -35,6 +38,13 @@ fn main() {
             };
             // Same shape as xgpui-luma's shell: request from a deferred callback,
             // advance on success, notify either way.
+            // A Wayland window draws before its first configure. Wait for
+            // output entry before switching back so a P3 buffer is submitted.
+            #[cfg(target_os = "linux")]
+            if self.stage == 1 && window.display(cx).is_none() {
+                window.request_animation_frame();
+                return div().size_full().bg(rgb(0x0000ff));
+            }
             if let Some(target) = target
                 && !self.pending
             {
@@ -52,11 +62,13 @@ fn main() {
                     cx.notify();
                 });
             }
-            div().size_full().bg(if effective == WindowColorMode::Default {
-                rgb(0x00ff00)
-            } else {
-                rgb(0x0000ff)
-            })
+            div()
+                .size_full()
+                .bg(if effective == WindowColorMode::Default {
+                    rgb(0x00ff00)
+                } else {
+                    rgb(0x0000ff)
+                })
         }
     }
 
@@ -134,7 +146,7 @@ fn main() {
     panic!("color mode window probe ended without a verdict");
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 fn main() {
-    panic!("color_mode_window requires Windows");
+    panic!("color_mode_window requires Windows or Linux");
 }

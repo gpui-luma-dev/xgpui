@@ -16,6 +16,11 @@ fn decode_srgb(c: f32) -> f32 {
 fn encode_srgb(c: f32) -> f32 {
     return select(12.92 * c, 1.055 * pow(c, 1.0 / 2.4) - 0.055, c > 0.0031308);
 }
+fn encode_p3(rgb: vec3<f32>) -> vec3<f32> {
+    let c = saturate(rgb);
+    if p.linear.w > 1.5 { return vec3(encode_srgb(c.r), encode_srgb(c.g), encode_srgb(c.b)); }
+    return pow(c, vec3(1. / 2.2));
+}
 fn p3_to_srgb(c: vec3<f32>) -> vec3<f32> {
     return vec3(dot(c,vec3(1.22494018,-0.22494018,0.)),dot(c,vec3(-0.04205695,1.04205695,0.)),dot(c,vec3(-0.01963755,-0.07863605,1.09827360)));
 }
@@ -37,8 +42,16 @@ fn rec2020_to_p3(c: vec3<f32>) -> vec3<f32> {
     var coverage = clamp(0.5 - distance,0.,1.);
     if (u32(p.viewport.w) & 1u) != 0u { coverage = textureSample(shape_mask,paint_sampler,in.uv).r; }
     var color = textureSample(image,paint_sampler,in.uv);
+    // Straight encoded Display P3 uses the sRGB transfer function.
+    if p.linear.y == 5. {
+        let c = color.rgb;
+        let rgb = vec3(decode_srgb(c.r), decode_srgb(c.g), decode_srgb(c.b));
+        return vec4(encode_p3(rgb), color.a * coverage * p.viewport.z);
+    }
     if p.linear.y > 2.5 { color = vec4(rec2020_to_p3(color.rgb), color.a); }
     if p.viewport.w > 1.5 && color.a > 0. { color = vec4(color.rgb / color.a, color.a); }
+    let wide = p.linear.w > 0.5;
+    let native_wide = wide && (p.linear.y == 2. || p.linear.y == 4.);
     let processing = p.linear.x > 0.5 || p.linear.y > 0.5;
     var rgb = color.rgb;
     if p.linear.y > 0.5 {
@@ -62,10 +75,19 @@ fn rec2020_to_p3(c: vec3<f32>) -> vec3<f32> {
         let t = clamp((d - p.vignette.y) / p.vignette.z, 0., 1.);
         let factor = 1. - p.vignette.x * t * t * (3. - 2. * t);
         rgb = color.rgb * factor;
+        if native_wide {
+            if p.linear.z < 0.5 { rgb = srgb_to_p3(rgb); }
+            return vec4(encode_p3(rgb), color.a * coverage * p.viewport.z);
+        }
         if p.linear.z > 0.5 { rgb = p3_to_srgb(rgb); }
         let c = clamp(rgb, vec3(0.), vec3(1.));
         color = vec4(encode_srgb(c.r), encode_srgb(c.g), encode_srgb(c.b), color.a);
         if color.a == 0. { color = vec4(0.); }
+    }
+    if wide {
+        let c = saturate(color.rgb);
+        let p3 = srgb_to_p3(vec3(decode_srgb(c.r), decode_srgb(c.g), decode_srgb(c.b)));
+        color = vec4(encode_p3(p3), color.a);
     }
     return vec4(color.rgb, color.a * coverage * p.viewport.z);
 }

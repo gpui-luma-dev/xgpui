@@ -49,10 +49,19 @@ are not automatically valid upload parameters.
 
 ## Platform limits
 
-The native integration targets macOS Metal and Windows D3D11. Windows native
-execution and physical-display validation remain separate from cross-compilation.
-Linux wide presentation, HDR content and transparent wide windows are deferred.
-This API does not reinterpret existing shaders or sRGB paints as Display P3.
+Native targets include macOS Metal, Windows D3D11 and Linux Wayland.
+On Wayland the renderer uses an advertised Display P3 swapchain or a
+compositor-approved P3 description with a gamma 2.2 transfer function.
+Controls retain their sRGB appearance. The SDR target uses 8-bit channels
+and blends in encoded space. Rec.2020 content clips at the P3 boundary.
+X11 and unsupported compositors keep the default presentation. HDR and
+physical display calibration are outside this contract.
+
+Use matching versions of the renderer and shader extension. The instanced
+WGSL wrapper reads the host encoding flags to convert shader results.
+The active mode reports the buffer encoding. The display hint compares the
+compositor-reported primary triangle area against sRGB with a 5% margin.
+Missing profile information yields `None`.
 
 ## Guides and examples
 

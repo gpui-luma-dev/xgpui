@@ -127,7 +127,7 @@ Measured with 4 × 4K engines at a GPU-saturating load on an Intel Iris Xe: the 
 
 - **Tested hardware:** Apple M-series; Intel Iris Xe (Fedora 44 and Windows 11); Intel Arc 140T (Windows 11); AMD Radeon 780M (Linux). NVIDIA GPUs are untested.
 - **One GPU at a time.** The engine must run on the compositor's GPU; on a machine with two GPUs an engine on the other one is refused with `Unsupported`. Helping engines pick the compositor's GPU is not planned; contributions are welcome ([#253](https://github.com/gpui-luma-dev/xgpui/issues/253)). Creating the surface succeeds; the refusal comes at the first composition, as [`unsupported()`](#errors). The reason names the cause where the platform can tell: on Windows, `engine and compositor use different GPUs (engine adapter …, compositor adapter …)` with both adapter LUIDs; on Linux, `the compositor cannot import the engine's memory (different GPU or driver?)`.
-- **Colour:** Linux shows wide content as the sRGB preview until [#146](https://github.com/gpui-luma-dev/xgpui/issues/146).
+- **Colour.** Linux wide SDR requires a Wayland window with negotiated P3 output. Other windows use the sRGB preview.
 - **Engines:** wgpu on all three platforms and raw Metal on macOS; raw Vulkan and D3D12 engines have no adapter yet.
 
 ## Examples

@@ -13,7 +13,7 @@ use xgpui_gamut::{
 };
 
 #[derive(Parser)]
-#[command(about = "Wide-surface / sRGB-control compositing lab (Metal / Direct3D 11)")]
+#[command(about = "Wide-surface / sRGB-control compositing lab (Metal / Direct3D 11 / Wayland)")]
 struct Options {
     #[arg(long)]
     headless: bool,
@@ -141,7 +141,15 @@ impl Lab {
 impl Render for Lab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.wide = window.color_status().effective() == WindowColorMode::WideGamutSdr;
-        let mode = if self.wide {
+        let mode = if cfg!(target_os = "linux") && self.wide {
+            if self.gradient {
+                "Instanced OkLab gradients · Wayland P3 SDR"
+            } else if self.painter.is_some() {
+                "Instanced P3 fills · Wayland P3 SDR"
+            } else {
+                "Offscreen P3 surfaces · Wayland P3 SDR"
+            }
+        } else if self.wide {
             if self.painter.is_some() {
                 if self.gradient {
                     "Instanced OkLab gradients · Float16 output"
@@ -264,7 +272,11 @@ impl Render for Lab {
             )))
             .child(controls)
             .child(canvas)
-            .child(div().text_sm().child("Controls remain sRGB. Overlays use linear composition at surface boundaries. HDR is off."))
+            .child(div().text_sm().child(if cfg!(target_os = "linux") {
+                "Controls use sRGB colors. Wayland blends overlays in the encoded output space. HDR is off."
+            } else {
+                "Controls remain sRGB. Overlays use linear composition at surface boundaries. HDR is off."
+            }))
     }
 }
 fn main() -> Result<()> {

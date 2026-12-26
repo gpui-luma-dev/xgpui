@@ -763,7 +763,7 @@ impl WgpuContext {
             Self::create_device(adapter).await?;
         // Test with the configuration the renderer will use, so that it doesn't need to
         // configure the surface a second time.
-        let (surface_config, _, _) =
+        let (surface_config, ..) =
             WgpuRenderer::surface_configuration(surface, adapter, &device, config)?;
         let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let out_of_memory_scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);

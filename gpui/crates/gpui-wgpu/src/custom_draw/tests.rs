@@ -281,7 +281,7 @@ fn wgpu_custom_uniform_arena_preserves_draws_growth_and_queued_frames() -> Resul
     let (host, format) = crate::WgpuContext::new_headless()?;
     let device = &host.device;
     let mut compositor = CustomCompositor::new(device, format);
-    compositor.begin_uniforms(device, 0)?;
+    compositor.begin_uniforms(device, 0, Default::default())?;
     assert_eq!(compositor.uniforms.creations, 0);
     let source = new_texture(device, size(DevicePixels(8), DevicePixels(8)), format)?;
     let view = source.create_view(&Default::default());
@@ -310,11 +310,15 @@ fn wgpu_custom_uniform_arena_preserves_draws_growth_and_queued_frames() -> Resul
     for (phase, count) in [2, 7, 60, 300, 3, 300].into_iter().enumerate() {
         if phase == 3 {
             let capacity = compositor.uniforms.capacity;
-            assert!(compositor.begin_uniforms(device, usize::MAX).is_err());
+            assert!(
+                compositor
+                    .begin_uniforms(device, usize::MAX, Default::default())
+                    .is_err()
+            );
             assert_eq!(compositor.uniforms.capacity, capacity);
         }
         let before = compositor.uniforms.creations;
-        compositor.begin_uniforms(device, count)?;
+        compositor.begin_uniforms(device, count, Default::default())?;
         assert!(
             compositor
                 .uniforms
@@ -333,7 +337,7 @@ fn wgpu_custom_uniform_arena_preserves_draws_growth_and_queued_frames() -> Resul
                     draw,
                     &source,
                     None,
-                    false,
+                    SourceKind::Custom,
                     size(DevicePixels(128), DevicePixels(8)),
                 )
             })
