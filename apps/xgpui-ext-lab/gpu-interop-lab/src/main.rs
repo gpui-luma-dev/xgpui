@@ -57,8 +57,7 @@ mod lab {
         /// Use a standard SDR window and BGRA8 sRGB slots.
         #[arg(long)]
         sdr: bool,
-        /// Use RGBA16F linear-P3 slots even without a wide window (Linux shows
-        /// them as a mapped sRGB preview; macOS and Windows require a wide window).
+        /// Use RGBA16F linear-P3 slots even when displaying an sRGB preview.
         #[arg(long)]
         p3: bool,
         /// Ring length (2..=8).
@@ -513,6 +512,7 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
 
     impl Render for Lab {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.wide = window.color_status().is_presenting_p3();
             let now = Instant::now();
             if let Some(last) = self.last_frame.replace(now) {
                 self.frame_times
@@ -729,7 +729,7 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
                 if self.wide {
                     "wide-gamut SDR window"
                 } else {
-                    "standard SDR window"
+                    "sRGB preview"
                 },
                 desc.width,
                 desc.height,
@@ -875,9 +875,10 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
                         } else {
                             xgpui_ext_lab::negotiate_wide(window)
                         };
-                        let wide =
-                            window.color_status().effective() == WindowColorMode::WideGamutSdr;
-                        let format = if wide || options.p3 {
+                        let wide = window.color_status().is_presenting_p3();
+                        let format = if options.p3
+                            || (!options.sdr && window.color_status().supports_wide_gamut_sdr())
+                        {
                             SurfaceFormat::Rgba16FloatLinearP3
                         } else {
                             SurfaceFormat::Bgra8Srgb

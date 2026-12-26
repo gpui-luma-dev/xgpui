@@ -99,7 +99,7 @@ impl TypographyDemo {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.presentation_error = window.set_color_mode(mode).err().map(|e| e.to_string());
+        self.presentation_error = xgpui_ext_lab::request_presentation(window, mode);
         cx.notify();
     }
     fn apply_style(&mut self, cx: &mut Context<Self>) {
@@ -329,7 +329,7 @@ impl Render for TypographyDemo {
                         window.color_status().display_wide_gamut(), window.scale_factor())))
                     .child(div().text_size(px(13.)).child(self.presentation_error.clone().unwrap_or_else(|| {
                         if window.color_status().requested() == WindowColorMode::WideGamutSdr
-                            && window.color_status().effective() != WindowColorMode::WideGamutSdr {
+                            && !window.color_status().is_pending() && !window.color_status().is_presenting_p3() {
                             "Wide gamut is not effective: this run does not validate issue #53.".into()
                         } else {
                             "Issue #53: verify effects with Effective: WideGamutSdr on native macOS/Metal.".into()

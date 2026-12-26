@@ -236,7 +236,7 @@ impl EngineSurface {
             let ns = u64::try_from(refresh.as_nanos()).unwrap_or(u64::MAX);
             self.0.feedback.refresh_ns.store(ns, Ordering::Relaxed);
         }
-        let wide = window.color_status().effective() == gpui::WindowColorMode::WideGamutSdr;
+        let wide = window.color_status().is_presenting_p3();
         if let Some(content) = self.content_for(wide) {
             window.paint_custom(
                 CustomGeometry::RoundedRect {

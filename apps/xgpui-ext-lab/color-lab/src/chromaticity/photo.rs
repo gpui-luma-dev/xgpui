@@ -126,7 +126,7 @@ impl Photo {
     pub(super) fn check(&mut self, window: &mut Window) {
         let result = (|| -> anyhow::Result<String> {
             anyhow::ensure!(
-                window.color_status().effective() == WindowColorMode::WideGamutSdr,
+                window.color_status().is_presenting_p3(),
                 "Select Window output: Extended for Metal FP16 readback"
             );
             anyhow::ensure!(

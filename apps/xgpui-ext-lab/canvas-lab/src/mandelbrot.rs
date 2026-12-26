@@ -425,7 +425,7 @@ impl Lab {
         }
         // The native GPU producer has an explicit wide-SDR output contract.
         // MediaImage provides the mapped sRGB preview on other hosts.
-        if window.color_status().effective() != WindowColorMode::WideGamutSdr {
+        if !window.color_status().is_presenting_p3() {
             self.fractal.force_cpu = true;
         }
         let view = View::new(self.camera, viewport, window.scale_factor());
@@ -545,7 +545,7 @@ impl Lab {
         let token = generation.load(Ordering::Relaxed);
         let loader = self.fractal.loader.clone();
         #[cfg(target_os = "macos")]
-        let native_upload = window.color_status().effective() == WindowColorMode::WideGamutSdr;
+        let native_upload = window.color_status().is_presenting_p3();
         cx.spawn(async move |this, cx| {
             let result = async {
                 let cancel = generation.clone();
@@ -636,7 +636,7 @@ impl Lab {
             |_, _, _| (),
             move |bounds, _, window, _| {
                 window.paint_quad(fill(bounds, rgb(0x050810)));
-                let wide = window.color_status().effective() == WindowColorMode::WideGamutSdr;
+                let wide = window.color_status().is_presenting_p3();
                 window.with_content_mask(Some(ContentMask { bounds }), |window| {
                     if let Some(frame) = pending {
                         // Prepare the complete successor without sampling it yet.

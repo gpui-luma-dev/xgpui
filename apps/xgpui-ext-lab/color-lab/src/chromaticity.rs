@@ -202,7 +202,7 @@ impl Lab {
             // The workspace negotiated the color mode when it opened the window
             // and shows any fallback notice. This view is created during
             // drawing, when the mode can't change, so it only reads the result.
-            s.wide = window.color_status().effective() == WindowColorMode::WideGamutSdr;
+            s.wide = window.color_status().is_presenting_p3();
         }
         if let Err(error) = metadata::fixtures() {
             s.error = Some(format!("ICC fixtures: {error:#}"));
@@ -345,8 +345,8 @@ impl Lab {
     /// Window output choice: requests sRGB or extended (wide-gamut SDR)
     /// composition for this window. It is a setting, not a display report.
     fn window_mode_controls(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let wide = window.color_status().effective() == WindowColorMode::WideGamutSdr;
-        let supported = window.color_status().supports_wide_gamut_sdr();
+        let wide = window.color_status().is_presenting_p3();
+        let supported = window.color_status().can_present_p3();
         div()
             .flex()
             .flex_wrap()
@@ -419,27 +419,21 @@ impl Lab {
                         }
                     }
                     8 | 22 | 23 => {
-                        if action != 22 && !window.color_status().supports_wide_gamut_sdr() {
+                        if action != 22 && !window.color_status().can_present_p3() {
                             s.error = Some("Wide-gamut output isn’t available with the current display and graphics setup. Using standard SDR.".into());
                             cx.notify();
                             return;
                         }
                         let requested = if action == 22
                             || (action == 8
-                                && window.color_status().requested()
-                                    == WindowColorMode::WideGamutSdr)
+                                && window.color_status().is_presenting_p3())
                         {
                             WindowColorMode::Default
                         } else {
                             WindowColorMode::WideGamutSdr
                         };
-                        match window.set_color_mode(requested) {
-                            Ok(status) => {
-                                s.wide = status.effective() == WindowColorMode::WideGamutSdr;
-                                s.error = None;
-                            }
-                            Err(e) => s.error = Some(format!("Wide presentation: {e:#}")),
-                        };
+                        s.error = xgpui_ext_lab::request_presentation(window, requested);
+                        s.wide = window.color_status().is_presenting_p3();
                         cx.notify();
                         return;
                     }
@@ -718,7 +712,7 @@ impl Lab {
 }
 impl Render for Lab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.wide = window.color_status().effective() == WindowColorMode::WideGamutSdr;
+        self.wide = window.color_status().is_presenting_p3();
         if self.flowers_open {
             return self.render_flowers(window, cx).into_any_element();
         }

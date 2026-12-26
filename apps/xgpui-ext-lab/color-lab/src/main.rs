@@ -22,7 +22,7 @@ struct ColorLab {
 impl Render for ColorLab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let status = window.color_status();
-        let wide = status.effective() == WindowColorMode::WideGamutSdr && self.painter.is_some();
+        let wide = status.is_presenting_p3() && self.painter.is_some();
         let srgb = color_samples::rows(self.preset, self.policy, self.translucent).unwrap();
         let p3 = color_samples::rows_in_space(
             self.preset,
@@ -51,7 +51,7 @@ impl Render for ColorLab {
                         div().flex_1().h_full().child(canvas(|_,_,_|(),move |bounds,_,window,_| {painter.paint_color(window,bounds,px(0.),&color).expect("native P3 swatch");}).size_full())
                     }))))
             }))
-            .child("32 discrete reference samples per row, shared with the Wasm demo. P3 samples map to P3; sRGB samples map to sRGB. Alpha composites over the same background. Native P3 requires effective WideGamutSdr; display reporting does not verify calibration.")
+            .child("32 discrete reference samples per row, shared with the Wasm demo. P3 samples map to P3; sRGB samples map to sRGB. Alpha composites over the same background. Native P3 requires wide SDR without a known display restriction. Display reporting does not verify calibration.")
     }
 }
 

@@ -57,7 +57,7 @@ impl Render for FloatLab {
             }
         }
         let status = window.color_status();
-        let accepted = status.effective() == WindowColorMode::WideGamutSdr;
+        let accepted = status.is_presenting_p3();
         let matrix = ColorMatrix::identity(ImagePrimaries::DisplayP3)
             .exposure([0., -1., 1., 2.][self.exposure])
             .unwrap()

@@ -118,6 +118,24 @@ impl WindowColorStatus {
     pub fn supports_wide_gamut_sdr(&self) -> bool {
         self.supports_wide_gamut_sdr
     }
+    /// Whether automatic P3 output is appropriate on the current display.
+    /// Unknown primaries allow negotiation. A known narrow profile or an
+    /// explicit fallback calls for an sRGB preview. This is not calibration.
+    /// Request wide SDR even if the initial profile is unavailable, since
+    /// some platforms only report primaries after negotiation.
+    pub fn can_present_p3(&self) -> bool {
+        self.supports_wide_gamut_sdr
+            && self.display_wide_gamut != Some(false)
+            && self.fallback.is_none()
+    }
+
+    /// Whether to use P3 content for this frame instead of an sRGB preview.
+    /// A queued request leaves the currently effective mode in force.
+    /// Use `effective` directly for low-level surface format validation.
+    pub fn is_presenting_p3(&self) -> bool {
+        self.effective == WindowColorMode::WideGamutSdr && self.can_present_p3()
+    }
+
     /// OS display-profile evidence; `None` means unknown, not unsupported.
     pub fn display_wide_gamut(&self) -> Option<bool> {
         self.display_wide_gamut
@@ -131,6 +149,38 @@ impl WindowColorStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn p3_content_follows_effective_mode_and_display_evidence() {
+        use WindowColorFallback::*;
+        use WindowColorMode::{Default as Sdr, WideGamutSdr as Wide};
+        for (mode, support, display, fallback, capable, active) in [
+            (Sdr, true, None, None, true, false),
+            (Wide, true, None, None, true, true),
+            (Wide, true, Some(true), None, true, true),
+            (Wide, true, Some(false), None, false, false),
+            (Wide, false, Some(true), None, false, false),
+            (
+                Wide,
+                true,
+                Some(true),
+                Some(ColorManagementDisabled),
+                false,
+                false,
+            ),
+            (Wide, true, None, Some(PlatformPolicy), false, false),
+            (Sdr, true, None, Some(SdrDisplay), false, false),
+        ] {
+            let status = WindowColorStatus::new(Wide, mode, support, display, fallback);
+            assert_eq!(status.can_present_p3(), capable, "{status:?}");
+            assert_eq!(status.is_presenting_p3(), active, "{status:?}");
+        }
+        for (requested, current, active) in [(Wide, Sdr, false), (Sdr, Wide, true)] {
+            let status =
+                WindowColorStatus::new(requested, current, true, None, None).with_pending(true);
+            assert_eq!(status.is_presenting_p3(), active);
+        }
+    }
 
     #[test]
     fn pending_and_display_are_additive_and_default_to_absent() {
