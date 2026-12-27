@@ -205,9 +205,19 @@ impl Snapshot {
         p.reduced_motion = p.reduced_motion.or(f.reduced_motion);
         p.text_scale = p.text_scale.or(f.text_scale);
         p.font = p.font.take().or_else(|| f.font.clone());
-        p.titlebar_double_click = p.titlebar_double_click.or(f.titlebar_double_click);
-        p.titlebar_middle_click = p.titlebar_middle_click.or(f.titlebar_middle_click);
-        p.titlebar_right_click = p.titlebar_right_click.or(f.titlebar_right_click);
+        // Like the button layout, these portal keys are GNOME-specific.
+        // Prefer each supported KWin action independently, including Nothing.
+        let action = |portal: Option<gpui::TitlebarAction>,
+                      native: Option<gpui::TitlebarAction>| {
+            if session == Desktop::Kde {
+                native.or(portal)
+            } else {
+                portal.or(native)
+            }
+        };
+        p.titlebar_double_click = action(p.titlebar_double_click, f.titlebar_double_click);
+        p.titlebar_middle_click = action(p.titlebar_middle_click, f.titlebar_middle_click);
+        p.titlebar_right_click = action(p.titlebar_right_click, f.titlebar_right_click);
         self.appearance = self.appearance.or(fallback.appearance);
         self.cursor_theme = self.cursor_theme.or_else(|| fallback.cursor_theme.clone());
         self.cursor_size = self.cursor_size.or(fallback.cursor_size);
@@ -381,6 +391,44 @@ mod tests {
                     .button_layout
                     .as_deref(),
                 Some(expected)
+            );
+        }
+    }
+
+    #[test]
+    fn titlebar_actions_follow_the_session_per_button() {
+        use gpui::TitlebarAction::{Menu, Minimize, None as NoAction, ToggleMaximize};
+        let mut native = Snapshot {
+            preferences: gpui::DesktopPreferences {
+                titlebar_double_click: Some(NoAction),
+                titlebar_right_click: Some(Minimize),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        for (session, middle, expected) in [
+            (Desktop::Kde, Some(Menu), [NoAction, Menu, Minimize]),
+            (Desktop::Kde, None, [NoAction, NoAction, Minimize]),
+            (Desktop::Gnome, Some(Menu), [ToggleMaximize, NoAction, Menu]),
+        ] {
+            native.preferences.titlebar_middle_click = middle;
+            let portal = Snapshot {
+                preferences: gpui::DesktopPreferences {
+                    titlebar_double_click: Some(ToggleMaximize),
+                    titlebar_middle_click: Some(NoAction),
+                    titlebar_right_click: Some(Menu),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let p = portal.with_fallback(&native, session).preferences;
+            assert_eq!(
+                [
+                    p.titlebar_double_click,
+                    p.titlebar_middle_click,
+                    p.titlebar_right_click
+                ],
+                expected.map(Some)
             );
         }
     }
