@@ -678,7 +678,7 @@ impl Flowers {
                 "available on macOS and Windows only; this host cannot read back the extended frame"
             );
             anyhow::ensure!(
-                window.color_status().effective() == WindowColorMode::WideGamutSdr && !self.preview,
+                window.color_status().is_presenting_wide_gamut_sdr() && !self.preview,
                 "Select Window output: Extended and ProPhoto image: extended for the FP16 readback"
             );
             anyhow::ensure!(self.view == View::Wipe, "Use the wipe view");
@@ -758,14 +758,14 @@ pub(super) struct Presentation {
     pub(super) warning: Option<&'static str>,
 }
 pub(super) fn presentation(status: WindowColorStatus, preview: bool) -> Presentation {
-    let extended = status.effective() == WindowColorMode::WideGamutSdr && !preview;
+    let extended = status.is_presenting_wide_gamut_sdr() && !preview;
     let evidence = match status.display_wide_gamut() {
         Some(true) => DisplayEvidence::Wide,
         Some(false) => DisplayEvidence::Standard,
         None => DisplayEvidence::Unknown,
     };
-    let composition = if status.effective() != WindowColorMode::WideGamutSdr {
-        "sRGB output (standard window mode): stored colors are mapped to sRGB before display"
+    let composition = if !status.is_presenting_wide_gamut_sdr() {
+        "sRGB preview: stored colors are mapped to sRGB before display"
     } else if preview {
         "explicit sRGB preview: stored colors are mapped to sRGB before display"
     } else if cfg!(target_os = "macos") {
@@ -780,8 +780,8 @@ pub(super) fn presentation(status: WindowColorStatus, preview: bool) -> Presenta
             "the OS reports wide-gamut primaries for this display (OS metadata, not a measurement)"
         }
         DisplayEvidence::Standard => "the OS reports a standard-gamut (sRGB-class) display",
-        DisplayEvidence::Unknown if status.effective() == WindowColorMode::WideGamutSdr => {
-            "no wide-gamut evidence from the OS for this display; treat it as sRGB"
+        DisplayEvidence::Unknown if status.is_presenting_wide_gamut_sdr() => {
+            "display gamut unknown; P3 composition is active"
         }
         DisplayEvidence::Unknown => {
             "not reported; some systems report display primaries only while Window output: Extended is selected"
@@ -789,6 +789,9 @@ pub(super) fn presentation(status: WindowColorStatus, preview: bool) -> Presenta
     };
     let warning = match (evidence, extended) {
         (DisplayEvidence::Wide, true) => None,
+        (DisplayEvidence::Unknown, true) => Some(
+            "The display is not known to be wide gamut. P3 composition is active, but visible differences depend on the panel.",
+        ),
         (DisplayEvidence::Wide, false) => Some(
             "The OS reports a wide-gamut display, but output here is sRGB. Select Window output: Extended and ProPhoto image: extended to show colors beyond sRGB.",
         ),
@@ -836,7 +839,7 @@ impl Lab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let wide = window.color_status().effective() == WindowColorMode::WideGamutSdr;
+        let wide = window.color_status().is_presenting_wide_gamut_sdr();
         if let Some(flowers) = &mut self.flowers {
             flowers.poll(window);
         }
@@ -985,7 +988,7 @@ mod tests {
                 for preview in [false, true] {
                     let status = WindowColorStatus::new(effective, effective, true, evidence, None);
                     let shown = presentation(status, preview);
-                    let extended = effective == WideGamutSdr && !preview;
+                    let extended = effective == WideGamutSdr && evidence != Some(false) && !preview;
                     let claim = shown.display.contains("reports wide-gamut primaries");
                     assert_eq!(
                         claim,
@@ -1004,11 +1007,11 @@ mod tests {
                 }
             }
         }
-        // Windows SDR monitor in wide mode: no evidence, so it is treated as sRGB.
+        // Unknown primaries permit P3 composition without claiming display coverage.
         let windows_sdr = WindowColorStatus::new(WideGamutSdr, WideGamutSdr, true, None, None);
         let shown = presentation(windows_sdr, false);
         assert_eq!(shown.evidence, DisplayEvidence::Unknown);
-        assert!(shown.display.contains("treat it as sRGB"));
+        assert!(shown.display.contains("display gamut unknown"));
         assert!(
             shown
                 .warning

@@ -73,7 +73,7 @@ jobs:
         run: cargo test --locked --config .cargo/validation.toml -p xgpui-ext-lab --bin svg-lab --features wgpu animation_invalidates_backdrop
       - name: Build the real-window test (outside the smoke script's 60 s run limit)
         if: ${{ !cancelled() }}
-        run: cargo test --locked --config .cargo/validation.toml --manifest-path apps/xgpui-ext-lab/Cargo.toml --features linux-window-tests,runtime-shaders,portable-shaders,wgpu --test linux_windows --no-run
+        run: cargo test --locked --config .cargo/validation.toml --manifest-path apps/xgpui-ext-lab/Cargo.toml --features linux-window-tests,runtime-shaders,portable-shaders,wgpu --test linux_windows --test color_mode_window --no-run
       - name: Real windows under Weston (Wayland) and Xvfb (X11)
         if: ${{ !cancelled() }}
         run: dbus-run-session -- bash .github/linux/window-smoke.sh

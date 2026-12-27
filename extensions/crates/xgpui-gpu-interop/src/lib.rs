@@ -94,8 +94,8 @@ pub enum SurfaceFormat {
     Bgra8Srgb,
     /// RGBA16 float, associated alpha, linear Display P3/D65. Shown in wide
     /// gamut in a window that negotiated `WindowColorMode::WideGamutSdr`
-    /// (macOS and Windows), and as a mapped sRGB preview in any other window
-    /// and on Linux (#146). Slots also allow storage (compute) writes.
+    /// and as a mapped sRGB preview in other windows. Slots also allow
+    /// storage (compute) writes.
     Rgba16FloatLinearP3,
 }
 impl SurfaceFormat {
@@ -120,12 +120,8 @@ impl SurfaceFormat {
     pub(crate) fn color_mode(self, wide: bool) -> gpui::ImageColorMode {
         match self {
             Self::Bgra8Srgb => gpui::ImageColorMode::EncodedSrgb,
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
             Self::Rgba16FloatLinearP3 if wide => gpui::ImageColorMode::LinearP3Wide,
-            Self::Rgba16FloatLinearP3 => {
-                let _ = wide;
-                gpui::ImageColorMode::LinearP3Preview
-            }
+            Self::Rgba16FloatLinearP3 => gpui::ImageColorMode::LinearP3Preview,
         }
     }
     /// Whether engines may bind slots as storage textures (compute writes).

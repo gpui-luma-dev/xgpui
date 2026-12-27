@@ -3767,6 +3767,21 @@ impl Window {
         Ok(status)
     }
 
+    /// Request a presentation mode unless it is already active or queued.
+    /// Use this outside drawing when applying page preferences. A different
+    /// pending request must be replaced even if the desired mode is still
+    /// effective. Use [`Self::set_color_mode`] to force renegotiation.
+    pub fn ensure_color_mode(
+        &mut self,
+        mode: crate::WindowColorMode,
+    ) -> anyhow::Result<crate::WindowColorStatus> {
+        let status = self.color_status();
+        if status.requested() == mode && (status.is_pending() || status.effective() == mode) {
+            return Ok(status);
+        }
+        self.set_color_mode(mode)
+    }
+
     /// Inspect this window's last negotiated color configuration.
     pub fn color_status(&self) -> crate::WindowColorStatus {
         self.platform_window.color_status()

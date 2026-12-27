@@ -34,16 +34,33 @@ impl LabApp for App {
 }
 
 /// Attempt native wide SDR, retaining a usable default presentation on failure.
-/// A notice is returned whenever the effective presentation is standard SDR.
+/// Accepted pending requests keep their current output until negotiation finishes.
 pub fn negotiate_wide(window: &mut Window) -> Option<String> {
-    negotiate_with(|mode| window.set_color_mode(mode))
+    request_presentation(window, WindowColorMode::WideGamutSdr)
+}
+
+/// Apply a lab selection outside drawing. Preserve accepted requests while
+/// the compositor applies them or the window moves between displays.
+pub fn request_presentation(window: &mut Window, mode: WindowColorMode) -> Option<String> {
+    if mode == WindowColorMode::WideGamutSdr {
+        negotiate_with(|mode| window.ensure_color_mode(mode))
+    } else {
+        window
+            .ensure_color_mode(mode)
+            .err()
+            .map(|error| format!("SDR request failed: {error}"))
+    }
 }
 
 fn negotiate_with(
     mut set_mode: impl FnMut(WindowColorMode) -> anyhow::Result<WindowColorStatus>,
 ) -> Option<String> {
     match set_mode(WindowColorMode::WideGamutSdr) {
-        Ok(status) if status.effective() == WindowColorMode::WideGamutSdr => None,
+        Ok(status)
+            if status.is_pending() || status.effective() == WindowColorMode::WideGamutSdr =>
+        {
+            None
+        }
         result => {
             let reason = match result {
                 Ok(_) => "the backend selected standard SDR".to_owned(),
@@ -99,6 +116,21 @@ mod tests {
         });
         assert!(notice.unwrap().contains("Using standard SDR"));
         assert_eq!(requests.len(), 2);
+    }
+
+    #[::core::prelude::v1::test]
+    fn queued_and_negotiated_requests_are_preserved() {
+        for (effective, display, pending) in [
+            (WindowColorMode::Default, None, true),
+            (WindowColorMode::WideGamutSdr, Some(false), false),
+        ] {
+            let notice = negotiate_with(|mode| {
+                assert_eq!(mode, WindowColorMode::WideGamutSdr);
+                Ok(WindowColorStatus::new(mode, effective, true, display, None)
+                    .with_pending(pending))
+            });
+            assert!(notice.is_none());
+        }
     }
 
     #[::core::prelude::v1::test]

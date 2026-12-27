@@ -605,9 +605,9 @@ cargo = ["test", "--features", "windows-window-tests", "--test", "windows_input"
 [[lab.task]]
 name = "color-mode"
 about = "A color-mode change requested during a draw applies and redraws"
-platforms = ["windows"]
+platforms = ["windows", "linux"]
 profile = "dev"
-cargo = ["test", "--features", "windows-window-tests", "--test", "color_mode_window"]
+cargo = ["test", "--features", "color-mode-window-tests", "--test", "color_mode_window"]
 
 [[lab.task]]
 name = "close"

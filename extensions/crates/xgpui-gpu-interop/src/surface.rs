@@ -179,16 +179,14 @@ impl EngineSurface {
     }
 
     /// Immutable snapshot of the latest presented frame, for scene placement
-    /// in a window whose effective color mode is wide-gamut SDR (macOS and
-    /// Windows). Use [`Self::preview_content`] for other windows, or
+    /// in a window whose effective color mode is wide-gamut SDR. Use [`Self::preview_content`] for other windows, or
     /// [`Self::paint`], which chooses for the window.
     pub fn content(&self) -> Option<Arc<dyn CustomContent>> {
         self.content_for(true)
     }
 
     /// Like [`Self::content`], for a window that is not wide-gamut: RGBA16F
-    /// slots are composited as an sRGB preview. BGRA8 slots, and every slot
-    /// on Linux, composite the same either way.
+    /// slots are composited as an sRGB preview. BGRA8 slots composite the same either way.
     pub fn preview_content(&self) -> Option<Arc<dyn CustomContent>> {
         self.content_for(false)
     }
@@ -238,7 +236,7 @@ impl EngineSurface {
             let ns = u64::try_from(refresh.as_nanos()).unwrap_or(u64::MAX);
             self.0.feedback.refresh_ns.store(ns, Ordering::Relaxed);
         }
-        let wide = window.color_status().effective() == gpui::WindowColorMode::WideGamutSdr;
+        let wide = window.color_status().is_presenting_wide_gamut_sdr();
         if let Some(content) = self.content_for(wide) {
             window.paint_custom(
                 CustomGeometry::RoundedRect {

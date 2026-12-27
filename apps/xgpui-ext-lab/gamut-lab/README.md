@@ -1,6 +1,6 @@
 # gamut-lab
 
-`xgpui-gamut` lab for macOS Metal and Windows D3D11: wide P3 surfaces and normal sRGB controls in one window.
+`xgpui-gamut` lab for macOS Metal, Windows D3D11 and Linux Wayland with wide P3 surfaces and normal sRGB controls in one window.
 
 ```sh
 cargo run --locked --config .cargo/validation.toml --manifest-path apps/xgpui-ext-lab/Cargo.toml --bin gamut-lab
@@ -15,8 +15,10 @@ Run `cargo run --locked --config .cargo/validation.toml --manifest-path apps/xgp
 for direct main-pass solids, or add `--gradient` for mapped OkLab gradients.
 Without these flags the lab retains the existing offscreen P3 producer path.
 Both paths use the same overlays, opacity, backdrop, ordering and presentation
-controls. `--sdr` selects the existing solid sRGB baseline. Headless capture works
-with either flag; it reports encode + readback time, not isolated GPU timing.
+controls. `--sdr` selects the existing solid sRGB baseline. On Linux, use the interactive views and
+`just window-probes color-mode` for presentation checks. Wayland window
+readback is unavailable. The Metal and D3D11 capture paths measure encoding
+and readback time together.
 
 ## Window backgrounds
 
@@ -42,7 +44,7 @@ Display capability and effective mode report negotiation, not measured calibrati
 
 ## Unsupported wide-gamut backends
 
-On Linux and other backends without native wide-gamut SDR presentation, startup
+On X11 and Wayland compositors without compatible P3 presentation, startup
 falls back to the sRGB baseline and displays a notice. P3 switching is unavailable
 when the backend does not support it. `--sdr` remains an explicit baseline option;
 `--instanced` and `--gradient` do not force unsupported wide output.

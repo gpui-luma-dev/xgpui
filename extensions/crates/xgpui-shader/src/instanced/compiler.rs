@@ -114,6 +114,8 @@ fn compile_impl<T: ShaderInstance>(
     let copy = (0..8)
         .map(|i| format!("out.data{i} = instance.data{i};"))
         .collect::<String>();
+    // The wgpu host reserves bits 30–31 for gamma 2.2 or sRGB-encoded P3.
+    // Native scRGB and linear P3 hosts retain their existing ABI.
     let output = if encoding == ShaderOutputEncoding::LinearRec2020 {
         r#"var rgb = color.rgb;
         if (host.pad & 1u) != 0u {
@@ -138,6 +140,19 @@ fn compile_impl<T: ShaderInstance>(
         return vec4(rgb * alpha, alpha);"#
     } else {
         "return vec4(select(color.rgb, color.rgb * alpha, host.premultiplied != 0u), alpha);"
+    };
+    let presentation = match encoding {
+        ShaderOutputEncoding::EncodedSrgb => {
+            r#"let c = select(pow((color.rgb + 0.055) / 1.055, vec3(2.4)), color.rgb / 12.92, color.rgb <= vec3(0.04045));
+            let p3 = vec3(dot(c,vec3(0.82246197,0.17753803,0.)),dot(c,vec3(0.03319420,0.96680580,0.)),dot(c,vec3(0.01708263,0.07239744,0.91051993)));"#
+        }
+        ShaderOutputEncoding::LinearDisplayP3 => "let p3 = color.rgb;",
+        ShaderOutputEncoding::LinearRec2020 => {
+            r#"let p3 = vec3(dot(color.rgb,vec3(1.343578253,-0.282179671,-0.061398582)),
+                dot(color.rgb,vec3(-0.065297453,1.075787916,-0.010490463)),
+                dot(color.rgb,vec3(0.002821787,-0.019598495,1.016776707)));"#
+        }
+        _ => anyhow::bail!("unsupported shader encoding"),
     };
     let glyph_resource = if glyph || path {
         "@group(1) @binding(0) var glyph_atlas: texture_2d<f32>;"
@@ -191,6 +206,17 @@ struct HostVarying {{
     let color = clamp(shade(ShaderInput(input.local, input.local * input.extent, input.extent, input.misc.y), parameters), vec4(0.), vec4(1.));
     {glyph_sample}
     let alpha = color.a * input.misc.x * {glyph_coverage};
+    let encoding = host.pad >> 30u;
+    if encoding != 0u {{
+        {presentation}
+        let bounded = saturate(p3);
+        var encoded = pow(bounded, vec3(1. / 2.2));
+        if encoding == 2u {{
+            encoded = select(1.055 * pow(bounded, vec3(1. / 2.4)) - 0.055,
+                12.92 * bounded, bounded <= vec3(0.0031308));
+        }}
+        return vec4(select(encoded, encoded * alpha, host.premultiplied != 0u), alpha);
+    }}
     {output}
 }}
 "#,

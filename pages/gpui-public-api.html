@@ -395,6 +395,31 @@ pub struct CustomDraw {
 impl From&lt;CustomDraw&gt; for Primitive { /* Custom(draw) */ }
 </code></pre>
 <h2 id="added-backend-crate-public-apis">ADDED backend-crate public APIs</h2>
+<h3>Automatic P3 output (proposed)</h3>
+<p><code>WindowColorStatus::can_present_wide_gamut_sdr()</code> combines backend support,
+display evidence and fallback policy. Unknown primaries allow P3.
+<code>is_presenting_wide_gamut_sdr()</code> also requires effective wide SDR for this frame.
+<code>Window::ensure_color_mode(mode)</code> reuses an active or pending
+request for the same mode. Existing <code>Window::set_color_mode</code>
+callers can still force negotiation. These additive queries
+preserve existing reports and serialization and require no migration.
+An extension could implement this policy, but the window status is shared by
+all renderers and labs without requiring a particular extension.</p>
+<h3>Wayland SDR presentation (proposed)</h3>
+<p><code>WgpuRenderer::supports_display_p3()</code> checks the selected
+swapchain format for native P3 support.
+<code>supports_p3_gamma22()</code> checks whether the format accepts explicit
+P3 samples when the platform supplies the color description.
+<code>draw_with_presentation(scene, wide, before_present)</code> pairs the
+pixel encoding with a surface update immediately before presentation.
+<code>WgpuDisplayP3Output(WgpuCustomOutput)</code> lets a producer identify
+straight-alpha encoded P3 textures for the private compositor. It is additive,
+requires no migration and has no serialized representation.
+These operations require the renderer’s private swapchain and submission
+order. An extension cannot provide them independently. Existing callers of
+<code>draw</code> keep default SDR behavior. These methods are additive,
+require no migration and change no serialized data. Use a matching
+<code>xgpui-shader</code> for the instanced WGSL encoding flags.</p>
 <p><strong>Required by:</strong> xgpui-shader for ordinary outputs; xgpui-gamut for typed wide-SDR outputs and shared contexts.</p>
 <p>These are GPUI renderer SDK additions, not <code>xgpui-shader</code> exports.
 Each renderer crate adds <code>pub mod custom_draw</code>.</p>

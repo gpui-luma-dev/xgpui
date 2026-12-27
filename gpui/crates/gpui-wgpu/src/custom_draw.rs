@@ -379,7 +379,9 @@ impl WgpuCustomContext {
                 && texture.mip_level_count() == 1
                 && texture.sample_count() == 1
                 && texture.depth_or_array_layers() == 1
-                && texture.usage().contains(wgpu::TextureUsages::TEXTURE_BINDING),
+                && texture
+                    .usage()
+                    .contains(wgpu::TextureUsages::TEXTURE_BINDING),
             "adopted texture must be a sampleable single-level 2D texture"
         );
         ensure!(
@@ -425,7 +427,11 @@ impl WgpuCustomContext {
             self.recording.state.load(Ordering::Acquire) == PENDING,
             "custom preparation is no longer writable"
         );
-        self.recording.waits.lock().unwrap().push((semaphore, value));
+        self.recording
+            .waits
+            .lock()
+            .unwrap()
+            .push((semaphore, value));
         Ok(())
     }
     /// Record preparation commands. Do not submit work or wait on the GPU here.
@@ -681,6 +687,19 @@ impl WgpuImageUploadContext {
     }
 }
 
+/// Straight-alpha, Display P3 encoded RGBA8 or BGRA8 using the sRGB transfer
+/// function. Return this from custom preparation only on wide SDR windows.
+/// The wrapped output retains the host's queue, lifetime and size checks.
+#[derive(Clone, Debug)]
+pub struct WgpuDisplayP3Output(pub WgpuCustomOutput);
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum SourceKind {
+    Native,
+    Custom,
+    DisplayP3,
+}
+
 /// Cacheable immutable producer output. Construct through the host context.
 #[derive(Clone, Debug)]
 pub struct WgpuCustomOutput {
@@ -879,6 +898,7 @@ pub(crate) struct CustomCompositor {
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     uniforms: UniformArena,
+    encoding: crate::wgpu_renderer::SdrEncoding,
     pub masks: CoverageCache<wgpu::Texture>,
     pub mask_bytes: usize,
 }
@@ -972,11 +992,18 @@ impl CustomCompositor {
             layout,
             sampler,
             uniforms: UniformArena::new(device),
+            encoding: Default::default(),
             masks: Default::default(),
             mask_bytes: 0,
         }
     }
-    pub(crate) fn begin_uniforms(&mut self, device: &wgpu::Device, count: usize) -> Result<()> {
+    pub(crate) fn begin_uniforms(
+        &mut self,
+        device: &wgpu::Device,
+        count: usize,
+        encoding: crate::wgpu_renderer::SdrEncoding,
+    ) -> Result<()> {
+        self.encoding = encoding;
         self.uniforms.begin(device, count)
     }
     pub(crate) fn upload_uniforms(&self, queue: &wgpu::Queue) {
@@ -988,7 +1015,7 @@ impl CustomCompositor {
         draw: &CustomDraw,
         source: &wgpu::Texture,
         mask: Option<&wgpu::Texture>,
-        native: bool,
+        kind: SourceKind,
         viewport: Size<DevicePixels>,
     ) -> PreparedDraw {
         let adjustments = draw.content.image_linear_adjustments();
@@ -1000,13 +1027,17 @@ impl CustomCompositor {
             .unwrap_or([0., 0., 1., 1.]);
         let linear = [
             if adjustments.is_some() { 1. } else { 0. },
-            draw.content.image_color_mode().shader_value(),
+            if kind == SourceKind::DisplayP3 {
+                5.
+            } else {
+                draw.content.image_color_mode().shader_value()
+            },
             if adjustments.is_some_and(|v| v.is_p3()) {
                 1.
             } else {
                 0.
             },
-            0.,
+            self.encoding as u32 as f32,
         ];
         let params: [[f32; 4]; 9] = [
             [
@@ -1031,7 +1062,7 @@ impl CustomCompositor {
                 viewport.width.0 as f32,
                 viewport.height.0 as f32,
                 draw.opacity * draw.content.image_sample_opacity().clamp(0., 1.),
-                u32::from(mask.is_some()) as f32 + if native { 2. } else { 0. },
+                u32::from(mask.is_some()) as f32 + if kind == SourceKind::Native { 2. } else { 0. },
             ],
             transform[0],
             transform[1],

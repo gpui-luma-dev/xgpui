@@ -23,6 +23,10 @@ xgpui-color = { path = "../xgpui-color" , package = "xgpui-color", version = "0.
 anyhow = "1"
 gpui = { path = "../../../gpui/crates/gpui" , package = "xgpui", version = "9.0.0" }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui-wgpu = { path = "../../../gpui/crates/gpui-wgpu", package = "xgpui-wgpu", version = "8.0.0" }
+half = "2"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui-apple = { path = "../../../gpui/crates/gpui-apple" , package = "xgpui-apple", version = "10.0.0" }
 objc2-metal = { version = "0.3", default-features = false, features = ["MTLAllocation", "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLDevice", "MTLPixelFormat", "MTLRenderCommandEncoder", "MTLRenderPass", "MTLResource", "MTLTexture"] }

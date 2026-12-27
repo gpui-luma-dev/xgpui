@@ -20,10 +20,11 @@ default = ["native"]
 native = []
 web = ["xgpui-color/icc"]
 native-window-tests = ["native"]
-linux-window-tests = ["native"]
+linux-window-tests = ["color-mode-window-tests"]
+color-mode-window-tests = ["native"]
 # Real-window behavior probes for #284 (packages 09 and 06), run by the epic
 # validation workflow.
-windows-window-tests = ["native"]
+windows-window-tests = ["color-mode-window-tests"]
 shader-window-tests = ["native"]
 macos-window-tests = ["native", "test-support"]
 # Enable the tests in the shared GPUI input example reused by text-lab.
@@ -246,7 +247,7 @@ required-features = ["windows-window-tests"]
 name = "color_mode_window"
 path = "tests/color_mode_window.rs"
 harness = false
-required-features = ["windows-window-tests"]
+required-features = ["color-mode-window-tests"]
 
 [[test]]
 name = "text_layout_direction_window"

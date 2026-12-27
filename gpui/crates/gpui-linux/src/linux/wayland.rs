@@ -1,5 +1,6 @@
 mod client;
 mod clipboard;
+mod color;
 mod cursor;
 mod display;
 mod frame_diagnostics;

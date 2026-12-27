@@ -148,8 +148,15 @@ fn linux_p3_frame_composites_as_preview() {
             a: 1.,
         },
     );
+    assert_eq!(
+        target.surface().content().unwrap().image_color_mode(),
+        gpui::ImageColorMode::LinearP3Wide
+    );
     let image = renderer
-        .render_scene_to_image(&scene(target.surface().content().unwrap()), viewport())
+        .render_scene_to_image(
+            &scene(target.surface().preview_content().unwrap()),
+            viewport(),
+        )
         .unwrap();
     let pixel = image.get_pixel(16, 8).0;
     assert!(near(pixel, [188, 188, 188, 255]), "{pixel:?}");

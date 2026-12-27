@@ -13,7 +13,7 @@ use xgpui_gamut::{
 };
 
 #[derive(Parser)]
-#[command(about = "Wide-surface / sRGB-control compositing lab (Metal / Direct3D 11)")]
+#[command(about = "Wide-surface / sRGB-control compositing lab (Metal / Direct3D 11 / Wayland)")]
 struct Options {
     #[arg(long)]
     headless: bool,
@@ -156,8 +156,16 @@ impl Lab {
 }
 impl Render for Lab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.wide = window.color_status().effective() == WindowColorMode::WideGamutSdr;
-        let mode = if self.wide {
+        self.wide = window.color_status().is_presenting_wide_gamut_sdr();
+        let mode = if cfg!(target_os = "linux") && self.wide {
+            if self.gradient {
+                "Instanced OkLab gradients · Wayland P3 SDR"
+            } else if self.painter.is_some() {
+                "Instanced P3 fills · Wayland P3 SDR"
+            } else {
+                "Offscreen P3 surfaces · Wayland P3 SDR"
+            }
+        } else if self.wide {
             if self.painter.is_some() {
                 if self.gradient {
                     "Instanced OkLab gradients · Float16 output"
@@ -232,21 +240,24 @@ impl Render for Lab {
             .py_2()
             .rounded_md()
             .bg(rgb(0x374151))
-            .when(status.supports_wide_gamut_sdr(), |s| s.hover(|s| s.bg(rgb(0x4b5563))))
+            .when(status.can_present_wide_gamut_sdr(), |s| {
+                s.hover(|s| s.bg(rgb(0x4b5563)))
+            })
             .on_click(cx.listener(|this, _, window, cx| {
-                if !window.color_status().supports_wide_gamut_sdr() { return; }
+                if !window.color_status().can_present_wide_gamut_sdr() {
+                    return;
+                }
                 this.notice = if this.wide {
-                    window.set_color_mode(WindowColorMode::Default).err()
-                        .map(|error| format!("SDR request failed: {error}"))
+                    xgpui_ext_lab::request_presentation(window, WindowColorMode::Default)
                 } else {
                     xgpui_ext_lab::negotiate_wide(window)
                 };
-                this.wide = window.color_status().effective() == WindowColorMode::WideGamutSdr;
+                this.wide = window.color_status().is_presenting_wide_gamut_sdr();
                 cx.notify();
             }))
             .child(if self.wide {
                 "Switch to sRGB"
-            } else if !status.supports_wide_gamut_sdr() {
+            } else if !status.can_present_wide_gamut_sdr() {
                 "Current setup: standard SDR"
             } else {
                 "Switch to P3"
@@ -300,20 +311,41 @@ impl Render for Lab {
             .flex()
             .flex_col()
             .gap_2()
-            .when(!solid, |header| header.p_3().rounded_lg().bg(rgba(0x202025e0)))
-            .child(div().text_xl().child(if self.wide { "Gamut Lab — wide SDR composition" } else { "Gamut Lab — standard SDR baseline" }))
+            .when(!solid, |header| {
+                header.p_3().rounded_lg().bg(rgba(0x202025e0))
+            })
+            .child(div().text_xl().child(if self.wide {
+                "Gamut Lab — wide SDR composition"
+            } else {
+                "Gamut Lab — standard SDR baseline"
+            }))
             .child(div().child(mode))
-            .child(div().text_sm().child(format!("Requested: {:?} · Effective: {:?} · Display wide gamut: {:?}", status.requested(), status.effective(), status.display_wide_gamut())))
-            .when(!self.wide, |body| body.child(div().text_color(rgb(0xfbbf24)).child(
-                self.notice.clone().unwrap_or_else(|| "Standard SDR output is active. These are sRGB baseline colors, not native P3 output.".into())
+            .child(div().text_sm().child(format!(
+                "Requested: {:?} · Effective: {:?} · Display wide gamut: {:?}",
+                status.requested(),
+                status.effective(),
+                status.display_wide_gamut()
             )))
+            .when(!self.wide, |body| {
+                body.child(
+                    div().text_color(rgb(0xfbbf24)).child(
+                        self.notice
+                            .clone()
+                            .unwrap_or_else(|| "Showing sRGB baseline colors.".into()),
+                    ),
+                )
+            })
             .child(controls);
         div().size_full().flex().flex_col().gap_4().p_6()
             .when(solid, |body| body.bg(rgb(0x202025)))
             .text_color(white())
             .child(header)
             .child(canvas)
-            .when(solid, |body| body.child(div().text_sm().child("Controls remain sRGB. Overlays use linear composition at surface boundaries. HDR is off.")))
+            .when(solid, |body| body.child(div().text_sm().child(if cfg!(target_os = "linux") {
+                "Controls use sRGB colors. Wayland blends overlays in the encoded output space. HDR is off."
+            } else {
+                "Controls remain sRGB. Overlays use linear composition at surface boundaries. HDR is off."
+            })))
     }
 }
 fn main() -> Result<()> {
@@ -345,14 +377,14 @@ fn main() -> Result<()> {
                     } else {
                         xgpui_ext_lab::negotiate_wide(window)
                     };
-                    let mut wide = window.color_status().effective() == WindowColorMode::WideGamutSdr;
+                    let mut wide = window.color_status().is_presenting_wide_gamut_sdr();
                     let painter = if window.color_status().supports_wide_gamut_sdr() && options.instanced {
                         match WidePainter::new() {
                             Ok(painter) => Some(painter),
                             Err(error) => {
                                 eprintln!("Wide-gamut producer diagnostic: {error}");
                                 notice = Some("Wide-gamut output isn’t available with the current display and graphics setup. Using standard SDR.".into());
-                                let _ = window.set_color_mode(WindowColorMode::Default);
+                                let _ = xgpui_ext_lab::request_presentation(window, WindowColorMode::Default);
                                 wide = false;
                                 None
                             }

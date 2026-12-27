@@ -284,6 +284,7 @@ struct WgpuRendererCore {
     is_bgr: bool,
     dual_source_blending: bool,
     adapter_info: wgpu::AdapterInfo,
+    encoding: SdrEncoding,
     target_format: wgpu::TextureFormat,
     max_texture_size: u32,
 }
@@ -304,7 +305,18 @@ enum RendererState {
     Released,
 }
 
+// Values shared by the global, custom-content and instanced uniforms.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[repr(u32)]
+pub(crate) enum SdrEncoding {
+    #[default]
+    Srgb = 0,
+    P3Gamma22 = 1,
+    DisplayP3 = 2,
+}
+
 pub struct WgpuRenderer {
+    display_p3: bool,
     /// Shared GPU context for device recovery coordination (unused on WASM).
     #[allow(dead_code)]
     context: Option<GpuContext>,
@@ -450,6 +462,7 @@ impl WgpuRenderer {
         wgpu::SurfaceConfiguration,
         wgpu::CompositeAlphaMode,
         wgpu::CompositeAlphaMode,
+        bool,
     )> {
         let surface_caps = surface.get_capabilities(adapter);
         let preferred_formats = [
@@ -537,7 +550,15 @@ impl WgpuRenderer {
             view_formats: vec![],
         };
 
-        Ok((surface_config, transparent_alpha_mode, opaque_alpha_mode))
+        let display_p3 = surface_caps
+            .color_spaces(surface_format)
+            .contains(wgpu::SurfaceColorSpaces::DISPLAY_P3);
+        Ok((
+            surface_config,
+            transparent_alpha_mode,
+            opaque_alpha_mode,
+            display_p3,
+        ))
     }
 
     fn new_internal(
@@ -549,7 +570,7 @@ impl WgpuRenderer {
         compositor_gpu: Option<CompositorGpuHint>,
         atlas: Arc<WgpuAtlas>,
     ) -> anyhow::Result<Self> {
-        let (surface_config, transparent_alpha_mode, opaque_alpha_mode) =
+        let (surface_config, transparent_alpha_mode, opaque_alpha_mode, display_p3) =
             Self::surface_configuration(&surface, &context.adapter, &context.device, &config)?;
         // Adapter selection configures the surface with this same configuration when it
         // creates the context, so only configure it here when that did not happen.
@@ -569,6 +590,7 @@ impl WgpuRenderer {
         );
 
         Ok(Self {
+            display_p3,
             context: gpu_context,
             compositor_gpu,
             state: RendererState::Ready { surface, core },
@@ -1269,6 +1291,34 @@ impl WgpuRenderer {
     }
 
     pub fn draw(&mut self, scene: &Scene) -> bool {
+        self.draw_with_presentation(scene, false, || {})
+    }
+
+    /// Whether wgpu itself can negotiate the Display P3 swapchain color space.
+    pub fn supports_display_p3(&self) -> bool {
+        self.display_p3 && self.supports_p3_gamma22()
+    }
+
+    /// Whether this format accepts P3 samples with platform-managed gamma 2.2 signaling.
+    pub fn supports_p3_gamma22(&self) -> bool {
+        matches!(
+            self.surface_config.format,
+            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
+        )
+    }
+
+    /// Prefer a native Display P3 swapchain for wide SDR. Otherwise the host
+    /// must negotiate P3 / gamma 2.2 and tag the buffer in `before_present`.
+    /// The callback only runs after a successful render, before the WSI commit.
+    pub fn draw_with_presentation(
+        &mut self,
+        scene: &Scene,
+        wide: bool,
+        before_present: impl FnOnce(),
+    ) -> bool {
+        if wide && !self.supports_p3_gamma22() {
+            return false;
+        }
         #[cfg(target_family = "wasm")]
         if self.device_lost() {
             if matches!(self.state, RendererState::Ready { .. }) {
@@ -1287,6 +1337,16 @@ impl WgpuRenderer {
         let RendererState::Ready { surface, core } = &mut self.state else {
             return false;
         };
+
+        let (encoding, space) = match (wide, self.display_p3) {
+            (true, true) => (SdrEncoding::DisplayP3, wgpu::SurfaceColorSpace::DisplayP3),
+            (true, false) => (SdrEncoding::P3Gamma22, wgpu::SurfaceColorSpace::Auto),
+            _ => (SdrEncoding::Srgb, wgpu::SurfaceColorSpace::Auto),
+        };
+        if self.surface_config.color_space != space {
+            self.surface_config.color_space = space;
+            surface.configure(&core.resources.device, &self.surface_config);
+        }
 
         if let Some(error) = self.last_surface_error.take().or_else(|| {
             self.device_errors
@@ -1367,12 +1427,14 @@ impl WgpuRenderer {
             .create_view(&wgpu::TextureViewDescriptor::default());
         let premultiplied_alpha =
             self.surface_config.alpha_mode == wgpu::CompositeAlphaMode::PreMultiplied;
+        core.encoding = encoding;
         if let Err(error) = core.render_surface_frame(scene, &frame_view, size, premultiplied_alpha)
         {
             log::error!("{error:#}");
             return false;
         }
 
+        before_present();
         core.resources.queue.present(frame);
         #[cfg(not(target_family = "wasm"))]
         if core.atlas.take_dropped_textures() {
@@ -1508,6 +1570,7 @@ impl WgpuRendererCore {
         let max_texture_size = device.limits().max_texture_dimension_2d;
 
         Self {
+            encoding: SdrEncoding::Srgb,
             custom_compositor: None,
             shaders: ShaderRenderer::default(),
             backdrops: None,
@@ -1608,19 +1671,20 @@ impl WgpuRendererCore {
         // Native coverage subframes must not release the main frame's effect cache.
         let effects = self.backdrops.take();
         let result = (|| {
-            compositor.begin_uniforms(&device, scene.custom_draws.len())?;
+            compositor.begin_uniforms(&device, scene.custom_draws.len(), self.encoding)?;
             let mut prepared = Vec::with_capacity(scene.custom_draws.len());
             let preparation_frame = gpui::PreparationFrame::default();
             for draw in &scene.custom_draws {
                 let prepared_draw = batch.prepare(|context| {
                     let extent = extent(draw)?;
                     anyhow::ensure!(
-                        !matches!(
-                            draw.content.image_color_mode(),
-                            gpui::ImageColorMode::LinearP3Wide
-                                | gpui::ImageColorMode::LinearRec2020Wide
-                        ),
-                        "wgpu supports explicit sRGB preview, not wide image presentation"
+                        self.encoding != SdrEncoding::Srgb
+                            || !matches!(
+                                draw.content.image_color_mode(),
+                                gpui::ImageColorMode::LinearP3Wide
+                                    | gpui::ImageColorMode::LinearRec2020Wide
+                            ),
+                        "wide image presentation requires an active wide-SDR surface"
                     );
                     let request = gpui::PreparationRequest::new(
                         draw.bounds.size.map(|v| gpui::px(v.0)),
@@ -1630,8 +1694,7 @@ impl WgpuRendererCore {
                     let output =
                         draw.content
                             .prepare_in_frame(context, &request, &preparation_frame)?;
-                    let native = output.is::<Background>();
-                    let texture = if native {
+                    let (texture, kind) = if output.is::<Background>() {
                         let background = *output.downcast::<Background>().unwrap();
                         let texture = new_texture(&device, extent, self.target_format)?;
                         let bounds = Bounds::new(
@@ -1649,21 +1712,30 @@ impl WgpuRendererCore {
                             ..Default::default()
                         });
                         native_scene.finish();
-                        self.render_frame(
+                        self.render_srgb_subframe(
                             &native_scene,
                             &texture.create_view(&Default::default()),
                             extent,
                             false,
                             wgpu::Color::TRANSPARENT,
                         )?;
-                        texture
+                        (texture, SourceKind::Native)
+                    } else if output.is::<WgpuDisplayP3Output>() {
+                        let source = output.downcast::<WgpuDisplayP3Output>().unwrap().0.validate(context, extent)?;
+                        anyhow::ensure!(
+                            self.encoding != SdrEncoding::Srgb
+                                && matches!(source.texture().format(), wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm)
+                                && draw.content.image_color_mode() == gpui::ImageColorMode::EncodedSrgb
+                                && draw.content.image_linear_adjustments().is_none()
+                                && draw.content.image_color_transform() == [[1.,0.,0.,0.],[0.,1.,0.,0.],[0.,0.,1.,0.]],
+                            "encoded Display P3 requires an unadjusted 8-bit source and wide SDR surface"
+                        );
+                        (source.texture().clone(), SourceKind::DisplayP3)
                     } else {
-                        output
-                            .downcast::<WgpuCustomOutput>()
+                        let source = output.downcast::<WgpuCustomOutput>()
                             .map_err(|_| anyhow::anyhow!("producer returned a non-wgpu output"))?
-                            .validate(context, extent)?
-                            .texture()
-                            .clone()
+                            .validate(context, extent)?;
+                        (source.texture().clone(), SourceKind::Custom)
                     };
                     anyhow::ensure!(
                         draw.content.image_color_mode() == gpui::ImageColorMode::EncodedSrgb
@@ -1677,7 +1749,7 @@ impl WgpuRendererCore {
                         } else {
                             let mask = new_texture(&device, extent, self.target_format)?;
                             let mask_scene = coverage_scene(draw, extent)?;
-                            self.render_frame(
+                            self.render_srgb_subframe(
                                 &mask_scene,
                                 &mask.create_view(&Default::default()),
                                 extent,
@@ -1705,7 +1777,7 @@ impl WgpuRendererCore {
                             draw,
                             &texture,
                             mask.as_ref(),
-                            native,
+                            kind,
                             viewport,
                         ),
                     )
@@ -1719,6 +1791,21 @@ impl WgpuRendererCore {
         })();
         self.backdrops = effects;
         self.custom_compositor = Some(compositor);
+        result
+    }
+
+    // Coverage and native background subframes remain sRGB inputs.
+    fn render_srgb_subframe(
+        &mut self,
+        scene: &Scene,
+        view: &wgpu::TextureView,
+        size: Size<DevicePixels>,
+        premultiplied: bool,
+        clear: wgpu::Color,
+    ) -> Result<wgpu::SubmissionIndex> {
+        let wide = std::mem::take(&mut self.encoding);
+        let result = self.render_frame(scene, view, size, premultiplied, clear);
+        self.encoding = wide;
         result
     }
 
@@ -1748,11 +1835,11 @@ impl WgpuRendererCore {
         );
 
         anyhow::ensure!(
-            scene
+            self.encoding != SdrEncoding::Srgb || scene
                 .shader_draws
                 .iter()
                 .all(|d| d.program.output_encoding() == gpui::ShaderOutputEncoding::EncodedSrgb),
-            "linear P3 shaders require a native wide-SDR compositor"
+            "wide shaders require an active wide-SDR surface"
         );
         let custom_draws = self.prepare_custom_draws(scene, size)?;
         if !scene.shader_draws.is_empty() && self.shaders.premultiplied != premultiplied_alpha {
@@ -1802,6 +1889,7 @@ impl WgpuRendererCore {
                     clear_color.b.to_bits(),
                     clear_color.a.to_bits(),
                     premultiplied_alpha as u64,
+                    self.encoding as u64,
                     self.is_bgr as u64,
                     self.rendering_params.gamma_ratios[0].to_bits() as u64,
                     self.rendering_params.gamma_ratios[1].to_bits() as u64,
@@ -1832,9 +1920,14 @@ impl WgpuRendererCore {
         let globals = GlobalParams {
             viewport_size: [size.width.0 as f32, size.height.0 as f32],
             premultiplied_alpha: premultiplied_alpha as u32,
-            opaque_quad_reverse_index: opaque_quad_batch
-                .as_ref()
-                .map_or(0, |range| (range.start + range.end - 1) as u32),
+            // Bits 30–31 carry the SDR encoding. The instanced shader ABI
+            // reserves the two low bits for native
+            // scRGB / Metal glyph flags. Quad indices fit in 25 bits.
+            opaque_quad_reverse_index: ((self.encoding as u32) << 30)
+                | (opaque_quad_batch
+                    .as_ref()
+                    .map_or(0, |range| (range.start + range.end - 1) as u32)
+                    << 2),
         };
         let path_globals = GlobalParams {
             premultiplied_alpha: 0,
@@ -3665,6 +3758,79 @@ mod tests {
                 );
             }
         }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn p3_gamma22_preserves_native_red_and_converts_srgb_controls() -> anyhow::Result<()> {
+        #[derive(Debug)]
+        struct P3Red(bool);
+        impl gpui::CustomContent for P3Red {
+            fn image_color_mode(&self) -> gpui::ImageColorMode {
+                if self.0 {
+                    gpui::ImageColorMode::EncodedSrgb
+                } else {
+                    gpui::ImageColorMode::LinearP3Wide
+                }
+            }
+            fn prepare(
+                &self,
+                backend: &dyn std::any::Any,
+                _: Size<DevicePixels>,
+            ) -> Result<Box<dyn std::any::Any>> {
+                let context = backend
+                    .downcast_ref::<crate::custom_draw::WgpuCustomContext>()
+                    .unwrap();
+                if self.0 {
+                    let data = gpui::ImageTextureData::new(1, 1, vec![vec![255, 0, 0, 255]])?;
+                    return Ok(Box::new(crate::custom_draw::WgpuDisplayP3Output(
+                        context.create_image_output(&data)?,
+                    )));
+                }
+                let data = gpui::ImageTextureData::new_linear_p3_rgba16f(
+                    1,
+                    1,
+                    // Binary16 (1, 0, 0, 1) in little-endian byte order.
+                    vec![vec![0, 60, 0, 0, 0, 0, 0, 60]],
+                )?;
+                Ok(Box::new(context.create_image_output(&data)?))
+            }
+        }
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let mut scene = Scene::default();
+        scene.insert_primitive(solid_quad(0., 0., 16., 16., gpui::red()));
+        for encoded in [true, false] {
+            let bounds =
+                solid_quad(if encoded { 32. } else { 16. }, 0., 16., 16., gpui::red()).bounds;
+            scene.insert_primitive(gpui::CustomDraw {
+                order: 0,
+                bounds,
+                content_mask: ContentMask { bounds },
+                corner_radii: Corners::default(),
+                opacity: 1.,
+                content: Arc::new(P3Red(encoded)),
+                coverage: None,
+            });
+        }
+        scene.finish();
+        let size = device_size(48, 16);
+        assert!(renderer.render_scene_to_image(&scene, size).is_err());
+        renderer.core.encoding = SdrEncoding::P3Gamma22;
+        let image = renderer.render_scene_to_image(&scene, size)?;
+        assert_pixel(&image, 8, 8, [233, 54, 40, 255]);
+        assert_pixel(&image, 24, 8, RED);
+        assert_pixel(&image, 40, 8, RED);
+        renderer.core.encoding = SdrEncoding::DisplayP3;
+        let image = renderer.render_scene_to_image(&scene, size)?;
+        assert_pixel(&image, 8, 8, [234, 51, 36, 255]);
+        assert_pixel(&image, 24, 8, RED);
+        assert_pixel(&image, 40, 8, RED);
+        renderer.core.encoding = SdrEncoding::Srgb;
+        let mut baseline = Scene::default();
+        baseline.insert_primitive(solid_quad(0., 0., 16., 16., gpui::red()));
+        baseline.finish();
+        assert_pixel(&renderer.render_scene_to_image(&baseline, size)?, 8, 8, RED);
         Ok(())
     }
 

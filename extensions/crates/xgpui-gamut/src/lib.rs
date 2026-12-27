@@ -24,9 +24,7 @@ mod metal;
 /// Immutable bounded-SDR color in linear Display P3/D65, with straight input alpha.
 /// Prepared textures store associated RGB/alpha and require a wide-capable host.
 ///
-/// Native Metal and D3D11 window presentation accept this output when the host
-/// has enabled `WideGamutSdr`. Windows native execution/display validation remains
-/// outstanding. Other backends return an explicit preparation error.
+/// Metal, D3D11 and Linux Wayland accept this output in `WideGamutSdr` mode.
 /// Preparation allocates a texture; output caching/pooling is not provided yet.
 #[derive(Debug)]
 pub struct WideColor {
@@ -49,6 +47,11 @@ impl WideColor {
     }
 }
 impl CustomContent for WideColor {
+    #[cfg(target_os = "linux")]
+    fn image_color_mode(&self) -> gpui::ImageColorMode {
+        gpui::ImageColorMode::LinearP3Wide
+    }
+
     fn prepare(&self, backend: &dyn Any, extent: Size<DevicePixels>) -> Result<Box<dyn Any>> {
         validate_extent(extent)?;
         #[cfg(target_os = "macos")]
@@ -59,7 +62,21 @@ impl CustomContent for WideColor {
         {
             self.prepare_dx11(backend, extent)
         }
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        #[cfg(target_os = "linux")]
+        {
+            let context = backend
+                .downcast_ref::<gpui_wgpu::custom_draw::WgpuCustomContext>()
+                .ok_or_else(|| anyhow::anyhow!("WideColor requires a wgpu context"))?;
+            // Source-sized uploads stretch a single associated pixel across the fill.
+            let [r, g, b, a] = self.rgba;
+            let pixel = [r * a, g * a, b * a, a]
+                .into_iter()
+                .flat_map(|v| half::f16::from_f32(v).to_le_bytes())
+                .collect();
+            let data = gpui::ImageTextureData::new_linear_p3_rgba16f(1, 1, vec![pixel])?;
+            Ok(Box::new(context.create_image_output(&data)?))
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
         {
             let _ = backend;
             anyhow::bail!("WideColor requires native Metal or D3D11 preparation")
