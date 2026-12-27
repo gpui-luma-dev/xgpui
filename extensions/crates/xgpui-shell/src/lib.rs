@@ -261,8 +261,16 @@ impl Render for ShellWindow {
                 cx,
             );
         }
-        // Clear any prior client frame when switching to server chrome/fullscreen.
-        window.set_client_inset(px(0.));
+        // KWin can switch to server decorations just for fullscreen. The backend
+        // masks the inset there and needs it again before the first restore draw.
+        if !window.is_fullscreen()
+            || !matches!(
+                cx.platform_info().os,
+                OperatingSystem::Linux | OperatingSystem::FreeBsd
+            )
+        {
+            window.set_client_inset(px(0.));
+        }
         if self.show_chrome
             && let Some(titlebar) = self.titlebar.clone()
         {
@@ -1708,6 +1716,48 @@ mod lifecycle_tests {
             div()
         }
     }
+    #[gpui::test]
+    fn fullscreen_hides_client_frame_but_preserves_restore_inset(cx: &mut TestAppContext) {
+        cx.set_platform_info(PlatformInfo {
+            os: OperatingSystem::Linux,
+            target: PlatformTarget::Native,
+        });
+        let handle = cx.update(|app| {
+            app.open_shell_window(
+                WindowOptions::default(),
+                ShellOptions::default(),
+                |_, app| app.new(|_| Content),
+            )
+            .unwrap()
+        });
+        let client = Decorations::Client {
+            tiling: Tiling::default(),
+        };
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        for (decorations, fullscreen, frame_visible, inset) in [
+            (client, false, true, CLIENT_INSET),
+            (client, true, false, CLIENT_INSET),
+            (client, false, true, CLIENT_INSET),
+            // KWin temporarily switches to server decorations in fullscreen.
+            (Decorations::Server, true, false, CLIENT_INSET),
+            (client, false, true, CLIENT_INSET),
+            (Decorations::Server, false, false, px(0.)),
+        ] {
+            visual.simulate_window_decorations_change(handle.into(), decorations);
+            visual.update(|window, app| {
+                if window.is_fullscreen() != fullscreen {
+                    window.toggle_fullscreen();
+                }
+                window.draw(app).clear(app);
+                assert_eq!(window.client_inset(), Some(inset));
+            });
+            assert_eq!(
+                visual.debug_bounds("shell-titlebar-bounds").is_some(),
+                frame_visible
+            );
+        }
+    }
+
     #[gpui::test]
     fn independent_titles_are_released_on_close(cx: &mut TestAppContext) {
         let (one, two) = cx.update(|cx| {
