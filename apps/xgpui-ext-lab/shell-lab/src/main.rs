@@ -588,43 +588,42 @@ impl Lab {
         action: Action,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let entity = cx.entity();
-        let handler = Rc::new(move |position, window: &mut Window, app: &mut App| {
-            entity.update(app, |this, cx| this.dispatch(action, position, window, cx));
-        });
-        let click = handler.clone();
-        div()
+        let button = div()
             .id(id)
+            .debug_selector(|| label.to_owned())
             .role(Role::Button)
-            .aria_label(if enabled {
-                label.to_owned()
-            } else {
-                format!("{label} (unavailable)")
-            })
-            .focusable()
-            .tab_stop(enabled)
             .px_3()
             .py_1()
             .rounded_md()
             .border_1()
             .border_color(rgb(if selected { 0x60a5fa } else { 0x475569 }))
             .bg(rgb(if selected { 0x1e40af } else { 0x1e293b }))
-            .when(enabled, |s| {
-                s.cursor_pointer().hover(|s| s.bg(rgb(0x334155)))
-            })
-            .when(!enabled, |s| s.opacity(0.45))
+            .child(label.to_owned());
+        if !enabled {
+            // AccessKit's AT-SPI bridge still reports disabled push buttons as
+            // enabled. Keep the spoken hint as well as the semantic state.
+            return button
+                .aria_label(format!("{label} (unavailable)"))
+                .opacity(0.45)
+                .a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
+                .into_any_element();
+        }
+        let entity = cx.entity();
+        let handler = Rc::new(move |position, window: &mut Window, app: &mut App| {
+            entity.update(app, |this, cx| this.dispatch(action, position, window, cx));
+        });
+        let click = handler.clone();
+        button
+            .aria_label(label.to_owned())
+            .focusable()
+            .tab_stop(true)
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(0x334155)))
             .focus_visible(|s| s.border_color(rgb(0xfbbf24)))
-            .on_click(move |event, window, cx| {
-                if enabled {
-                    click(event.position(), window, cx);
-                }
-            })
+            .on_click(move |event, window, cx| click(event.position(), window, cx))
             .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
-                if enabled {
-                    handler(point(px(20.), px(20.)), window, cx);
-                }
+                handler(point(px(20.), px(20.)), window, cx);
             })
-            .child(label.to_owned())
             .into_any_element()
     }
 
@@ -1711,6 +1710,33 @@ mod tests {
         });
         assert!(!visual.simulate_close());
         assert!(visual.simulate_close());
+    }
+
+    #[gpui::test]
+    fn unavailable_buttons_do_not_take_focus_or_activate(cx: &mut TestAppContext) {
+        let (handle, lab) =
+            cx.update(|app| open_lab(app, WindowDecorations::Client, false).unwrap());
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        for (mode, enabled) in [
+            (PreviewMode::Floating, true),
+            (PreviewMode::Fullscreen, false),
+            (PreviewMode::Floating, true),
+        ] {
+            let before = visual.update(|window, app| {
+                window.blur(app);
+                lab.update(app, |lab, cx| {
+                    lab.dispatch(Action::PreviewMode(mode), Point::default(), window, cx)
+                });
+                window.draw(app).clear(app);
+                lab.read(app).preview_focus
+            });
+            let button = visual.debug_bounds("Simulate Close focus").unwrap();
+            visual.simulate_click(button.center(), Modifiers::default());
+            visual.update(|window, app| {
+                assert_eq!(window.focused(app).is_some(), enabled, "{mode:?}");
+                assert_eq!(lab.read(app).preview_focus != before, enabled, "{mode:?}");
+            });
+        }
     }
 
     #[gpui::test]
