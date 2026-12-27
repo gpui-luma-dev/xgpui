@@ -8,8 +8,8 @@ paragraph layout. GPUI retains native input, frame caches and glyph atlas owners
 
 ```toml
 [dependencies]
-gpui = { package = "xgpui", version = "9.0.0" }
-xgpui-parley = "0.15.0"
+gpui = { package = "xgpui", version = "10.0.0" }
+xgpui-parley = "0.16.0"
 ```
 
 Some functions take `parley` types. Name them through the re-export,
@@ -32,7 +32,7 @@ let app = Application::with_platform_and_text_system(
 );
 ```
 
-The example also uses `gpui_platform` from the `xgpui-platform` package at `6.0.0`.
+The example also uses `gpui_platform` from the `xgpui-platform` package at `9.0.0`.
 The default family must be present; `.SystemUIFont` maps to that family.
 `FontFallbacks` specifies ordered fallback. Optional `system-fonts` discovery is
 off by default, and native platform initialization remains unchanged.
@@ -478,5 +478,4 @@ for additions, affected public types and migration requirements.
 [Repository](https://github.com/gpui-luma-dev/xgpui) · [Release preparation](https://xgpui.dev/releasing.html) ·
 [Website](https://xgpui.dev/). Licensed under Apache-2.0.
 
-This extension uses its own `0.4.0` version, separate from xgpui core `3.0.0`
-and the upstream GPUI baseline.
+This extension is versioned independently of xgpui and the upstream GPUI baseline.

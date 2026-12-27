@@ -160,6 +160,12 @@ jobs:
         run: cargo test --locked --config .cargo/validation.toml --manifest-path apps/xgpui-ext-lab/Cargo.toml --features shader-window-tests --test shader_failure_window
 
   macos:
+    # Release #667 runs this macOS check locally on the PR head.
+    if: >-
+      ${{ !(github.event_name == 'pull_request' &&
+           github.repository == 'gpui-luma-dev/xgpui' &&
+           github.event.pull_request.head.repo.full_name == github.repository &&
+           github.base_ref == 'main' && github.head_ref == 'issue-667/epic') }}
     name: Apple backend and real-window frame delivery
     runs-on: macos-15
     timeout-minutes: 90

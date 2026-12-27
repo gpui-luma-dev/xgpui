@@ -1,6 +1,6 @@
 [package]
 name = "xgpui-windows"
-version = "8.0.1"
+version = "9.0.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/gpui-luma-dev/xgpui"
@@ -22,7 +22,7 @@ test-support = ["gpui/test-support"]
 screen-capture = ["gpui/screen-capture", "scap"]
 
 [target.'cfg(target_os = "windows")'.dependencies]
-gpui = { package = "xgpui", version = "9.0.0", default-features = false }
+gpui = { package = "xgpui", version = "10.0.0", default-features = false }
 accesskit = { version = "0.25.2", features = ["enumn"] }
 accesskit_windows = { version = "0.35.3" }
 anyhow = { version = "1.0.86" }

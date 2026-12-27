@@ -13,8 +13,8 @@ For application setup, use the matching framework packages:
 
 ```toml
 [dependencies]
-gpui = { package = "xgpui", version = "9.0.0" }
-gpui_platform = { package = "xgpui-platform", version = "8.0.0" }
+gpui = { package = "xgpui", version = "10.0.0" }
+gpui_platform = { package = "xgpui-platform", version = "9.0.0" }
 ```
 
 The registry package is `xgpui-wgpu`; its Rust library name is
@@ -47,8 +47,7 @@ static axes on Linux. See the [font-controls guide](https://xgpui.dev/font-contr
 
 ## Versioning and provenance
 
-This backend uses version `2.1.0` with core `3.0.0`, independently of the upstream
-release.
+This backend is versioned independently of the upstream release.
 This maintained downstream package derives from Zed's `gpui_wgpu` crate via
 [gpui-unofficial](https://github.com/gpui-archipelago/gpui-unofficial).
 The accepted source capture and Zed provenance are recorded in

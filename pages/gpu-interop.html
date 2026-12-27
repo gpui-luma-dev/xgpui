@@ -64,12 +64,20 @@ with more than one GPU, see <a href="#known-limits">known limits</a>.</p>
 <h2 id="platforms">Platforms</h2>
 <table><thead><tr><th>Platform</th><th>Engine</th><th>Shared memory</th><th>Synchronisation</th></tr></thead><tbody>
 <tr><td>macOS</td><td>wgpu or raw Metal</td><td>IOSurface</td><td><code>MTLSharedEvent</code></td></tr>
-<tr><td>Linux</td><td>wgpu (Vulkan)</td><td>opaque-fd external memory</td><td>timeline semaphore</td></tr>
+<tr><td>Linux</td><td>wgpu or raw Vulkan</td><td>opaque-fd external memory</td><td>timeline semaphore (wgpu) or producer fence (ash)</td></tr>
 <tr><td>Windows</td><td>wgpu (D3D12), composited by D3D11</td><td>shared NT-handle textures</td><td>shared fence</td></tr>
 </tbody></table>
 <p>If the compositor cannot use the surface (for example, the engine is on a
 different GPU), the first frame fails with a typed <code>Unsupported</code> reason and
 <code>EngineSurface::unsupported()</code> reports it.</p>
+<h3 id="vulkan-target">Present from raw Vulkan on Linux</h3>
+<p>With the <code>wgpu</code> feature, an engine using ash can supply images through <code>VulkanSurfaceTarget</code>. The compositor still uses wgpu. The engine is responsible for completing each write before handing off its slot.</p>
+<ol>
+<li>Use the compositor’s GPU, enable <code>VK_KHR_external_memory_fd</code> and check opaque-fd export support for the image format. The unsafe constructor requires handles from the same Vulkan 1.1 or later instance and GPU. Finish all producer work before releasing slots or dropping the target. Keep the device alive until the target is destroyed.</li>
+<li>Acquire a slot from <code>target.surface()</code>. Borrow its image with <code>target.image(&amp;slot)</code> and discard its previous contents with <code>UNDEFINED</code>. Overwrite the entire image. Never free the borrowed handle.</li>
+<li>Transition to <code>SHADER_READ_ONLY_OPTIMAL</code> and release ownership to <code>QUEUE_FAMILY_EXTERNAL</code> without changing that layout.</li>
+<li>Wait for the producer fence before calling the unsafe method <code>target.present_completed(slot)</code>. Do not write to the image again until you reacquire the slot. The wgpu adapter continues to use asynchronous timeline synchronization.</li>
+</ol>
 <h3 id="errors">Errors</h3>
 <p>Problems surface in two places. <code>WgpuSurfaceTarget::new</code> fails at once for an
 invalid <code>SurfaceDesc</code> (each side 1–16384 px, 2–8 slots, at most 512 MiB per ring)
@@ -99,9 +107,7 @@ mapped sRGB preview elsewhere. <code>paint</code> picks per window; <code>conten
 compute shaders can write them directly.</li>
 </ul>
 <p>Colour is checked against a CPU reference on all three platforms. See
-<a href="color-workflows.html">colour workflows</a> for how wide-gamut windows work. Linux shows
-the sRGB preview until native wide gamut lands
-(<a href="https://github.com/gpui-luma-dev/xgpui/issues/146">#146</a>).</p>
+<a href="color-workflows.html">colour workflows</a> for how wide-gamut windows work. Linux wide output requires a <a href="high-gamut-windows.html#wayland">Wayland window with negotiated P3</a>.</p>
 <h2 id="what-it-guarantees">What it guarantees</h2>
 <ul>
 <li><strong>Published frames don't change.</strong> A slot is never rewritten while a window
@@ -202,11 +208,8 @@ the reason reads <code>engine and compositor use different GPUs (engine adapter 
 on Linux, <code>the compositor cannot import the engine's memory (different GPU or driver?)</code>.
 Helping engines pick the compositor's GPU is not planned; contributions are welcome
 (<a href="https://github.com/gpui-luma-dev/xgpui/issues/253">#253</a>).</li>
-<li><strong>Engines:</strong> wgpu on all three platforms, and raw Metal on macOS. Raw
-Vulkan and D3D12 engines have no adapter yet.</li>
-<li><strong>Colour:</strong> Linux shows wide content as the sRGB preview until
-<a href="https://github.com/gpui-luma-dev/xgpui/issues/146">#146</a>. Windows wide colour
-is verified only through an 8-bit readback.</li>
+<li><strong>Engines:</strong> wgpu on all three platforms, raw Metal on macOS and raw Vulkan on Linux. Raw D3D12 has no adapter.</li>
+<li><strong>Colour:</strong> X11, XWayland and unsupported Wayland configurations show an sRGB preview. A composition readback cannot establish the physical display gamut.</li>
 <li><strong>First frame:</strong> on a compositor that cannot wait on the GPU, frames are
 shown once complete, so the first can take up to about 100 ms.</li>
 <li><strong>Engine priority:</strong> Linux runs the engine queue at low priority where
