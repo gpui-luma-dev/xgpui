@@ -169,6 +169,7 @@ enum Action {
     PreviewMode(PreviewMode),
     PreviewAppearance(Option<WindowAppearance>),
     PreviewActive(bool),
+    PreviewNarrow(bool),
     PreviewFocus(bool),
     PreviewHover(bool),
     PreviewLayout(PreviewLayout),
@@ -316,6 +317,7 @@ struct Lab {
     preview_mode: PreviewMode,
     preview_appearance: Option<WindowAppearance>,
     preview_active: bool,
+    preview_narrow: bool,
     preview_focus: bool,
     preview_hover: bool,
     preview_layout: PreviewLayout,
@@ -380,6 +382,7 @@ impl Lab {
             preview_mode: PreviewMode::default(),
             preview_appearance: None,
             preview_active: true,
+            preview_narrow: false,
             preview_focus: true,
             preview_hover: false,
             preview_layout: PreviewLayout::default(),
@@ -400,6 +403,7 @@ impl Lab {
         self.preview_mode = PreviewMode::default();
         self.preview_appearance = None;
         self.preview_active = true;
+        self.preview_narrow = false;
         self.preview_focus = true;
         self.preview_hover = false;
         self.preview_layout = PreviewLayout::default();
@@ -513,6 +517,10 @@ impl Lab {
             Action::PreviewActive(active) => {
                 self.preview_active = active;
                 self.record("Changed simulated preview activation only");
+            }
+            Action::PreviewNarrow(narrow) => {
+                self.preview_narrow = narrow;
+                self.record("Changed simulated frame width only");
             }
             Action::PreviewHover(hover) => {
                 self.preview_hover = hover;
@@ -838,6 +846,16 @@ impl Lab {
             Action::PreviewActive(!self.preview_active),
             cx,
         ));
+        if linux_window_operations(cx.platform_info()) {
+            controls.push(self.button(
+                "preview-narrow",
+                "Narrow preview (320 px)",
+                self.preview_narrow,
+                true,
+                Action::PreviewNarrow(!self.preview_narrow),
+                cx,
+            ));
+        }
         controls.push(self.button(
             "preview-focus",
             "Simulate Close focus",
@@ -910,7 +928,7 @@ impl Lab {
                 ControlArtwork::FilledCircle => "App presenter (ShellControlPresenter): lab SVG icons on a filled circle, applied to this window's shell-drawn controls and the preview. The shell still owns order, availability, activation and the focus ring.",
                 ControlArtwork::PlainIcons => "App presenter with the circle treatment removed: the same SVG icons, with a circle only on hover/press.",
             }),
-            div().id("client-frame-preview").w_full().h(px(look.titlebar_height + 140.)).min_h(px(180.)).flex_shrink_0().mt_2().child(preview).into_any_element(),
+            div().id("client-frame-preview").w_full().when(self.preview_narrow, |s| s.max_w(px(320.))).h(px(look.titlebar_height + 140.)).min_h(px(180.)).flex_shrink_0().mt_2().child(preview).into_any_element(),
         ])
     }
 }
@@ -1613,6 +1631,37 @@ mod tests {
             os: OperatingSystem::Linux,
             target: PlatformTarget::Web
         }));
+    }
+
+    #[gpui::test]
+    fn narrow_preview_leaves_the_window_size_alone(cx: &mut TestAppContext) {
+        cx.set_platform_info(PlatformInfo {
+            os: OperatingSystem::Linux,
+            target: PlatformTarget::Native,
+        });
+        let (handle, content) =
+            cx.update(|app| open_lab(app, WindowDecorations::Server, false).unwrap());
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        let before = visual.update(|window, _| window.window_bounds());
+        for narrow in [true, false] {
+            visual.update(|window, app| {
+                content.update(app, |lab, cx| {
+                    if narrow {
+                        lab.dispatch(Action::PreviewNarrow(true), Point::default(), window, cx);
+                    } else {
+                        lab.reset_preview(window, cx);
+                    }
+                });
+                window.draw(app).clear(app);
+                assert_eq!(window.window_bounds(), before);
+            });
+            let header = visual.debug_bounds("shell-titlebar-bounds").unwrap();
+            if narrow {
+                assert_eq!(header.size.width, px(310.));
+            } else {
+                assert!(header.size.width > px(310.));
+            }
+        }
     }
 
     #[gpui::test]

@@ -601,17 +601,25 @@ fn render_titlebar(
     let side_width =
         target.width * left_buttons.len().max(right_buttons.len()) as f32 + side_padding;
     let custom_header = titlebar.is_some();
+    let adaptive = !custom_header
+        && matches!(
+            cx.platform_info().os,
+            OperatingSystem::Linux | OperatingSystem::FreeBsd
+        );
     let mut buttons = |side: Vec<WindowButton>, right: bool| {
-        let mut row = div()
-            .flex()
-            .items_center()
-            .flex_none()
-            .min_w(if custom_header {
-                target.width * side.len() as f32 + side_padding
+        let controls_width = target.width * side.len() as f32;
+        let row = div().flex().items_center().when(right, |s| s.justify_end());
+        // Balance the title when space permits. Only the space around the
+        // buttons may shrink, never the controls themselves.
+        let mut row = if adaptive {
+            row.flex_initial().w(side_width).min_w(controls_width)
+        } else {
+            row.flex_none().min_w(if custom_header {
+                controls_width + side_padding
             } else {
                 side_width
             })
-            .when(right, |s| s.justify_end());
+        };
         for button in side {
             let preview_focus =
                 !interactive && state.preview_focus && button == WindowButton::Close;
@@ -664,11 +672,13 @@ fn render_titlebar(
         .when(!windows, |s| s.border_b_1())
         .border_color(rgb(palette.border))
         .child(left)
-        .pl(px(if mac_native { 80.0 } else { 0.0 }))
+        .when(!adaptive, |s| s.pl(px(if mac_native { 80.0 } else { 0.0 })))
         .child(
             div()
                 .id("shell-title-drag")
+                .debug_selector(|| "shell-title-drag".into())
                 .flex_1()
+                .when(adaptive, |s| s.flex_basis(side_width))
                 .min_w_0()
                 .overflow_hidden()
                 .h_full()
@@ -1783,6 +1793,58 @@ mod preview_tests {
                 ShellOptions::default(),
                 div().size_full().child("Content"),
             ))
+        }
+    }
+
+    struct ScaledHeader(&'static str);
+
+    impl Render for ScaledHeader {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let mut frame = ClientFramePreview::new(
+                "A long window title that must truncate before the controls",
+                ShellOptions {
+                    text_scale: Some(2.),
+                    ..Default::default()
+                },
+                div(),
+            );
+            frame.button_layout = Some(WindowButtonLayout::parse(self.0).unwrap());
+            frame
+        }
+    }
+
+    #[gpui::test]
+    fn scaled_controls_fit_narrow_headers_and_wide_titles_stay_centered(cx: &mut TestAppContext) {
+        cx.set_platform_info(PlatformInfo {
+            os: OperatingSystem::Linux,
+            target: PlatformTarget::Native,
+        });
+        for layout in [":minimize,maximize,close", "close,minimize,maximize:"] {
+            for width in [320., 800.] {
+                let host =
+                    cx.open_window(size(px(width), px(240.)), move |_, _| ScaledHeader(layout));
+                let mut visual = VisualTestContext::from_window(host.into(), cx);
+                visual.update(|window, app| window.draw(app).clear(app));
+                let header = visual.debug_bounds("shell-titlebar-bounds").unwrap();
+                let drag = visual.debug_bounds("shell-title-drag").unwrap();
+                for id in [
+                    "shell-control-close",
+                    "shell-control-minimize",
+                    "shell-control-maximize",
+                ] {
+                    let button = visual.debug_bounds(id).unwrap();
+                    assert_eq!(button.size.width, px(66.));
+                    assert!(
+                        button.left() >= header.left() && button.right() <= header.right(),
+                        "{layout} {button:?} outside {header:?}"
+                    );
+                    assert!(button.right() <= drag.left() || button.left() >= drag.right());
+                }
+                assert!(drag.size.width >= px(24.), "{drag:?}");
+                if width == 800. {
+                    assert!((header.center().x - drag.center().x).abs() <= px(1.));
+                }
+            }
         }
     }
 
