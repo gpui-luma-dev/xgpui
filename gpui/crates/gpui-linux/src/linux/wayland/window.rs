@@ -112,6 +112,7 @@ pub struct WaylandWindowState {
     children: FxHashMap<ObjectId, bool>,
     pub surface: wl_surface::WlSurface,
     color: Option<super::color::ColorSurface>,
+    wide_requested: bool,
     app_id: Option<String>,
     appearance: WindowAppearance,
     kde_blur: Option<org_kde_kwin_blur::OrgKdeKwinBlur>,
@@ -620,6 +621,7 @@ impl WaylandWindowState {
             surface_state,
             parent,
             children: FxHashMap::default(),
+            wide_requested: false,
             color: globals
                 .color
                 .as_ref()
@@ -1799,6 +1801,15 @@ impl WaylandWindowStatePtr {
         {
             *display = output.clone();
         }
+        let previous = state.display.as_ref().map(|(id, _)| id.clone());
+        state.primary_output_scale();
+        let moved = state.display.as_ref().map(|(id, _)| id) != previous.as_ref();
+        state.update_subpixel_layout();
+        drop(state);
+        if moved {
+            self.report_display_changed();
+            self.request_redraw();
+        }
     }
 
     fn report_visibility(&self, visibility: WindowVisibility) {
@@ -1876,21 +1887,13 @@ impl rwh::HasDisplayHandle for WaylandWindow {
 impl PlatformWindow for WaylandWindow {
     fn color_status(&self) -> gpui::WindowColorStatus {
         let state = self.borrow();
-        let Some(color) = &state.color else {
-            return Default::default();
-        };
-        let mode = if color.wide {
-            gpui::WindowColorMode::WideGamutSdr
-        } else {
-            gpui::WindowColorMode::Default
-        };
         let display = state
             .display
             .as_ref()
             .map(|(id, _)| id.clone())
             .or_else(|| state.client.sole_output().map(|(id, _)| id))
             .and_then(|id| state.globals.color.as_ref()?.wide(&id));
-        gpui::WindowColorStatus::new(mode, mode, true, display, None)
+        super::color::status(state.wide_requested, state.color.is_some(), display)
     }
 
     fn set_color_mode(
@@ -1902,11 +1905,13 @@ impl PlatformWindow for WaylandWindow {
             gpui::WindowColorMode::WideGamutSdr => true,
             _ => anyhow::bail!("unsupported Wayland color mode"),
         };
-        if let Some(color) = &mut self.borrow_mut().color {
-            color.wide = wide;
-        } else if wide {
-            anyhow::bail!("Wayland SDR Display P3 presentation is unavailable");
-        }
+        let mut state = self.borrow_mut();
+        anyhow::ensure!(
+            !wide || state.color.is_some(),
+            "Wayland SDR Display P3 presentation is unavailable"
+        );
+        state.wide_requested = wide;
+        drop(state);
         Ok(self.color_status())
     }
 
@@ -2201,7 +2206,7 @@ impl PlatformWindow for WaylandWindow {
     fn render_to_linear_p3(&self, scene: &Scene) -> anyhow::Result<gpui::LinearP3Image> {
         let mut state = self.0.state.try_borrow_mut()?;
         anyhow::ensure!(
-            state.color.as_ref().is_some_and(|c| c.wide),
+            state.wide_requested && state.color.is_some(),
             "linear P3 capture requires wide SDR"
         );
         state
@@ -2214,7 +2219,7 @@ impl PlatformWindow for WaylandWindow {
     #[cfg(feature = "test-support")]
     fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
         let mut state = self.0.state.try_borrow_mut()?;
-        let wide = state.color.as_ref().is_some_and(|color| color.wide);
+        let wide = state.wide_requested && state.color.is_some();
         state
             .renderer
             .as_mut()
@@ -2243,9 +2248,17 @@ impl PlatformWindow for WaylandWindow {
             };
             match state.gpu_recovery.step(Instant::now(), || {
                 check_injected_recovery()?;
+                // Release any manual tag before WSI negotiates ownership.
+                // Two color-management objects on one surface are fatal.
+                if let Some(mut color) = state.color.take() {
+                    color.before_present(false);
+                }
                 renderer.recover(&raw_window)
             }) {
                 RecoveryStep::Recovered => {
+                    state.color = state.globals.color.as_ref().and_then(|manager| {
+                        manager.surface(&state.surface, &state.globals.qh, renderer)
+                    });
                     state.injected_loss.recovered();
                     state.redraw_requested = true;
                 }
@@ -2264,10 +2277,10 @@ impl PlatformWindow for WaylandWindow {
         }
         // The description is double buffered. Queue it only after a successful
         // draw, immediately before the WSI commits the matching pixels.
-        let wide = state.color.as_ref().is_some_and(|color| color.wide);
+        let wide = state.wide_requested && state.color.is_some();
         if renderer.draw_with_presentation(scene, wide, || {
             if let Some(color) = &mut state.color {
-                color.before_present();
+                color.before_present(wide);
             }
         }) {
             state.presentation = PresentationState::Presented;
