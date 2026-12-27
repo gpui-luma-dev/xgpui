@@ -2377,7 +2377,8 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                                     let pre_edit =
                                         state.pre_edit_text.clone().unwrap_or(String::default());
                                     drop(state);
-                                    focused_window.handle_ime(ImeInput::SetMarkedText(pre_edit));
+                                    focused_window
+                                        .handle_ime(ImeInput::SetMarkedText(pre_edit, None));
                                     state = client.borrow_mut();
                                 }
 
@@ -2398,7 +2399,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                                     }
                                     if let Some(current_key) = new_pre_edit {
                                         focused_window
-                                            .handle_ime(ImeInput::SetMarkedText(current_key));
+                                            .handle_ime(ImeInput::SetMarkedText(current_key, None));
                                     }
                                     compose.feed(keysym);
                                     state = client.borrow_mut();
@@ -2479,10 +2480,27 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
 #[derive(Default)]
 struct Preedit {
     pending: Option<String>,
+    selection: Option<std::ops::Range<usize>>,
     marked: bool,
 }
 
 impl Preedit {
+    fn set_pending(&mut self, text: Option<String>, begin: i32, end: i32) {
+        // Wayland counts bytes in the preedit string. GPUI expects a
+        // relative UTF-16 range. Hidden or invalid cursors have no range.
+        self.selection = text.as_deref().and_then(|text| {
+            let offset = |byte: i32| {
+                Some(
+                    text.get(..usize::try_from(byte).ok()?)?
+                        .encode_utf16()
+                        .count(),
+                )
+            };
+            Some(offset(begin.min(end))?..offset(begin.max(end))?)
+        });
+        self.pending = text;
+    }
+
     fn finish_click(&mut self) -> Option<ImeInput> {
         let old = std::mem::take(self);
         match old.pending {
@@ -2542,8 +2560,12 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WaylandClientStatePtr {
                     }
                 }
             }
-            zwp_text_input_v3::Event::PreeditString { text, .. } => {
-                state.preedit.pending = text;
+            zwp_text_input_v3::Event::PreeditString {
+                text,
+                cursor_begin,
+                cursor_end,
+            } => {
+                state.preedit.set_pending(text, cursor_begin, cursor_end);
             }
             zwp_text_input_v3::Event::Done { serial } => {
                 let last_serial = state.serial_tracker.get(SerialKind::InputMethod);
@@ -2554,8 +2576,9 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WaylandClientStatePtr {
 
                 if let Some(text) = state.preedit.pending.take() {
                     state.preedit.marked = !text.is_empty();
+                    let selection = state.preedit.selection.take();
                     drop(state);
-                    window.handle_ime(ImeInput::SetMarkedText(text));
+                    window.handle_ime(ImeInput::SetMarkedText(text, selection));
                     if let Some(area) = window.get_ime_area() {
                         let mut state = client.borrow_mut();
                         set_ime_cursor_rectangle_after_done(
@@ -3426,6 +3449,22 @@ mod tests {
         output.logical_position = Some(moved.origin);
         output.logical_size = Some(moved.size);
         assert_eq!(output.complete().unwrap().logical_bounds(2.), moved);
+    }
+
+    #[test]
+    fn preedit_selection_converts_wayland_bytes_to_utf16() {
+        let mut ime = Preedit::default();
+        for (start, end, expected) in [
+            (3, 3, Some(1..1)),
+            (3, 7, Some(1..3)),
+            (10, 3, Some(1..4)),
+            (-1, -1, None),
+            (1, 1, None),
+            (0, 11, None),
+        ] {
+            ime.set_pending(Some("か🙂な".into()), start, end);
+            assert_eq!(ime.selection, expected, "{start}..{end}");
+        }
     }
 
     #[test]

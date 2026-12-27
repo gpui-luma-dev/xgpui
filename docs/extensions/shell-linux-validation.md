@@ -68,3 +68,28 @@ editor unchanged. The shortcut was only present in the test build.
 The headless check is `tab_routes_editing_between_fields_and_shell_controls`.
 Live input method composition and physical keyboard layouts were outside
 this run.
+
+## Live composition and screen reader access
+
+Ran Text Lab with `--workload composition --backend native` in isolated
+GNOME Shell 51.2 and KWin 6.8.4 Wayland sessions. Used IBus Anthy for
+Japanese input and compared text-input-v3 events against AT-SPI.
+
+1. Type `kana` and press Left during composition. Both desktops sent byte
+   offset 3 in `かな`. The caret now reads back at character 1 instead of 2.
+2. Convert `かな` with Space. GNOME requested a caret at the start. KWin
+   selected bytes 0 through 6. AT-SPI reported the corresponding caret
+   at 0 on GNOME and one selection ending at character 2 on KWin.
+3. Convert `nihon` with Space and commit with Enter. Tab to the second
+   field and commit `a`. On both desktops Orca announced “First field
+   entry 日本” and “Second field entry あ” when revisiting the fields.
+4. Click the second field during an uncommitted `かな` and enter `あ`.
+   Mutter sent a null preedit and done before the pointer press, cancelling
+   the composition. KWin left the composition active until the press, so
+   the first field retained `かな`. Only `あ` appeared in the second field.
+
+Before the fix neither editor appeared in the AT-SPI tree. Also checked
+Shell Lab with `--client-decorations`. Orca announced the toolbar buttons
+and Close on both desktops, plus Minimize and Maximize on KDE. These checks
+used Orca speech output logs and virtual input. Audio playback, physical
+keyboard layouts and other IME engines remain unverified.

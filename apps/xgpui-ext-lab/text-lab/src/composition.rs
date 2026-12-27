@@ -9,8 +9,8 @@ pub(super) struct CompositionLab {
 
 impl CompositionLab {
     pub(super) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let first = cx.new(|cx| TextInput::new("", cx));
-        let second = cx.new(|cx| TextInput::new("", cx));
+        let first = cx.new(|cx| TextInput::new("", cx).with_label("First field"));
+        let second = cx.new(|cx| TextInput::new("", cx).with_label("Second field"));
         // Register both editors in the same tab order as the shell controls.
         let first_focus = first.focus_handle(cx).tab_stop(true);
         second.focus_handle(cx).tab_stop(true);

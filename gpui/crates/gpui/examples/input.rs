@@ -40,6 +40,7 @@ pub struct TextInput {
     focus_handle: FocusHandle,
     content: SharedString,
     placeholder: SharedString,
+    label: SharedString,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -56,6 +57,7 @@ impl TextInput {
             focus_handle: cx.focus_handle(),
             content: content.into(),
             placeholder: "Type here...".into(),
+            label: "Text".into(),
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -64,6 +66,12 @@ impl TextInput {
             is_selecting: false,
             scroll_x: px(0.),
         }
+    }
+
+    /// Name this editor for assistive technology using its visible field label.
+    pub fn with_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = label.into();
+        self
     }
 
     fn left(&mut self, _: &Left, window: &mut Window, cx: &mut Context<Self>) {
@@ -674,12 +682,69 @@ impl Element for TextElement {
     }
 }
 
+impl TextInput {
+    fn field(&self) -> gpui::Stateful<gpui::Div> {
+        let text = self.content.clone();
+        let selection = self.selected_range.clone();
+        let reversed = self.selection_reversed;
+        div()
+            .id("text-input")
+            .track_focus(&self.focus_handle)
+            .role(gpui::Role::TextInput)
+            .aria_label(self.label.clone())
+            .aria_placeholder(self.placeholder.clone())
+            .aria_value(self.content.clone())
+            .a11y_synthetic_children(move |tree| {
+                let id = tree.synthetic_node_id("content");
+                let (run, selection) = accessible_text(&text, selection, reversed, id);
+                tree.push_child(id, run);
+                tree.parent_node().set_text_selection(selection);
+            })
+    }
+}
+
+// AccessKit indexes selectable characters, while the editor stores byte offsets.
+fn accessible_text(
+    text: &str,
+    selected: Range<usize>,
+    reversed: bool,
+    id: gpui::accesskit::NodeId,
+) -> (gpui::accesskit::Node, gpui::accesskit::TextSelection) {
+    use gpui::accesskit::{Node, Role, TextPosition, TextSelection};
+    let mut run = Node::new(Role::TextRun);
+    run.set_value(text.to_owned());
+    let mut lengths = Vec::new();
+    let mut anchor = TextPosition {
+        node: id,
+        character_index: 0,
+    };
+    let mut focus = anchor;
+    for (offset, grapheme) in text.grapheme_indices(true) {
+        if let Ok(length) = u8::try_from(grapheme.len()) {
+            lengths.push(length);
+        } else {
+            // AccessKit stores byte lengths in u8. Preserve all bytes for unusually long clusters.
+            lengths.extend(grapheme.chars().map(|c| c.len_utf8() as u8));
+        }
+        if offset < selected.start {
+            anchor.character_index = lengths.len();
+        }
+        if offset < selected.end {
+            focus.character_index = lengths.len();
+        }
+    }
+    if reversed {
+        std::mem::swap(&mut anchor, &mut focus);
+    }
+    run.set_character_lengths(lengths);
+    (run, TextSelection { anchor, focus })
+}
+
 impl Render for TextInput {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        self.field()
             .flex()
             .key_context("TextInput")
-            .track_focus(&self.focus_handle(cx))
             .cursor(CursorStyle::IBeam)
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))
@@ -896,6 +961,7 @@ mod tests {
             focus_handle: cx.focus_handle(),
             content: content.into(),
             placeholder: "".into(),
+            label: "Text".into(),
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -903,6 +969,37 @@ mod tests {
             last_bounds: None,
             is_selecting: false,
             scroll_x: px(0.),
+        }
+    }
+
+    #[gpui::test]
+    fn editor_accessibility(cx: &mut TestAppContext) {
+        use gpui::{Element, Role, accesskit};
+        let editor = cx.new(|cx| TextInput::new("かな", cx).with_label("First field"));
+        cx.read(|app| {
+            let field = editor.read(app).field();
+            assert_eq!(field.a11y_role(), Some(Role::TextInput));
+            let mut node = accesskit::Node::new(Role::TextInput);
+            field.write_a11y_info(&mut node);
+            assert_eq!(node.label(), Some("First field"));
+            assert_eq!(node.value(), Some("かな"));
+        });
+    }
+
+    #[test]
+    fn accessible_selection_follows_graphemes_in_both_directions() {
+        let id = gpui::accesskit::NodeId(1);
+        let text = "かe\u{301}🙂";
+        for (range, reversed, anchor, focus) in [
+            (0..0, false, 0, 0),
+            (3..3, false, 1, 1),
+            (3..text.len(), false, 1, 3),
+            (3..text.len(), true, 3, 1),
+        ] {
+            let (run, selection) = accessible_text(text, range, reversed, id);
+            assert_eq!(run.character_lengths(), &[3, 3, 4]);
+            assert_eq!(selection.anchor.character_index, anchor);
+            assert_eq!(selection.focus.character_index, focus);
         }
     }
 
