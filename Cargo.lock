@@ -7380,6 +7380,7 @@ dependencies = [
  "futures",
  "gpui-util-gpui-unofficial",
  "http-client-gpui-unofficial",
+ "image",
  "libc",
  "log",
  "notify-rust",

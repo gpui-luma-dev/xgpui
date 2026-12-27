@@ -10,6 +10,7 @@ fn main() {
 
     struct Probe {
         frames: usize,
+        closing: bool,
         completed: Rc<Cell<usize>>,
         title: &'static str,
     }
@@ -25,7 +26,11 @@ fn main() {
                 window.activate_window();
                 window.request_attention();
             }
-            if self.frames == 3 {
+            // Both platform delivery and the GPUI observer run asynchronously.
+            // Some compositors can finish three frames before dispatching them.
+            assert!(self.frames < 300, "appearance change was not delivered");
+            if !self.closing && self.frames >= 3 && window.appearance() == WindowAppearance::Light {
+                self.closing = true;
                 let completed = self.completed.clone();
                 let expected_title = format!("{} (updated)", self.title);
                 window.on_next_frame(move |window, cx| {
@@ -53,7 +58,7 @@ fn main() {
                         cx.quit();
                     }
                 });
-            } else if self.frames < 3 {
+            } else if !self.closing {
                 // Repaint the shell as well as the content, independent of element caching.
                 window.on_next_frame(|window, _| window.refresh());
             }
@@ -122,6 +127,7 @@ fn main() {
                     );
                     cx.new(|_| Probe {
                         frames: 0,
+                        closing: false,
                         completed,
                         title,
                     })

@@ -1,8 +1,8 @@
 //! Real-window probe for xgpui-shader custom paints (DirectX 11 on Windows, Metal on
-//! macOS). Opens a window whose whole surface is a red-to-blue linear gradient painted
+//! macOS, wgpu on Linux). Opens a window whose whole surface is a red-to-blue linear gradient painted
 //! through the platform's custom-draw path, keeps it animating for two seconds, then
 //! reads the live window back and checks the gradient is there.
-#[cfg(any(target_os = "windows", target_os = "macos"))]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 fn main() {
     use gpui::{prelude::*, *};
     use std::{
@@ -128,7 +128,7 @@ fn main() {
     panic!("shader window probe ended without a verdict");
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
 fn main() {
-    panic!("shader_window requires Windows or macOS");
+    panic!("shader_window requires Windows, macOS or Linux");
 }
