@@ -614,7 +614,13 @@ impl X11Client {
                     };
                     match event {
                         XDPEvent::WindowAppearance(appearance) => {
-                            client.with_common(|common| common.appearance = appearance);
+                            let overridden = client.with_common(|common| {
+                                common.appearance = appearance;
+                                common.appearance_override.is_some()
+                            });
+                            if overridden {
+                                return;
+                            }
                             for window in client.0.borrow_mut().windows.values_mut() {
                                 window.window.set_appearance(appearance);
                             }
@@ -1654,6 +1660,30 @@ impl X11Client {
         f(&mut common.borrow_mut())
     }
 
+    // Let the caller release the App borrow before firing appearance callbacks.
+    pub(crate) fn schedule_appearance_update(&self) {
+        let client = Rc::downgrade(&self.0);
+        let executor = self.0.borrow().common.borrow().foreground_executor.clone();
+        executor
+            .spawn(async move {
+                let Some(client) = client.upgrade() else {
+                    return;
+                };
+                let state = client.borrow();
+                let appearance = state.common.borrow().effective_appearance();
+                let windows = state
+                    .windows
+                    .values()
+                    .map(|window| window.window.clone())
+                    .collect::<Vec<_>>();
+                drop(state);
+                for mut window in windows {
+                    window.set_appearance(appearance);
+                }
+            })
+            .detach();
+    }
+
     pub(crate) fn keyboard_layout(&self) -> Box<dyn PlatformKeyboardLayout> {
         let state = self.0.borrow();
         Box::new(state.keyboard_layout.clone())
@@ -1719,7 +1749,7 @@ impl X11Client {
         let x_root_index = state.x_root_index;
         let atoms = state.atoms;
         let scale_factor = state.scale_factor;
-        let appearance = state.common.borrow().appearance;
+        let appearance = state.common.borrow().effective_appearance();
         let compositor_gpu = state.compositor_gpu.take();
         let supports_xinput_gestures = state.supports_xinput_gestures;
         let is_bgr = state

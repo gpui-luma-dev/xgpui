@@ -23,11 +23,13 @@ fn main() {
                 // Ask the compositor to activate this window. On Wayland this runs an
                 // xdg_activation token round trip that wayland-protocol-check.sh verifies.
                 window.activate_window();
+                window.request_attention();
             }
             if self.frames == 3 {
                 let completed = self.completed.clone();
                 let expected_title = format!("{} (updated)", self.title);
                 window.on_next_frame(move |window, cx| {
+                    assert_eq!(window.appearance(), WindowAppearance::Light);
                     assert!(window.viewport_size().width > px(0.));
                     assert!(window.viewport_size().height > px(0.));
                     assert_eq!(window.lab_title(), expected_title);
@@ -78,6 +80,8 @@ fn main() {
             cursor_access.backend(),
             LinuxCursorBackend::WaylandShape | LinuxCursorBackend::WaylandTheme
         );
+        cx.set_window_appearance(Some(WindowAppearance::Dark));
+        assert_eq!(cx.window_appearance(), WindowAppearance::Dark);
         for (decorations, title) in [
             (None, "Linux default window"),
             (Some(WindowDecorations::Client), "Linux client window"),
@@ -108,6 +112,7 @@ fn main() {
                             .set_for_window(window, Some(cursor))
                             .expect("set a native cursor before closing the Wayland window");
                     }
+                    assert_eq!(window.appearance(), WindowAppearance::Dark);
                     window.set_lab_title(title);
                     let notice = xgpui_ext_lab::negotiate_wide(window);
                     let status = window.color_status();
@@ -124,6 +129,8 @@ fn main() {
             )
             .expect("open real Linux lab window");
         }
+        cx.set_window_appearance(Some(WindowAppearance::Light));
+        assert_eq!(cx.window_appearance(), WindowAppearance::Light);
         cx.activate(true);
     });
     assert_eq!(

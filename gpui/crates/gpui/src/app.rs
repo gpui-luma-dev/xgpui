@@ -2130,7 +2130,8 @@ impl App {
     /// so the window edges render to match the theme. While an appearance is forced,
     /// windows stop tracking system light/dark changes; pass `None` to resume following
     /// the system. Windows updates open windows from the message loop, so
-    /// [`Window::appearance`] follows shortly after. On other platforms this is a no-op.
+    /// [`Window::appearance`] follows shortly after. Linux applies this to GPUI-drawn chrome,
+    /// leaving compositor decorations to the desktop.
     pub fn set_window_appearance(&self, appearance: Option<WindowAppearance>) {
         self.platform.set_window_appearance(appearance);
     }

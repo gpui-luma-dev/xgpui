@@ -96,6 +96,10 @@ macro_rules! dispatch {
     )
 )]
 impl DisplayConnection {
+    pub(crate) fn schedule_appearance_update(&self) {
+        dispatch!(self, connection => connection.schedule_appearance_update(), headless => ())
+    }
+
     pub(crate) fn is_headless(&self) -> bool {
         matches!(self, DisplayConnection::Headless(_))
     }

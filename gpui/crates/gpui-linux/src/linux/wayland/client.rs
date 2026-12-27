@@ -1234,6 +1234,9 @@ impl WaylandConnection {
                             let mut client = client.borrow_mut();
 
                             client.common.borrow_mut().appearance = appearance;
+                            if client.common.borrow().appearance_override.is_some() {
+                                return;
+                            }
 
                             for window in client.windows.values_mut() {
                                 window.set_appearance(appearance);
@@ -1318,6 +1321,30 @@ impl WaylandConnection {
 }
 
 impl WaylandConnection {
+    // Let the caller release the App borrow before firing appearance callbacks.
+    pub(crate) fn schedule_appearance_update(&self) {
+        let client = Rc::downgrade(&self.0);
+        let executor = self.0.borrow().common.borrow().foreground_executor.clone();
+        executor
+            .spawn(async move {
+                let Some(client) = client.upgrade() else {
+                    return;
+                };
+                let state = client.borrow();
+                let appearance = state.common.borrow().effective_appearance();
+                let windows = state
+                    .windows
+                    .values()
+                    .map(|window| window.clone())
+                    .collect::<Vec<_>>();
+                drop(state);
+                for mut window in windows {
+                    window.set_appearance(appearance);
+                }
+            })
+            .detach();
+    }
+
     pub(crate) fn keyboard_layout(&self) -> Box<dyn PlatformKeyboardLayout> {
         Box::new(self.0.borrow().keyboard_layout.clone())
     }
@@ -1406,7 +1433,7 @@ impl WaylandConnection {
                 .map(|(_, output)| output.clone())
         });
 
-        let appearance = state.common.borrow().appearance;
+        let appearance = state.common.borrow().effective_appearance();
         let compositor_gpu = state.compositor_gpu.take();
 
         let (window, surface_id) = WaylandWindow::new(
