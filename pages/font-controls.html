@@ -187,7 +187,7 @@ works; restarting creates a fresh session. These are lab policy choices, not
 universal font defaults.</p>
 <p>Parley and Apple’s CoreText backend share preview cache limits across controllers
 in each text system. A retained line can repaint after its font or glyphs are
-reclaimed. Each Metal window also budgets 56 MiB for resident preview atlas pages.
+reclaimed. Each Metal or wgpu window also budgets 56 MiB for resident preview atlas pages.
 If the visible preview alone exceeds that budget, some glyphs can be omitted.
 See <a href="font-controls-reference.html#preview-cache-budgets">cache limits, platform coverage and measured draw times</a>.</p>
 <h2 id="upgrade-to-core-30">Upgrade to core 3.0</h2>

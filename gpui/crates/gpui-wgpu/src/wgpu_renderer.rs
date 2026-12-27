@@ -2310,10 +2310,11 @@ impl WgpuRendererCore {
             .iter()
             .map(|d| d.content.clone())
             .collect::<Vec<_>>();
-        if !content.is_empty() {
+        let previews = self.atlas.sampled_preview_pages(scene);
+        if !content.is_empty() || !previews.is_empty() {
             self.resources()
                 .queue
-                .on_submitted_work_done(move || drop(content));
+                .on_submitted_work_done(move || drop((content, previews)));
         }
         if let Some(effects) = &mut self.backdrops {
             effects.groups.commit(&executed_groups);
