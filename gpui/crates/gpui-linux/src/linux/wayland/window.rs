@@ -1943,9 +1943,7 @@ impl PlatformWindow for WaylandWindow {
         } else if state.maximized {
             WindowBounds::Maximized(state.window_bounds)
         } else {
-            let inset = state.inset();
-            drop(state);
-            WindowBounds::Windowed(self.bounds().inset(inset))
+            WindowBounds::Windowed(inset_by_tiling(state.bounds, state.inset(), state.tiling))
         }
     }
 

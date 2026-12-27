@@ -1214,6 +1214,10 @@ impl Render for Lab {
                     },
                 ),
                 property("Window bounds", format!("{:?}", window.window_bounds())),
+                property(
+                    "Inner window bounds",
+                    format!("{:?}", window.inner_window_bounds()),
+                ),
                 property("Content viewport", format!("{:?}", window.viewport_size())),
                 property(
                     "Device scale",
