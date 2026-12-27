@@ -177,8 +177,11 @@ let themed = ShellOptions {
 
 Resolution starts with the appearance/activation/high-contrast palette. `colors`
 replaces that palette, then `titlebar_background` replaces its header. Explicit
-colors win even in high contrast: the app owns their contrast. The focus color
-uses the separately resolved accent, or the palette text color in high contrast.
+colors win even in high contrast. The app owns contrast for custom palettes and
+header backgrounds. On built-in headers, the keyboard focus ring uses the title
+text color if the accent has less than 3:1 contrast against the header. High
+contrast always uses the title text color. Read `ResolvedShellLook::focus` for
+the displayed ring color and `ResolvedShellPreferences::accent` for the selected accent.
 The palette covers shared frame borders, control foregrounds and hover treatment;
 the header background includes reserved native-control space and trailing padding.
 Application content keeps its own styling.

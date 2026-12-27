@@ -1038,7 +1038,8 @@ pub struct ShellOptions {
     pub colors: Option<ShellColors>,
     /// Override system high contrast.
     pub high_contrast: Option<bool>,
-    /// Override the sRGB focus accent as 0xRRGGBB.
+    /// Override the sRGB focus accent as 0xRRGGBB. See [ResolvedShellLook::focus]
+    /// for the effective ring color.
     pub accent: Option<u32>,
     /// Override logical text/target scaling, independent of device DPI.
     pub text_scale: Option<f32>,
@@ -1192,7 +1193,8 @@ pub struct ShellColors {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResolvedShellLook {
     pub colors: ShellColors,
-    /// Effective focus-ring color (foreground in high contrast).
+    /// Effective focus-ring color. Built-in headers fall back to the foreground
+    /// when the accent has less than 3:1 contrast against the header.
     pub focus: u32,
     /// Typography with logical text scaling already applied once.
     pub typography: ShellTypography,
@@ -1208,7 +1210,35 @@ pub struct ResolvedShellLook {
     pub reduced_motion: bool,
 }
 
+// WCAG relative luminance for opaque sRGB colors.
+fn relative_luminance(color: u32) -> f32 {
+    let linear = |channel: u32| {
+        let value = (channel & 0xff) as f32 / 255.;
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(color >> 16) + 0.7152 * linear(color >> 8) + 0.0722 * linear(color)
+}
+
 impl ResolvedShellPreferences {
+    fn focus_color(&self, colors: ShellColors) -> u32 {
+        if self.high_contrast {
+            return colors.text;
+        }
+        // Apps supplying their own palette or header own its contrast.
+        if self.colors.is_none() && self.titlebar_background.is_none() {
+            let accent = relative_luminance(self.accent);
+            let header = relative_luminance(colors.header);
+            if (accent.max(header) + 0.05) < 3. * (accent.min(header) + 0.05) {
+                return colors.text;
+            }
+        }
+        self.accent
+    }
+
     /// Resolve the same style tokens used by the native client frame and its preview.
     pub fn resolved_look(&self, appearance: WindowAppearance, active: bool) -> ResolvedShellLook {
         let mut colors = self
@@ -1221,11 +1251,7 @@ impl ResolvedShellPreferences {
         typography.size *= self.text_scale;
         ResolvedShellLook {
             colors,
-            focus: if self.high_contrast {
-                colors.text
-            } else {
-                self.accent
-            },
+            focus: self.focus_color(colors),
             titlebar_height: (40.0 * self.text_scale)
                 .max(typography.size * 1.5 + 12.0 * self.text_scale),
             button_size: 33.0 * self.text_scale,
@@ -1667,6 +1693,26 @@ mod input_tests {
             ..Default::default()
         });
         assert_eq!(reset.typography, ShellTypography::default());
+    }
+
+    #[::core::prelude::v1::test]
+    fn focus_ring_stays_visible_on_builtin_headers() {
+        for (appearance, active, accent, expected) in [
+            (WindowAppearance::Light, true, 0xebebeb, 0x202020),
+            (WindowAppearance::Light, true, 0x3daee9, 0x202020),
+            (WindowAppearance::Dark, true, 0x3daee9, 0x3daee9),
+            (WindowAppearance::Dark, false, 0x000000, 0xaaaaaa),
+            (WindowAppearance::Light, false, 0x000000, 0x000000),
+        ] {
+            let preferences = ShellOptions {
+                accent: Some(accent),
+                ..Default::default()
+            }
+            .resolved_preferences(&DesktopPreferences::default());
+            let look = preferences.resolved_look(appearance, active);
+            assert_eq!(look.focus, expected, "{appearance:?}, accent {accent:#x}");
+            assert_eq!(preferences.accent, accent);
+        }
     }
 
     #[::core::prelude::v1::test]
