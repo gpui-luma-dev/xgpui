@@ -2198,6 +2198,20 @@ impl PlatformWindow for WaylandWindow {
     }
 
     #[cfg(feature = "test-support")]
+    fn render_to_linear_p3(&self, scene: &Scene) -> anyhow::Result<gpui::LinearP3Image> {
+        let mut state = self.0.state.try_borrow_mut()?;
+        anyhow::ensure!(
+            state.color.as_ref().is_some_and(|c| c.wide),
+            "linear P3 capture requires wide SDR"
+        );
+        state
+            .renderer
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("window renderer is unavailable"))?
+            .render_to_linear_p3(scene)
+    }
+
+    #[cfg(feature = "test-support")]
     fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
         let mut state = self.0.state.try_borrow_mut()?;
         let wide = state.color.as_ref().is_some_and(|color| color.wide);

@@ -3136,6 +3136,31 @@ impl WgpuRenderer {
 
 #[cfg(all(not(target_family = "wasm"), feature = "test-support"))]
 impl WgpuRenderer {
+    /// Replay a negotiated wide scene and return its associated binary16
+    /// Display P3 samples before clipping, transfer encoding or presentation.
+    pub fn render_to_linear_p3(&mut self, scene: &Scene) -> anyhow::Result<gpui::LinearP3Image> {
+        anyhow::ensure!(!self.device_lost(), "cannot capture a lost device");
+        let size = self.viewport_size();
+        let RendererState::Ready { core, .. } = &mut self.state else {
+            anyhow::bail!("cannot capture an unconfigured window");
+        };
+        let output = if self.display_p3 {
+            SdrEncoding::DisplayP3
+        } else {
+            SdrEncoding::P3Gamma22
+        };
+        let associated = self.surface_config.alpha_mode == wgpu::CompositeAlphaMode::PreMultiplied;
+        let frame =
+            core.capture_linear(scene, size, self.surface_config.format, associated, output)?;
+        if let Some(error) = self
+            .device_errors
+            .observe_error(&mut self.observed_error_generation)
+        {
+            anyhow::bail!("GPU error during linear capture: {error}");
+        }
+        Ok(frame)
+    }
+
     /// Replays the window scene into a private RGBA8 target using the window's
     /// device and atlas. Returns a clipped sRGB preview with the surface alpha
     /// convention. Does not acquire or present a surface.
@@ -3225,6 +3250,7 @@ impl HeadlessRenderTarget {
     any(test, feature = "bench-support", feature = "test-support")
 ))]
 pub struct WgpuHeadlessRenderer {
+    default_format: wgpu::TextureFormat,
     context: WgpuContext,
     core: WgpuRendererCore,
     render_target: Option<HeadlessRenderTarget>,
@@ -3257,9 +3283,30 @@ impl WgpuHeadlessRenderer {
         Ok(Self {
             context,
             core,
+            default_format: target_format,
             render_target: None,
             observed_error_generation,
         })
+    }
+
+    /// Render a wide SDR reference frame without a display. The returned
+    /// pixels are associated extended linear P3, before output conversion.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn render_scene_to_linear_p3(
+        &mut self,
+        scene: &Scene,
+        size: Size<DevicePixels>,
+    ) -> anyhow::Result<gpui::LinearP3Image> {
+        self.check_gpu_errors()?;
+        let frame = self.core.capture_linear(
+            scene,
+            size,
+            self.default_format,
+            false,
+            SdrEncoding::DisplayP3,
+        )?;
+        self.check_gpu_errors()?;
+        Ok(frame)
     }
 
     fn ensure_render_target(&mut self, size: Size<DevicePixels>) -> anyhow::Result<()> {
@@ -3357,6 +3404,11 @@ impl WgpuHeadlessRenderer {
 
     fn render(&mut self, scene: &Scene, size: Size<DevicePixels>) -> anyhow::Result<()> {
         self.check_gpu_errors()?;
+        if self.core.target_format != self.default_format {
+            self.core
+                .rebuild_pipelines(self.default_format, wgpu::CompositeAlphaMode::Opaque);
+            self.core.encoding = SdrEncoding::Srgb;
+        }
         self.ensure_render_target(size)?;
         let view = self
             .render_target
@@ -3387,11 +3439,39 @@ impl WgpuHeadlessRenderer {
     any(test, feature = "bench-support", feature = "test-support")
 ))]
 impl WgpuRendererCore {
-    fn read_texture(&self, texture: &wgpu::Texture) -> anyhow::Result<image::RgbaImage> {
+    #[cfg(any(test, feature = "test-support"))]
+    fn capture_linear(
+        &mut self,
+        scene: &Scene,
+        size: Size<DevicePixels>,
+        format: wgpu::TextureFormat,
+        associated: bool,
+        output: SdrEncoding,
+    ) -> anyhow::Result<gpui::LinearP3Image> {
+        anyhow::ensure!(
+            [size.width.0, size.height.0]
+                .into_iter()
+                .all(|n| n > 0 && n as u32 <= self.max_texture_size),
+            "invalid wide capture size"
+        );
+        self.compose_wide(scene, size, format, associated, output)?;
+        let frame = self
+            .surface_frame
+            .as_ref()
+            .context("missing wide composition")?;
+        let bytes = self.read_bytes(frame.view.texture(), 8)?;
+        let pixels = bytes
+            .chunks_exact(8)
+            .map(bytemuck::pod_read_unaligned::<[u16; 4]>)
+            .collect();
+        Ok(gpui::LinearP3Image { size, pixels })
+    }
+
+    fn read_bytes(&self, texture: &wgpu::Texture, bytes_per_pixel: u32) -> anyhow::Result<Vec<u8>> {
         let width = texture.width();
         let height = texture.height();
         let bytes_per_row = width
-            .checked_mul(4)
+            .checked_mul(bytes_per_pixel)
             .ok_or_else(|| anyhow::anyhow!("render target row size overflowed"))?;
         let padded_bytes_per_row = bytes_per_row
             .checked_next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
@@ -3477,6 +3557,12 @@ impl WgpuRendererCore {
         drop(mapped_data);
         readback_buffer.unmap();
 
+        Ok(pixels)
+    }
+
+    fn read_texture(&self, texture: &wgpu::Texture) -> anyhow::Result<image::RgbaImage> {
+        let (width, height) = (texture.width(), texture.height());
+        let mut pixels = self.read_bytes(texture, 4)?;
         if texture.format() == wgpu::TextureFormat::Bgra8Unorm {
             for pixel in pixels.chunks_exact_mut(4) {
                 pixel.swap(0, 2);
@@ -3848,6 +3934,53 @@ mod tests {
                 );
             }
         }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linear_capture_preserves_near_black_and_switches_back_to_sdr() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let mut scene = Scene::default();
+        for value in 0..=16u32 {
+            scene.insert_primitive(solid_quad(
+                value as f32,
+                0.,
+                1.,
+                2.,
+                gpui::rgb(value * 0x010101).into(),
+            ));
+        }
+        scene.finish();
+        let size = device_size(17, 2);
+        let frame = renderer.render_scene_to_linear_p3(&scene, size)?;
+        assert_eq!(frame.pixels.len(), 34);
+        for (i, pixel) in frame.pixels.iter().enumerate() {
+            let code = (i % 17) as f64 / 255.;
+            let expected = if code <= 0.04045 {
+                code / 12.92
+            } else {
+                ((code + 0.055) / 1.055).powf(2.4)
+            };
+            for &bits in &pixel[..3] {
+                let actual = if bits == 0 {
+                    0.
+                } else {
+                    (1024 + (bits & 1023)) as f64 * 2f64.powi(i32::from(bits >> 10) - 25)
+                };
+                assert!(
+                    (actual - expected).abs() <= expected * 0.002 + 1e-7,
+                    "{i}: {actual} vs {expected}"
+                );
+            }
+            assert_eq!(pixel[3], 0x3c00);
+        }
+        assert_pixel(
+            &renderer.render_scene_to_image(&scene, size)?,
+            16,
+            1,
+            [16, 16, 16, 255],
+        );
         Ok(())
     }
 
