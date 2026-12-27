@@ -678,25 +678,7 @@ fn render_titlebar(
                 .items_center()
                 .justify_center()
                 .when(interactive && titlebar.is_none(), |title| {
-                    title
-                        .on_mouse_down(MouseButton::Left, {
-                            let action = preferences.double_click_action;
-                            move |event, window, _| {
-                                if event.click_count == 2 {
-                                    action.perform_at(window, event.position);
-                                } else {
-                                    window.start_window_move();
-                                }
-                            }
-                        })
-                        .on_mouse_down(MouseButton::Right, {
-                            let action = preferences.right_click_action;
-                            move |event, window, _| action.perform_at(window, event.position)
-                        })
-                        .on_mouse_down(MouseButton::Middle, {
-                            let action = preferences.middle_click_action;
-                            move |event, window, _| action.perform_at(window, event.position)
-                        })
+                    app_titlebar::bind_drag_region(title, preferences, false, window, cx)
                 })
                 .child(titlebar.unwrap_or_else(|| {
                     div()
@@ -1828,6 +1810,26 @@ mod preview_tests {
             state.resizable = true;
             render_client_frame(state, div().into_any_element(), None, true, window, cx)
         }
+    }
+
+    #[gpui::test]
+    fn titlebar_click_and_small_motion_do_not_start_a_move(cx: &mut TestAppContext) {
+        let host = cx.open_window(size(px(600.), px(240.)), |_, _| {
+            TiledFrameHost(Tiling::default())
+        });
+        let mut visual = VisualTestContext::from_window(host.into(), cx);
+        visual.update(|window, app| window.draw(app).clear(app));
+        let title = visual.debug_bounds("shell-title-drag").unwrap().center();
+        // The test platform panics on a native move request.
+        visual.simulate_mouse_down(title, MouseButton::Left, Modifiers::default());
+        let near = title + point(px(3.), px(1.));
+        visual.simulate_mouse_move(near, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(near, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(
+            title + point(px(20.), px(0.)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
     }
 
     #[gpui::test]

@@ -52,15 +52,25 @@ impl ShellDragRegion {
     }
 }
 struct DragState(Option<Point<Pixels>>);
-impl Render for DragState {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
+impl DragState {
+    fn starts_move(&mut self, event: &MouseMoveEvent) -> bool {
+        if !event.dragging() {
+            self.0 = None;
+            return false;
+        }
+        let Some(origin) = self.0 else { return false };
+        let delta = event.position - origin;
+        if delta.x.abs() < px(4.) && delta.y.abs() < px(4.) {
+            return false;
+        }
+        self.0 = None;
+        true
     }
 }
+
 impl RenderOnce for ShellDragRegion {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let actions = self.options.resolved_preferences(&cx.desktop_preferences());
-        let state = window.use_state(cx, |_, _| DragState(None));
         let mac = cx.platform_info().os == OperatingSystem::Mac;
         let native_double_click = mac && self.options.double_click_action.is_none();
         let windows = cx.platform_info().os == OperatingSystem::Windows;
@@ -71,72 +81,97 @@ impl RenderOnce for ShellDragRegion {
             .h_full()
             .when(windows, |s| s.window_control_area(WindowControlArea::Drag))
             .when(!windows, |s| {
-                s.on_mouse_down(
-                    MouseButton::Left,
-                    window.listener_for(
-                        &state,
-                        move |state, event: &MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
-                            if event.click_count == 2 {
-                                state.0 = None;
-                                if native_double_click {
-                                    window.titlebar_double_click();
-                                } else {
-                                    actions
-                                        .double_click_action
-                                        .perform_at(window, event.position);
-                                }
-                            } else {
-                                state.0 = Some(event.position);
-                            }
-                        },
-                    ),
-                )
-                .on_mouse_move(window.listener_for(
-                    &state,
-                    |state, event: &MouseMoveEvent, window, _| {
-                        if !event.dragging() {
-                            state.0 = None;
-                            return;
-                        }
-                        if let Some(origin) = state.0 {
-                            let delta = event.position - origin;
-                            if delta.x.abs() >= px(4.) || delta.y.abs() >= px(4.) {
-                                state.0 = None;
-                                window.start_window_move();
-                            }
-                        }
-                    },
-                ))
-                .on_mouse_up(
-                    MouseButton::Left,
-                    window.listener_for(&state, |state, _, _, _| state.0 = None),
-                )
-                .on_mouse_up_out(
-                    MouseButton::Left,
-                    window.listener_for(&state, |state, _, _, _| state.0 = None),
-                )
-                .on_mouse_down_out(window.listener_for(&state, |state, _, _, _| state.0 = None))
-                .on_mouse_down(MouseButton::Middle, move |event, window, cx| {
-                    cx.stop_propagation();
-                    actions
-                        .middle_click_action
-                        .perform_at(window, event.position);
-                })
-                .on_mouse_down(MouseButton::Right, move |event, window, cx| {
-                    cx.stop_propagation();
-                    actions
-                        .right_click_action
-                        .perform_at(window, event.position);
-                })
+                bind_drag_region(s, &actions, native_double_click, window, cx)
             })
             .child(self.content)
     }
 }
 
+pub(super) fn bind_drag_region(
+    region: Stateful<Div>,
+    actions: &super::ResolvedShellPreferences,
+    native_double_click: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let state = window.use_state(cx, |_, _| DragState(None));
+    let double_click = actions.double_click_action;
+    let middle_click = actions.middle_click_action;
+    let right_click = actions.right_click_action;
+    let region = region
+        .on_mouse_down(
+            MouseButton::Left,
+            window.listener_for(&state, move |state, event: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                if event.click_count == 2 {
+                    state.0 = None;
+                    if native_double_click {
+                        window.titlebar_double_click();
+                    } else {
+                        double_click.perform_at(window, event.position);
+                    }
+                } else {
+                    state.0 = Some(event.position);
+                }
+            }),
+        )
+        .on_mouse_up(
+            MouseButton::Left,
+            window.listener_for(&state, |state, _, _, _| state.0 = None),
+        )
+        .on_mouse_up_out(
+            MouseButton::Left,
+            window.listener_for(&state, |state, _, _, _| state.0 = None),
+        )
+        .on_mouse_down_out(window.listener_for(&state, |state, _, _, _| state.0 = None))
+        .on_mouse_down(MouseButton::Middle, move |event, window, cx| {
+            cx.stop_propagation();
+            middle_click.perform_at(window, event.position);
+        })
+        .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+            cx.stop_propagation();
+            right_click.perform_at(window, event.position);
+        });
+    // A fast drag can leave the title bar before the first motion event.
+    // Only a press inside this region arms the window-wide listener.
+    let motion = canvas(
+        |_, _, _| (),
+        move |_, _, window, _| {
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                if phase.capture()
+                    && state.read(cx).0.is_some()
+                    && state.update(cx, |state, _| state.starts_move(event))
+                {
+                    window.start_window_move();
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_full();
+    region.child(motion)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[::core::prelude::v1::test]
+    fn titlebar_motion_needs_a_press_and_only_starts_one_move() {
+        let origin = point(px(80.), px(20.));
+        for delta in [point(px(4.), px(0.)), point(px(0.), px(50.))] {
+            let mut state = DragState(Some(origin));
+            let mut event = MouseMoveEvent {
+                position: origin + point(px(3.), px(1.)),
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Modifiers::default(),
+            };
+            assert!(!state.starts_move(&event));
+            event.position = origin + delta;
+            assert!(state.starts_move(&event));
+            assert!(!state.starts_move(&event));
+        }
+    }
+
     #[::core::prelude::v1::test]
     fn mac_composition_keeps_native_controls_and_title_while_claiming_drag() {
         let mut options = WindowOptions {

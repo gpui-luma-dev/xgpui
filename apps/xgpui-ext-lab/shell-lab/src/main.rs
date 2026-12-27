@@ -71,6 +71,13 @@ struct Options {
     /// Request client decorations; the compositor still decides the actual mode.
     #[arg(long)]
     client_decorations: bool,
+    /// Use the standard shell title bar instead of the lab toolbar.
+    #[arg(
+        long,
+        requires = "client_decorations",
+        conflicts_with = "compare_caption_heights"
+    )]
+    standard_titlebar: bool,
     /// Open a non-resizable window to test capability filtering.
     #[arg(long)]
     fixed_size: bool,
@@ -1421,13 +1428,17 @@ impl Render for Lab {
     }
 }
 
+fn default_lab_bounds(cx: &App) -> Bounds<Pixels> {
+    Bounds::centered(None, size(px(1060.), px(820.)), cx)
+}
+
 fn open_lab(
     cx: &mut App,
     decorations: WindowDecorations,
     fixed: bool,
 ) -> Result<(WindowHandle<ShellWindow>, Entity<Lab>)> {
-    let bounds = Bounds::centered(None, size(px(1060.), px(820.)), cx);
-    open_lab_at(cx, decorations, fixed, bounds, Overrides::default())
+    let bounds = default_lab_bounds(cx);
+    open_lab_at(cx, decorations, fixed, bounds, Overrides::default(), false)
 }
 
 fn open_lab_at(
@@ -1436,33 +1447,40 @@ fn open_lab_at(
     fixed: bool,
     bounds: Bounds<Pixels>,
     overrides: Overrides,
+    standard_titlebar: bool,
 ) -> Result<(WindowHandle<ShellWindow>, Entity<Lab>)> {
     let id = NEXT_WINDOW.fetch_add(1, Ordering::Relaxed);
     let mut content = None;
-    let handle = cx.open_shell_window_with_titlebar(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions {
-                title: Some(format!("XGPUI Shell Lab — Window {id}").into()),
-                ..Default::default()
-            }),
-            window_min_size: Some(size(
-                px(500.).min(bounds.size.width),
-                px(400.).min(bounds.size.height),
-            )),
-            is_resizable: !fixed,
-            window_decorations: Some(decorations),
-            app_id: Some("dev.xgpui.ShellLab".into()),
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: Some(TitlebarOptions {
+            title: Some(format!("XGPUI Shell Lab — Window {id}").into()),
             ..Default::default()
-        },
-        overrides.shell_options(),
-        |window, cx| {
-            let lab = cx.new(|cx| Lab::new(id, decorations, overrides, window, cx));
-            content = Some(lab.clone());
+        }),
+        window_min_size: Some(size(
+            px(500.).min(bounds.size.width),
+            px(400.).min(bounds.size.height),
+        )),
+        is_resizable: !fixed,
+        window_decorations: Some(decorations),
+        app_id: Some("dev.xgpui.ShellLab".into()),
+        ..Default::default()
+    };
+    let shell = overrides.shell_options();
+    let mut build = |window: &mut Window, cx: &mut App| {
+        let lab = cx.new(|cx| Lab::new(id, decorations, overrides, window, cx));
+        content = Some(lab.clone());
+        lab
+    };
+    let handle = if standard_titlebar {
+        cx.open_shell_window(options, shell, build)?
+    } else {
+        cx.open_shell_window_with_titlebar(options, shell, move |window, cx| {
+            let lab = build(window, cx);
             let titlebar = cx.new(|cx| LabTitleBar::new(lab.clone(), cx));
             (titlebar, lab)
-        },
-    )?;
+        })?
+    };
     Ok((
         handle,
         content.context("shell content was not constructed")?,
@@ -1495,6 +1513,7 @@ fn compare_caption_heights(cx: &mut App, fixed: bool) -> Result<()> {
                 windows_titlebar_height,
                 ..Default::default()
             },
+            false,
         )?;
     }
     Ok(())
@@ -1535,6 +1554,17 @@ fn main() {
                 cursor_gallery::open(cx)
             } else if options.compare_caption_heights {
                 compare_caption_heights(cx, options.fixed_size)
+            } else if options.standard_titlebar {
+                let bounds = default_lab_bounds(cx);
+                open_lab_at(
+                    cx,
+                    decorations,
+                    options.fixed_size,
+                    bounds,
+                    Overrides::default(),
+                    true,
+                )
+                .map(|_| ())
             } else {
                 open_lab(cx, decorations, options.fixed_size).map(|_| ())
             };

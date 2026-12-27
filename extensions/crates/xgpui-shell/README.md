@@ -123,6 +123,8 @@ Core `App::desktop_preferences()` reads the snapshot, and `App::observe_desktop_
 just labs --profile dev shell
 # Linux: request a client frame
 just labs --profile dev shell --client-decorations
+# Test window dragging and double-click actions on the standard title bar
+just labs --profile dev shell --client-decorations --standard-titlebar
 # Check capabilities on a fixed-size window
 just labs --profile dev shell --client-decorations --fixed-size
 ```
