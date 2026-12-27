@@ -744,6 +744,7 @@ impl<M: Focusable + EventEmitter<DismissEvent> + Render> ManagedView for M {}
 pub struct DismissEvent;
 
 type FrameCallback = Box<dyn FnOnce(&mut Window, &mut App)>;
+type CloseCallback = Box<dyn Fn(&mut Window, &mut App) -> bool>;
 
 pub(crate) type AnyMouseListener =
     Box<dyn FnMut(&dyn Any, DispatchPhase, &mut Window, &mut App) + 'static>;
@@ -1459,6 +1460,8 @@ pub struct Window {
     pub(crate) handle: AnyWindowHandle,
     pub(crate) invalidator: WindowInvalidator,
     pub(crate) removed: bool,
+    close_handler: Cell<Option<CloseCallback>>,
+    checking_close: bool,
     pub(crate) platform_window: Box<dyn PlatformWindow>,
     pub(crate) display_id: Option<DisplayId>,
     pub(crate) display_observers: SingleSubscriberSet<AnyObserver>,
@@ -1999,7 +2002,7 @@ impl Window {
             }
             let initial_tree = accesskit::TreeUpdate {
                 nodes: vec![(ROOT_NODE_ID, initial_root_node)],
-                tree: Some(accesskit::Tree::new(ROOT_NODE_ID)),
+                tree: Some(accesskit::TreeInfo::new(ROOT_NODE_ID)),
                 tree_id: accesskit::TreeId::ROOT,
                 focus: ROOT_NODE_ID,
             };
@@ -2693,6 +2696,8 @@ impl Window {
             handle,
             invalidator,
             removed: false,
+            close_handler: Cell::new(None),
+            checking_close: false,
             platform_window,
             display_id,
             display_observers: SingleSubscriberSet::new(),
@@ -3015,7 +3020,31 @@ impl Window {
         }
     }
 
-    /// Close this window.
+    /// Request closure from an application-drawn window control. This consults
+    /// [`Self::on_window_should_close`] just like a native close request.
+    /// A request made inside the callback is ignored.
+    pub fn request_close(&mut self, cx: &mut App) {
+        if !self.removed && self.should_close(cx) {
+            self.remove_window();
+        }
+    }
+
+    fn should_close(&mut self, cx: &mut App) -> bool {
+        // Replacing the handler during a check must not allow a nested close.
+        if self.checking_close {
+            return false;
+        }
+        let Some(callback) = self.close_handler.take() else {
+            return true;
+        };
+        self.checking_close = true;
+        let allowed = callback(self, cx);
+        self.checking_close = false;
+        self.close_handler.get_mut().get_or_insert(callback);
+        allowed
+    }
+
+    /// Close this window unconditionally, bypassing [`Self::on_window_should_close`].
     pub fn remove_window(&mut self) {
         self.removed = true;
     }
@@ -8350,17 +8379,21 @@ impl Window {
         }
     }
 
-    /// Register a callback that can interrupt the closing of the current window based the returned boolean.
-    /// If the callback returns false, the window won't be closed.
+    /// Register a callback for native close requests and [`Self::request_close`].
+    /// Returning false keeps the window open. A replacement registered from
+    /// inside the callback takes effect on the next close request.
     pub fn on_window_should_close(
         &self,
         cx: &App,
         f: impl Fn(&mut Window, &mut App) -> bool + 'static,
     ) {
-        let mut cx = self.to_async(cx);
-        self.platform_window.on_should_close(Box::new(move || {
-            cx.update(|window, cx| f(window, cx)).unwrap_or(true)
-        }))
+        let previous = self.close_handler.replace(Some(Box::new(f)));
+        if previous.is_none() && !self.checking_close {
+            let mut cx = self.to_async(cx);
+            self.platform_window.on_should_close(Box::new(move || {
+                cx.update(Window::should_close).unwrap_or(true)
+            }));
+        }
     }
 
     /// Register an action listener on this node for the next frame. The type of action
@@ -9492,6 +9525,34 @@ mod tests {
                 assert_eq!(window.focus_generation, 0);
             })
             .expect("window exists");
+    }
+
+    #[gpui::test]
+    fn test_close_requests_share_native_veto_and_allow_replacement(cx: &mut TestAppContext) {
+        let handle = cx.add_window(|_, _| EmptyView);
+        let mut visual = crate::VisualTestContext::from_window(handle.into(), cx);
+        visual.update(|window, app| {
+            window.on_window_should_close(app, |window, app| {
+                window.request_close(app);
+                window.on_window_should_close(app, |_, _| true);
+                window.request_close(app);
+                assert!(
+                    !window.removed,
+                    "replacement must wait for the next request"
+                );
+                window.on_window_should_close(app, |_, _| false);
+                true
+            });
+        });
+        assert!(visual.simulate_close());
+        assert!(!visual.simulate_close());
+        visual.update(|window, app| {
+            window.request_close(app);
+            assert!(!window.removed);
+            window.on_window_should_close(app, |_, _| true);
+            window.request_close(app);
+            assert!(window.removed);
+        });
     }
 
     #[gpui::test]

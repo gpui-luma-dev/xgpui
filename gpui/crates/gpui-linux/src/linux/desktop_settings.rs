@@ -4,8 +4,8 @@ use super::{Snapshot, bounded};
 use gpui::{TitlebarAction, WindowAppearance};
 use std::collections::HashMap;
 
-#[derive(Debug, PartialEq)]
-enum Desktop {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Desktop {
     Gnome,
     Kde,
     Other,
@@ -24,8 +24,12 @@ fn desktop(current: &str) -> Desktop {
     Desktop::Other
 }
 
-pub(super) async fn read() -> Snapshot {
-    match desktop(&std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default()) {
+pub(super) fn current() -> Desktop {
+    desktop(&std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default())
+}
+
+pub(super) async fn read(session: Desktop) -> Snapshot {
+    match session {
         Desktop::Gnome => {
             let schemas = [
                 "org.gnome.desktop.interface",
@@ -57,6 +61,8 @@ pub(super) async fn read() -> Snapshot {
             let keys = [
                 ("kdeglobals", "General", "font"),
                 ("kdeglobals", "KDE", "AnimationDurationFactor"),
+                ("kwinrc", "org.kde.kdecoration2", "ButtonsOnLeft"),
+                ("kwinrc", "org.kde.kdecoration2", "ButtonsOnRight"),
                 ("kwinrc", "Windows", "TitlebarDoubleClickCommand"),
                 ("kwinrc", "MouseBindings", "CommandActiveTitlebar2"),
                 ("kwinrc", "MouseBindings", "CommandActiveTitlebar3"),
@@ -71,7 +77,9 @@ pub(super) async fn read() -> Snapshot {
                         "--key",
                         key,
                         "--default",
-                        "",
+                        // KWin defaults the three supported controls to the right.
+                        // An explicitly empty side must remain empty.
+                        if *key == "ButtonsOnRight" { "IAX" } else { "" },
                     ];
                     // Plasma 5 and Plasma 6 installations may offer different tools.
                     let value = command("kreadconfig6", args.clone()).await;
@@ -113,7 +121,7 @@ async fn command(program: &str, args: Vec<&str>) -> Option<String> {
 
 // gsettings prints GVariant strings. Decode only the documented quoted string
 // representation; unsupported escape sequences are unavailable, never guessed.
-fn string(value: &str) -> Option<String> {
+fn quoted_string(value: &str) -> Option<String> {
     let quote = value.chars().next()?;
     if !matches!(quote, '\'' | '"') || !value.ends_with(quote) || value.len() < 2 {
         return None;
@@ -137,7 +145,11 @@ fn string(value: &str) -> Option<String> {
             result.push(c);
         }
     }
-    (!result.trim().is_empty()).then_some(result)
+    Some(result)
+}
+
+fn string(value: &str) -> Option<String> {
+    quoted_string(value).filter(|s| !s.trim().is_empty())
 }
 
 fn gnome(values: &HashMap<String, String>) -> Snapshot {
@@ -165,7 +177,10 @@ fn gnome(values: &HashMap<String, String>) -> Snapshot {
         Some("default" | "prefer-light") => Some(WindowAppearance::Light),
         _ => None,
     };
-    s.button_layout = get("wm.preferences", "button-layout").and_then(string);
+    // An empty layout explicitly removes every button, just like ":".
+    s.button_layout = get("wm.preferences", "button-layout")
+        .and_then(quoted_string)
+        .filter(|layout| gpui::WindowButtonLayout::parse(layout).is_ok());
     s.cursor_theme = get("interface", "cursor-theme").and_then(string);
     s.cursor_size = get("interface", "cursor-size")
         .and_then(|s| s.parse::<u32>().ok())
@@ -181,9 +196,31 @@ pub(super) fn reduced_motion(value: &str) -> Option<bool> {
         .map(|v| v == 0.0)
 }
 
+// KWin encodes one button per character. Skip spacers and compositor-only
+// actions, leaving ordering and duplicate handling to WindowButtonLayout.
+fn kde_button_side(buttons: &str) -> String {
+    buttons
+        .chars()
+        .filter_map(|button| match button {
+            'I' => Some("minimize"),
+            'A' => Some("maximize"),
+            'X' => Some("close"),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 fn kde(values: &HashMap<&str, String>) -> Snapshot {
     let get = |key| values.get(key).map(String::as_str);
     let mut s = Snapshot::default();
+    if let (Some(left), Some(right)) = (get("ButtonsOnLeft"), get("ButtonsOnRight")) {
+        s.button_layout = Some(format!(
+            "{}:{}",
+            kde_button_side(left),
+            kde_button_side(right)
+        ));
+    }
     // Preserve QFont serialization as a description; it is not a family name.
     s.preferences.font = get("font")
         .filter(|v| !v.trim().is_empty())
@@ -268,6 +305,23 @@ mod tests {
     }
 
     #[test]
+    fn gnome_distinguishes_empty_button_layouts_from_missing_settings() {
+        for (raw, expected) in [
+            ("''", Some("")),
+            ("':'", Some(":")),
+            ("'close:'", Some("close:")),
+            ("'broken", None),
+            ("'invalid'", None),
+        ] {
+            let values = HashMap::from([(
+                "org.gnome.desktop.wm.preferences/button-layout".into(),
+                raw.into(),
+            )]);
+            assert_eq!(gnome(&values).button_layout.as_deref(), expected, "{raw}");
+        }
+    }
+
+    #[test]
     fn gnome_text_scale_is_clamped_like_the_portal() {
         for (value, expected) in [
             ("1.25", Some(1.25)),
@@ -283,6 +337,25 @@ mod tests {
                 value.into(),
             )]);
             assert_eq!(gnome(&values).preferences.text_scale, expected, "{value}");
+        }
+    }
+
+    #[test]
+    fn kde_button_layout_preserves_order_and_intentional_omissions() {
+        assert_eq!(kde(&HashMap::new()).button_layout, None);
+        for (left, right, expected) in [
+            ("MSE", "HIAX", ":minimize,maximize,close"),
+            ("XAI", "M", "close,maximize,minimize:"),
+            ("MX", "A", "close:maximize"),
+            ("", "X", ":close"),
+            ("", "", ":"),
+            ("MS", "H", ":"),
+        ] {
+            let values = HashMap::from([
+                ("ButtonsOnLeft", left.to_owned()),
+                ("ButtonsOnRight", right.to_owned()),
+            ]);
+            assert_eq!(kde(&values).button_layout.as_deref(), Some(expected));
         }
     }
 

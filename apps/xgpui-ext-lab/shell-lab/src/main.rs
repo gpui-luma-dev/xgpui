@@ -2,6 +2,8 @@
 mod cursor_gallery;
 mod custom_cursor_gallery;
 mod linux_cursor_gallery;
+#[cfg(target_os = "linux")]
+mod linux_diagnostics;
 mod macos_cursor_gallery;
 mod native_views;
 mod platform_features;
@@ -23,39 +25,18 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 use titlebar::{HeaderAssets, LabTitleBar};
+use xgpui_ext_lab::bind_focus_keys;
 use xgpui_shell::{
     ClientFramePreview, ShellApp, ShellControl, ShellControlPresenter, ShellControlState,
     ShellOptions, ShellTypography, ShellWindow, ShellWindowTitle, TitlebarAction,
 };
 
-actions!(shell_lab, [FocusNext, FocusPrevious]);
-
-/// Tab and Shift-Tab move keyboard focus through the whole window, title-bar
-/// controls included.
-fn bind_focus_keys(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("tab", FocusNext, None),
-        KeyBinding::new("shift-tab", FocusPrevious, None),
-    ]);
-    cx.on_action(|_: &FocusNext, cx| move_focus(cx, true));
-    cx.on_action(|_: &FocusPrevious, cx| move_focus(cx, false));
-}
-
-fn move_focus(cx: &mut App, forward: bool) {
-    if let Some(handle) = cx.active_window() {
-        let _ = handle.update(cx, |_, window, cx| {
-            if forward {
-                window.focus_next(cx)
-            } else {
-                window.focus_prev(cx)
-            }
-        });
-    }
-}
-
 #[derive(Parser)]
 #[command(about = "Inspect desktop preferences and test per-window xgpui-shell overrides")]
 struct Options {
+    /// Show the Linux backend, frame geometry, settings sources and configure history.
+    #[arg(long, conflicts_with_all = ["compare_caption_heights", "linux_cursor_gallery", "macos_cursor_gallery", "windows_cursor_gallery", "custom_cursor_gallery", "native_views", "platform_features"])]
+    linux_diagnostics: bool,
     /// Open the Linux gallery for native cursors.
     #[arg(long, conflicts_with_all = ["client_decorations", "fixed_size", "compare_caption_heights", "macos_cursor_gallery", "windows_cursor_gallery"])]
     linux_cursor_gallery: bool,
@@ -68,6 +49,13 @@ struct Options {
     /// Request client decorations; the compositor still decides the actual mode.
     #[arg(long)]
     client_decorations: bool,
+    /// Use the standard shell title bar instead of the lab toolbar.
+    #[arg(
+        long,
+        requires = "client_decorations",
+        conflicts_with = "compare_caption_heights"
+    )]
+    standard_titlebar: bool,
     /// Open a non-resizable window to test capability filtering.
     #[arg(long)]
     fixed_size: bool,
@@ -157,6 +145,11 @@ enum Action {
     Reset,
     Refresh,
     TogglePlatformReadings,
+    #[cfg(target_os = "linux")]
+    ToggleDiagnostics,
+    #[cfg(target_os = "linux")]
+    CopyDiagnostics,
+    ToggleCloseVeto,
     LongTitle,
     Maximize,
     Minimize,
@@ -165,10 +158,13 @@ enum Action {
     CompactSize,
     NormalSize,
     RequestDecorations(WindowDecorations),
-    NewWindow { fixed: bool },
+    NewWindow {
+        fixed: bool,
+    },
     PreviewMode(PreviewMode),
     PreviewAppearance(Option<WindowAppearance>),
     PreviewActive(bool),
+    PreviewNarrow(bool),
     PreviewFocus(bool),
     PreviewHover(bool),
     PreviewLayout(PreviewLayout),
@@ -308,14 +304,18 @@ fn linux_window_operations(platform: PlatformInfo) -> bool {
 static NEXT_WINDOW: AtomicUsize = AtomicUsize::new(1);
 
 struct Lab {
+    #[cfg(target_os = "linux")]
+    diagnostics: Option<Task<()>>,
     id: usize,
     overrides: Overrides,
     requested: WindowDecorations,
     long_title: bool,
+    veto_next_close: bool,
     show_platform_readings: bool,
     preview_mode: PreviewMode,
     preview_appearance: Option<WindowAppearance>,
     preview_active: bool,
+    preview_narrow: bool,
     preview_focus: bool,
     preview_hover: bool,
     preview_layout: PreviewLayout,
@@ -333,13 +333,35 @@ impl Lab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let weak = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_, app| {
+            weak.update(app, |lab, cx| {
+                if !std::mem::take(&mut lab.veto_next_close) {
+                    return true;
+                }
+                lab.record("Blocked one close request. Closing again will close this window.");
+                cx.notify();
+                false
+            })
+            .unwrap_or(true)
+        });
         let mut subscriptions = vec![
-            cx.observe_window_bounds(window, |this, _, cx| {
-                this.record("Window bounds/state changed");
+            cx.observe_window_bounds(window, |this, window, cx| {
+                let viewport = window.viewport_size();
+                let state = window_state(window);
+                this.record(format!(
+                    "{state} · {:.2} × {:.2}",
+                    viewport.width.as_f32(),
+                    viewport.height.as_f32()
+                ));
                 cx.notify();
             }),
-            cx.observe_window_activation(window, |this, _, cx| {
-                this.record("Window activation changed");
+            cx.observe_window_activation(window, |this, window, cx| {
+                this.record(if window.is_window_active() {
+                    "Activated"
+                } else {
+                    "Deactivated"
+                });
                 cx.notify();
             }),
         ];
@@ -372,14 +394,18 @@ impl Lab {
             });
         }));
         Self {
+            #[cfg(target_os = "linux")]
+            diagnostics: None,
             id,
             overrides,
             requested,
             long_title: false,
+            veto_next_close: false,
             show_platform_readings: true,
             preview_mode: PreviewMode::default(),
             preview_appearance: None,
             preview_active: true,
+            preview_narrow: false,
             preview_focus: true,
             preview_hover: false,
             preview_layout: PreviewLayout::default(),
@@ -400,6 +426,7 @@ impl Lab {
         self.preview_mode = PreviewMode::default();
         self.preview_appearance = None;
         self.preview_active = true;
+        self.preview_narrow = false;
         self.preview_focus = true;
         self.preview_hover = false;
         self.preview_layout = PreviewLayout::default();
@@ -427,6 +454,7 @@ impl Lab {
         cx: &mut Context<Self>,
     ) {
         if matches!(action, Action::Reset) {
+            self.veto_next_close = false;
             self.reset_preview(window, cx);
         }
         if self.overrides.apply(action) {
@@ -443,6 +471,15 @@ impl Lab {
         }
         let controls = window.window_controls();
         match action {
+            #[cfg(target_os = "linux")]
+            Action::ToggleDiagnostics => self.toggle_diagnostics(cx),
+            #[cfg(target_os = "linux")]
+            Action::CopyDiagnostics => {
+                let text = self.diagnostic_report(window, cx).text();
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                self.record("Report copy requested");
+            }
+            Action::ToggleCloseVeto => self.veto_next_close = !self.veto_next_close,
             Action::TogglePlatformReadings => {
                 self.show_platform_readings = !self.show_platform_readings;
                 self.record("Toggled platform readings using an app-owned title-bar control");
@@ -514,6 +551,10 @@ impl Lab {
                 self.preview_active = active;
                 self.record("Changed simulated preview activation only");
             }
+            Action::PreviewNarrow(narrow) => {
+                self.preview_narrow = narrow;
+                self.record("Changed simulated frame width only");
+            }
             Action::PreviewHover(hover) => {
                 self.preview_hover = hover;
                 self.record("Changed simulated preview hover only");
@@ -548,89 +589,75 @@ impl Lab {
         &self,
         id: impl Into<ElementId>,
         label: &str,
-        selected: bool,
+        pressed: Option<bool>,
         enabled: bool,
         action: Action,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let entity = cx.entity();
-        let handler = Rc::new(move |position, window: &mut Window, app: &mut App| {
-            entity.update(app, |this, cx| this.dispatch(action, position, window, cx));
-        });
-        let click = handler.clone();
-        let keyboard = handler.clone();
-        div()
+    ) -> Stateful<Div> {
+        // Commands have no pressed state. Choices expose both on and off.
+        let selected = pressed == Some(true);
+        let button = div()
             .id(id)
+            .debug_selector(|| label.to_owned())
             .role(Role::Button)
-            .aria_label(if enabled {
-                label.to_owned()
-            } else {
-                format!("{label} (unavailable)")
+            .aria_label(match action {
+                Action::PreviewMode(_) | Action::PreviewAppearance(_) => format!("Preview {label}"),
+                _ => label.to_owned(),
             })
-            .focusable()
-            .tab_stop(enabled)
+            .when_some(pressed, |button, value| button.aria_toggled(value.into()))
             .px_3()
             .py_1()
             .rounded_md()
             .border_1()
             .border_color(rgb(if selected { 0x60a5fa } else { 0x475569 }))
             .bg(rgb(if selected { 0x1e40af } else { 0x1e293b }))
-            .when(enabled, |s| {
-                s.cursor_pointer().hover(|s| s.bg(rgb(0x334155)))
-            })
-            .when(!enabled, |s| s.opacity(0.45))
+            .child(label.to_owned());
+        if !enabled {
+            return button
+                .opacity(0.45)
+                .a11y_synthetic_children(|tree| tree.parent_node().set_disabled());
+        }
+        let entity = cx.entity();
+        let handler = Rc::new(move |position, window: &mut Window, app: &mut App| {
+            entity.update(app, |this, cx| this.dispatch(action, position, window, cx));
+        });
+        let click = handler.clone();
+        button
+            .focusable()
+            .tab_stop(true)
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(0x334155)))
             .focus_visible(|s| s.border_color(rgb(0xfbbf24)))
-            .on_click(move |event, window, cx| {
-                if enabled {
-                    click(event.position(), window, cx);
-                }
-            })
-            .on_key_down(move |event, window, cx| {
-                let modifiers = event.keystroke.modifiers;
-                if enabled
-                    && matches!(event.keystroke.key.as_str(), "enter" | "space")
-                    && !event.is_held
-                    && !modifiers.control
-                    && !modifiers.alt
-                    && !modifiers.platform
-                {
-                    cx.stop_propagation();
-                    keyboard(point(px(20.), px(20.)), window, cx);
-                }
-            })
+            .on_click(move |event, window, cx| click(event.position(), window, cx))
             .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
-                if enabled {
-                    handler(point(px(20.), px(20.)), window, cx);
-                }
+                handler(point(px(20.), px(20.)), window, cx);
             })
-            .child(label.to_owned())
-            .into_any_element()
     }
 
     fn preference(
-        &self,
-        name: &str,
+        name: &'static str,
         detected: String,
         effective: String,
-        choices: Vec<AnyElement>,
-    ) -> AnyElement {
+        choices: Vec<Stateful<Div>>,
+    ) -> Stateful<Div> {
         div()
+            .id(name)
+            .role(Role::Group)
+            .aria_label(name)
+            .aria_description(format!(
+                "Detected: {detected}. Resolved client frame: {effective}"
+            ))
             .flex()
             .flex_col()
             .gap_2()
             .py_3()
             .border_b_1()
             .border_color(rgb(0x334155))
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(name.to_owned()),
-            )
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
             .child(format!(
                 "Detected: {detected}  ·  Resolved client frame: {effective}"
             ))
             .child(div().flex().flex_wrap().gap_2().children(choices))
-            .into_any_element()
     }
     fn platform_preferences(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let desktop = cx.desktop_preferences();
@@ -675,7 +702,7 @@ impl Lab {
         let resolved = self
             .overrides
             .shell_options()
-            .resolved_preferences(&desktop);
+            .resolved_preferences_for_app(cx);
         let look = resolved.resolved_look(
             self.preview_appearance
                 .unwrap_or_else(|| window.appearance()),
@@ -724,8 +751,8 @@ impl Lab {
             swatches,
             property("Title typography requested", format!("{} · {:.1} logical px · weight {} · {:?}; source: {font_source}", look.typography.font.family, look.typography.size, look.typography.font.weight, look.typography.font.style)),
             property("Font availability", "Requested family; the text system may substitute an installed font. This inspector does not claim an exact matched face."),
-            property("Title and controls", format!("Header {:.1}px; button target {:.1}px. Logical scale {:.0}% is applied once; device DPI is separate. Icons keep a stable system font or vector shape.", look.titlebar_height, look.button_size, resolved.text_scale * 100.)),
-            property("Focus and hover", "Header/text/border follow appearance, activation and contrast. Accent colors keyboard focus; high contrast uses foreground instead. Hover changes the button background instantly. Use the simulated close icon above."),
+            property("Title and controls", format!("Header {:.1}px; button target {:.1}px. Additional text scale {:.0}%. X11 includes desktop text scaling in window DPI. Icons keep a stable system font or vector shape.", look.titlebar_height, look.button_size, resolved.text_scale * 100.)),
+            property("Focus and hover", "Header/text/border follow appearance, activation and contrast. Keyboard focus uses the foreground in high contrast or when the accent has less than 3:1 contrast against the built-in header. Hover changes the button background instantly. Use the simulated close icon above."),
             property("Title-bar behavior", format!("Double {:?}; middle {:?}; right {:?}. Real dispatch checks window capabilities; preview controls never dispatch.", resolved.double_click_action, resolved.middle_click_action, resolved.right_click_action)),
             property("Reduced motion", format!("{} · resolved policy only. This frame has no animation; hover/focus changes are already instantaneous.", look.reduced_motion)),
             property("Application content", "Keeps its own fonts, colors and behavior. The sample body and lab controls are styled independently; shell preferences style the shell header and client-frame chrome. Native/server decorations remain controlled by the OS."),
@@ -795,7 +822,7 @@ impl Lab {
             controls.push(self.button(
                 ("preview-mode", i),
                 &format!("{mode:?}"),
-                self.preview_mode == mode,
+                Some(self.preview_mode == mode),
                 true,
                 Action::PreviewMode(if self.preview_mode == mode {
                     PreviewMode::default()
@@ -816,7 +843,7 @@ impl Lab {
             controls.push(self.button(
                 ("preview-appearance", i),
                 name,
-                self.preview_appearance == appearance,
+                Some(self.preview_appearance == appearance),
                 true,
                 Action::PreviewAppearance(if self.preview_appearance == appearance {
                     None
@@ -833,15 +860,25 @@ impl Lab {
             } else {
                 "Inactive preview"
             },
-            self.preview_active,
+            Some(self.preview_active),
             true,
             Action::PreviewActive(!self.preview_active),
             cx,
         ));
+        if linux_window_operations(cx.platform_info()) {
+            controls.push(self.button(
+                "preview-narrow",
+                "Narrow preview (320 px)",
+                Some(self.preview_narrow),
+                true,
+                Action::PreviewNarrow(!self.preview_narrow),
+                cx,
+            ));
+        }
         controls.push(self.button(
             "preview-focus",
             "Simulate Close focus",
-            self.preview_focus,
+            Some(self.preview_focus),
             self.preview_mode != PreviewMode::Fullscreen,
             Action::PreviewFocus(!self.preview_focus),
             cx,
@@ -849,7 +886,7 @@ impl Lab {
         controls.push(self.button(
             "preview-hover",
             "Simulate Close hover",
-            self.preview_hover,
+            Some(self.preview_hover),
             self.preview_mode != PreviewMode::Fullscreen,
             Action::PreviewHover(!self.preview_hover),
             cx,
@@ -865,7 +902,7 @@ impl Lab {
             controls.push(self.button(
                 ("preview-layout", i),
                 name,
-                self.preview_layout == layout,
+                Some(self.preview_layout == layout),
                 true,
                 Action::PreviewLayout(if self.preview_layout == layout {
                     PreviewLayout::default()
@@ -886,7 +923,7 @@ impl Lab {
             controls.push(self.button(
                 ("control-artwork", i),
                 name,
-                self.artwork == artwork,
+                Some(self.artwork == artwork),
                 true,
                 Action::ControlArtwork(if self.artwork == artwork {
                     ControlArtwork::default()
@@ -899,7 +936,7 @@ impl Lab {
         let look = self
             .overrides
             .shell_options()
-            .resolved_preferences(&cx.desktop_preferences())
+            .resolved_preferences_for_app(cx)
             .resolved_look(appearance, self.preview_active);
         section("Client-frame preview — simulation", [
             div().child("Visual preview of the shared client-frame renderer. State, appearance and button-layout choices here are simulated; detected preferences and your native window are unchanged. Frame buttons, dragging and resizing are non-interactive.").into_any_element(),
@@ -910,8 +947,21 @@ impl Lab {
                 ControlArtwork::FilledCircle => "App presenter (ShellControlPresenter): lab SVG icons on a filled circle, applied to this window's shell-drawn controls and the preview. The shell still owns order, availability, activation and the focus ring.",
                 ControlArtwork::PlainIcons => "App presenter with the circle treatment removed: the same SVG icons, with a circle only on hover/press.",
             }),
-            div().id("client-frame-preview").w_full().h(px(look.titlebar_height + 140.)).min_h(px(180.)).flex_shrink_0().mt_2().child(preview).into_any_element(),
+            div().id("client-frame-preview").w_full().when(self.preview_narrow, |s| s.max_w(px(320.))).h(px(look.titlebar_height + 140.)).min_h(px(180.)).flex_shrink_0().mt_2().child(preview).into_any_element(),
         ])
+    }
+}
+
+fn window_state(window: &Window) -> &'static str {
+    if window.is_fullscreen() {
+        "Fullscreen"
+    } else if window.is_maximized() {
+        "Maximized"
+    } else if matches!(window.window_decorations(), Decorations::Client { tiling } if tiling.is_tiled())
+    {
+        "Tiled"
+    } else {
+        "Windowed"
     }
 }
 
@@ -966,11 +1016,15 @@ fn layout(value: Option<WindowButtonLayout>) -> String {
 
 impl Render for Lab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(target_os = "linux")]
+        if self.diagnostics.is_some() {
+            return self.render_diagnostics(window, cx);
+        }
         let desktop = cx.desktop_preferences();
         let resolved = self
             .overrides
             .shell_options()
-            .resolved_preferences(&desktop);
+            .resolved_preferences_for_app(cx);
         let controls = window.window_controls();
         let mut preferences = Vec::new();
         let contrast = [
@@ -984,7 +1038,7 @@ impl Render for Lab {
             self.button(
                 ("contrast", i),
                 label,
-                self.overrides.contrast == value,
+                Some(self.overrides.contrast == value),
                 true,
                 Action::Contrast(if self.overrides.contrast == value {
                     None
@@ -995,7 +1049,7 @@ impl Render for Lab {
             )
         })
         .collect();
-        preferences.push(self.preference(
+        preferences.push(Self::preference(
             "Contrast",
             detected(desktop.high_contrast),
             resolved.high_contrast.to_string(),
@@ -1013,7 +1067,7 @@ impl Render for Lab {
             self.button(
                 ("accent", i),
                 label,
-                self.overrides.accent == value,
+                Some(self.overrides.accent == value),
                 true,
                 Action::Accent(if self.overrides.accent == value {
                     None
@@ -1024,7 +1078,7 @@ impl Render for Lab {
             )
         })
         .collect();
-        preferences.push(self.preference(
+        preferences.push(Self::preference(
             "Focus accent",
             detected(desktop.accent_color),
             format!("#{:06X}", resolved.accent),
@@ -1043,7 +1097,7 @@ impl Render for Lab {
             self.button(
                 ("scale", i),
                 label,
-                self.overrides.scale == value,
+                Some(self.overrides.scale == value),
                 true,
                 Action::Scale(if self.overrides.scale == value {
                     None
@@ -1054,7 +1108,7 @@ impl Render for Lab {
             )
         })
         .collect();
-        preferences.push(self.preference(
+        preferences.push(Self::preference(
             "Logical text/target scale",
             detected(desktop.text_scale),
             format!("{:.0}%", resolved.text_scale * 100.),
@@ -1099,14 +1153,14 @@ impl Render for Lab {
                 self.button(
                     ("titlebar", i * 10 + j),
                     label,
-                    current == value,
+                    Some(current == value),
                     true,
                     Action::Titlebar(kind, if current == value { None } else { value }),
                     cx,
                 )
             })
             .collect();
-            preferences.push(self.preference(
+            preferences.push(Self::preference(
                 name,
                 detected(raw),
                 format!("{effective:?}"),
@@ -1125,7 +1179,7 @@ impl Render for Lab {
             self.button(
                 ("typography", i),
                 name,
-                self.overrides.typography == value,
+                Some(self.overrides.typography == value),
                 true,
                 Action::Typography(if self.overrides.typography == value {
                     None
@@ -1136,7 +1190,7 @@ impl Render for Lab {
             )
         })
         .collect();
-        preferences.push(self.preference(
+        preferences.push(Self::preference(
             "Frame typography",
             detected(desktop.font.clone()),
             format!(
@@ -1159,7 +1213,7 @@ impl Render for Lab {
             self.button(
                 ("motion", i),
                 name,
-                self.overrides.reduced_motion == value,
+                Some(self.overrides.reduced_motion == value),
                 true,
                 Action::ReducedMotion(if self.overrides.reduced_motion == value {
                     None
@@ -1170,7 +1224,7 @@ impl Render for Lab {
             )
         })
         .collect();
-        preferences.push(self.preference(
+        preferences.push(Self::preference(
             "Reduced motion policy (frame has no animation)",
             detected(desktop.reduced_motion),
             resolved.reduced_motion.to_string(),
@@ -1214,11 +1268,19 @@ impl Render for Lab {
                     },
                 ),
                 property("Window bounds", format!("{:?}", window.window_bounds())),
+                property(
+                    "Inner window bounds",
+                    format!("{:?}", window.inner_window_bounds()),
+                ),
+                property(
+                    "Display bounds",
+                    detected(window.display(cx).map(|display| display.bounds())),
+                ),
                 property("Content viewport", format!("{:?}", window.viewport_size())),
                 property(
                     "Device scale",
                     format!(
-                        "{:.2}× (separate from logical text scale)",
+                        "{:.2}× (includes desktop text scaling on X11)",
                         window.scale_factor()
                     ),
                 ),
@@ -1259,6 +1321,15 @@ impl Render for Lab {
                 Action::NormalSize,
                 window.is_resizable() && !window.is_maximized() && !window.is_fullscreen(),
             ),
+            (
+                if self.veto_next_close {
+                    "Allow close"
+                } else {
+                    "Block next close"
+                },
+                Action::ToggleCloseVeto,
+                true,
+            ),
             ("Toggle long title", Action::LongTitle, true),
             ("Refresh view", Action::Refresh, true),
             ("New window", Action::NewWindow { fixed: false }, true),
@@ -1271,7 +1342,7 @@ impl Render for Lab {
         .into_iter()
         .enumerate()
         .map(|(i, (name, action, enabled))| {
-            self.button(("action", i), name, false, enabled, action, cx)
+            self.button(("action", i), name, None, enabled, action, cx)
         })
         .collect::<Vec<_>>();
         let decoration_buttons = [WindowDecorations::Server, WindowDecorations::Client]
@@ -1281,7 +1352,7 @@ impl Render for Lab {
                 self.button(
                     ("decoration", i),
                     &format!("Request {mode:?}"),
-                    self.requested == mode,
+                    Some(self.requested == mode),
                     !native,
                     Action::RequestDecorations(mode),
                     cx,
@@ -1309,17 +1380,30 @@ impl Render for Lab {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap_4()
+                    .flex_wrap()
+                    .gap_2()
                     .child(
                         div()
                             .text_size(px(26.))
                             .font_weight(FontWeight::BOLD)
                             .child(format!("Shell Lab — Window {}", self.id)),
                     )
+                    .map(|header| {
+                        #[cfg(target_os = "linux")]
+                        let header = header.child(self.button(
+                            "linux-diagnostics",
+                            "Linux Diagnostics",
+                            None,
+                            true,
+                            Action::ToggleDiagnostics,
+                            cx,
+                        ));
+                        header
+                    })
                     .child(self.button(
                         "reset-top",
                         "Reset everything",
-                        false,
+                        None,
                         true,
                         Action::Reset,
                         cx,
@@ -1369,12 +1453,12 @@ impl Render for Lab {
                             .child(operations)
                             .child(section(
                                 "Detected preferences and per-window overrides",
-                                preferences,
+                                preferences.into_iter().map(IntoElement::into_any_element),
                             ))
                             .child(self.button(
                                 "reset",
                                 "Reset everything (overrides, preview and artwork)",
-                                false,
+                                None,
                                 true,
                                 Action::Reset,
                                 cx,
@@ -1384,13 +1468,17 @@ impl Render for Lab {
     }
 }
 
+fn default_lab_bounds(cx: &App) -> Bounds<Pixels> {
+    Bounds::centered(None, size(px(1060.), px(820.)), cx)
+}
+
 fn open_lab(
     cx: &mut App,
     decorations: WindowDecorations,
     fixed: bool,
 ) -> Result<(WindowHandle<ShellWindow>, Entity<Lab>)> {
-    let bounds = Bounds::centered(None, size(px(1060.), px(820.)), cx);
-    open_lab_at(cx, decorations, fixed, bounds, Overrides::default())
+    let bounds = default_lab_bounds(cx);
+    open_lab_at(cx, decorations, fixed, bounds, Overrides::default(), false)
 }
 
 fn open_lab_at(
@@ -1399,33 +1487,40 @@ fn open_lab_at(
     fixed: bool,
     bounds: Bounds<Pixels>,
     overrides: Overrides,
+    standard_titlebar: bool,
 ) -> Result<(WindowHandle<ShellWindow>, Entity<Lab>)> {
     let id = NEXT_WINDOW.fetch_add(1, Ordering::Relaxed);
     let mut content = None;
-    let handle = cx.open_shell_window_with_titlebar(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions {
-                title: Some(format!("XGPUI Shell Lab — Window {id}").into()),
-                ..Default::default()
-            }),
-            window_min_size: Some(size(
-                px(500.).min(bounds.size.width),
-                px(400.).min(bounds.size.height),
-            )),
-            is_resizable: !fixed,
-            window_decorations: Some(decorations),
-            app_id: Some("dev.xgpui.ShellLab".into()),
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: Some(TitlebarOptions {
+            title: Some(format!("XGPUI Shell Lab — Window {id}").into()),
             ..Default::default()
-        },
-        overrides.shell_options(),
-        |window, cx| {
-            let lab = cx.new(|cx| Lab::new(id, decorations, overrides, window, cx));
-            content = Some(lab.clone());
+        }),
+        window_min_size: Some(size(
+            px(500.).min(bounds.size.width),
+            px(400.).min(bounds.size.height),
+        )),
+        is_resizable: !fixed,
+        window_decorations: Some(decorations),
+        app_id: Some("dev.xgpui.ShellLab".into()),
+        ..Default::default()
+    };
+    let shell = overrides.shell_options();
+    let mut build = |window: &mut Window, cx: &mut App| {
+        let lab = cx.new(|cx| Lab::new(id, decorations, overrides, window, cx));
+        content = Some(lab.clone());
+        lab
+    };
+    let handle = if standard_titlebar {
+        cx.open_shell_window(options, shell, build)?
+    } else {
+        cx.open_shell_window_with_titlebar(options, shell, move |window, cx| {
+            let lab = build(window, cx);
             let titlebar = cx.new(|cx| LabTitleBar::new(lab.clone(), cx));
             (titlebar, lab)
-        },
-    )?;
+        })?
+    };
     Ok((
         handle,
         content.context("shell content was not constructed")?,
@@ -1458,14 +1553,22 @@ fn compare_caption_heights(cx: &mut App, fixed: bool) -> Result<()> {
                 windows_titlebar_height,
                 ..Default::default()
             },
+            false,
         )?;
     }
     Ok(())
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    linux_diagnostics::init_logger();
+    #[cfg(not(target_os = "linux"))]
     env_logger::init();
     let options = Options::parse();
+    if options.linux_diagnostics && !cfg!(target_os = "linux") {
+        eprintln!("Linux Diagnostics requires Linux.");
+        return;
+    }
     if options.linux_cursor_gallery {
         linux_cursor_gallery::run(options.linux_cursor_backend);
         return;
@@ -1499,7 +1602,21 @@ fn main() {
             } else if options.compare_caption_heights {
                 compare_caption_heights(cx, options.fixed_size)
             } else {
-                open_lab(cx, decorations, options.fixed_size).map(|_| ())
+                let bounds = default_lab_bounds(cx);
+                open_lab_at(
+                    cx,
+                    decorations,
+                    options.fixed_size,
+                    bounds,
+                    Overrides::default(),
+                    options.standard_titlebar,
+                )
+                .map(|(_, _lab)| {
+                    #[cfg(target_os = "linux")]
+                    if options.linux_diagnostics {
+                        _lab.update(cx, |lab, cx| lab.toggle_diagnostics(cx));
+                    }
+                })
             };
             if let Err(error) = result {
                 eprintln!("Could not open shell lab: {error:#}");
@@ -1549,15 +1666,65 @@ mod tests {
     }
 
     #[gpui::test]
+    fn negotiated_frame_owns_the_title_and_controls_but_keeps_lab_actions(cx: &mut TestAppContext) {
+        cx.set_platform_info(PlatformInfo {
+            os: OperatingSystem::Linux,
+            target: PlatformTarget::Native,
+        });
+        let (handle, lab) =
+            cx.update(|app| open_lab(app, WindowDecorations::Server, false).unwrap());
+        // Exclude the simulated frame, which uses the same control selectors.
+        lab.update(cx, |lab, _| lab.preview_mode = PreviewMode::Fullscreen);
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        let client = Decorations::Client {
+            tiling: Tiling::default(),
+        };
+        for mode in [client, Decorations::Server, client, Decorations::Server] {
+            visual.simulate_window_decorations_change(handle.into(), mode);
+            visual.update(|window, app| window.draw(app).clear(app));
+            let owns_frame = matches!(mode, Decorations::Client { .. });
+            for id in ["lab-window-title", "shell-control-close"] {
+                assert_eq!(
+                    visual.debug_bounds(id).is_some(),
+                    owns_frame,
+                    "{mode:?} {id}"
+                );
+            }
+            assert!(visual.debug_bounds("header-panel").is_some());
+        }
+    }
+
+    #[gpui::test]
     fn app_titlebar_toggle_is_clickable_and_does_not_change_window_bounds(cx: &mut TestAppContext) {
         cx.set_platform_info(PlatformInfo {
             os: OperatingSystem::Mac,
             target: PlatformTarget::Native,
         });
-        let (handle, lab) =
-            cx.update(|app| open_lab(app, WindowDecorations::Server, false).unwrap());
+        let (handle, lab) = cx.update(|app| {
+            bind_focus_keys(app);
+            open_lab(app, WindowDecorations::Server, false).unwrap()
+        });
         let mut visual = VisualTestContext::from_window(handle.into(), cx);
         visual.update(|window, app| window.draw(app).clear(app));
+        visual.update(|window, _| window.activate_window());
+        visual.simulate_keystrokes("tab tab tab shift-tab");
+        visual.update(|window, app| window.draw(app).clear(app));
+        for (key, visible) in [
+            ("enter", false),
+            ("space", true),
+            ("shift-enter", true),
+            ("shift-space", true),
+        ] {
+            visual.simulate_event(KeyDownEvent {
+                keystroke: Keystroke::parse(key).unwrap(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            visual.simulate_event(KeyUpEvent {
+                keystroke: Keystroke::parse(key).unwrap(),
+            });
+            visual.read(|app| assert_eq!(lab.read(app).show_platform_readings, visible, "{key}"));
+        }
         let button = visual
             .debug_bounds("header-panel")
             .expect("app titlebar panel button");
@@ -1609,6 +1776,133 @@ mod tests {
             os: OperatingSystem::Linux,
             target: PlatformTarget::Web
         }));
+    }
+
+    #[gpui::test]
+    fn block_next_close_is_consumed_once(cx: &mut TestAppContext) {
+        let (handle, lab) =
+            cx.update(|app| open_lab(app, WindowDecorations::Client, false).unwrap());
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        visual.update(|window, app| {
+            lab.update(app, |lab, cx| {
+                lab.dispatch(Action::ToggleCloseVeto, Point::default(), window, cx)
+            });
+        });
+        assert!(!visual.simulate_close());
+        assert!(visual.simulate_close());
+    }
+
+    #[test]
+    fn preference_groups_expose_the_setting_and_resolved_value() {
+        for name in [
+            "Title-bar double-click",
+            "Title-bar middle-click",
+            "Title-bar right-click",
+        ] {
+            let group = Lab::preference(name, "Menu".into(), "Minimize".into(), vec![]);
+            assert_eq!(group.a11y_role(), Some(Role::Group));
+            let mut node = accesskit::Node::new(Role::Group);
+            group.write_a11y_info(&mut node);
+            assert_eq!(node.label(), Some(name));
+            assert_eq!(
+                node.description(),
+                Some("Detected: Menu. Resolved client frame: Minimize")
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn button_accessibility_distinguishes_choices_from_commands(cx: &mut TestAppContext) {
+        let (_, lab) = cx.update(|app| open_lab(app, WindowDecorations::Client, false).unwrap());
+        lab.update(cx, |lab, cx| {
+            for (action, pressed, enabled, name) in [
+                (Action::Fullscreen, None, true, "Fullscreen"),
+                (
+                    Action::PreviewMode(PreviewMode::Fullscreen),
+                    Some(false),
+                    true,
+                    "Preview Fullscreen",
+                ),
+                (
+                    Action::PreviewMode(PreviewMode::Floating),
+                    Some(true),
+                    true,
+                    "Preview Fullscreen",
+                ),
+                (
+                    Action::PreviewMode(PreviewMode::Floating),
+                    Some(true),
+                    false,
+                    "Preview Fullscreen",
+                ),
+            ] {
+                let button = lab.button("test", "Fullscreen", pressed, enabled, action, cx);
+                let mut node = accesskit::Node::new(Role::Button);
+                button.write_a11y_info(&mut node);
+                assert_eq!(node.label(), Some(name));
+                assert_eq!(node.toggled(), pressed.map(Toggled::from));
+                assert_eq!(node.supports_action(AccessibleAction::Click), enabled);
+                assert_eq!(node.supports_action(AccessibleAction::Focus), enabled);
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn unavailable_buttons_do_not_take_focus_or_activate(cx: &mut TestAppContext) {
+        let (handle, lab) =
+            cx.update(|app| open_lab(app, WindowDecorations::Client, false).unwrap());
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        for (mode, enabled) in [
+            (PreviewMode::Floating, true),
+            (PreviewMode::Fullscreen, false),
+            (PreviewMode::Floating, true),
+        ] {
+            let before = visual.update(|window, app| {
+                window.blur(app);
+                lab.update(app, |lab, cx| {
+                    lab.dispatch(Action::PreviewMode(mode), Point::default(), window, cx)
+                });
+                window.draw(app).clear(app);
+                lab.read(app).preview_focus
+            });
+            let button = visual.debug_bounds("Simulate Close focus").unwrap();
+            visual.simulate_click(button.center(), Modifiers::default());
+            visual.update(|window, app| {
+                assert_eq!(window.focused(app).is_some(), enabled, "{mode:?}");
+                assert_eq!(lab.read(app).preview_focus != before, enabled, "{mode:?}");
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn narrow_preview_leaves_the_window_size_alone(cx: &mut TestAppContext) {
+        cx.set_platform_info(PlatformInfo {
+            os: OperatingSystem::Linux,
+            target: PlatformTarget::Native,
+        });
+        let (handle, content) =
+            cx.update(|app| open_lab(app, WindowDecorations::Server, false).unwrap());
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        let before = visual.update(|window, _| window.window_bounds());
+        for narrow in [true, false] {
+            visual.update(|window, app| {
+                content.update(app, |lab, cx| {
+                    if narrow {
+                        lab.dispatch(Action::PreviewNarrow(true), Point::default(), window, cx);
+                    } else {
+                        lab.reset_preview(window, cx);
+                    }
+                });
+                window.draw(app).clear(app);
+                assert_eq!(window.window_bounds(), before);
+            });
+            let header = visual.debug_bounds("shell-titlebar-bounds").unwrap();
+            if narrow {
+                assert_eq!(header.size.width, px(310.));
+            } else {
+                assert!(header.size.width > px(310.));
+            }
+        }
     }
 
     #[gpui::test]

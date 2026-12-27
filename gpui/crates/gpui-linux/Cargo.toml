@@ -27,6 +27,7 @@ wayland = [
     "calloop-wayland-source",
     "wayland-backend",
     "wayland-client",
+    "dep:rustix",
     "wayland-cursor",
     "wayland-protocols",
     "wayland-protocols-plasma",
@@ -56,9 +57,12 @@ screen-capture = [
 ]
 
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["net"], optional = true }
+
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
-accesskit = { version = "0.24.0", features = ["enumn"] }
-accesskit_unix = { version = "0.22", optional = true }
+accesskit = { version = "0.25.2", features = ["enumn"] }
+accesskit_unix = { version = "0.24.2", optional = true }
 anyhow = { version = "1.0.86" }
 bytemuck = { version = "1" }
 futures = { version = "0.3.34" }

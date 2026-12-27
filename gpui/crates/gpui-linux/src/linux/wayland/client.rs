@@ -69,6 +69,7 @@ use wayland_protocols::xdg::shell::client::{
     xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base,
 };
 use wayland_protocols::xdg::system_bell::v1::client::xdg_system_bell_v1;
+use wayland_protocols::xdg::xdg_output::zv1::client::{zxdg_output_manager_v1, zxdg_output_v1};
 use wayland_protocols::{
     wp::cursor_shape::v1::client::{wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1},
     xdg::dialog::v1::client::xdg_wm_dialog_v1::{self, XdgWmDialogV1},
@@ -254,6 +255,7 @@ pub struct Globals {
     pub shm: wl_shm::WlShm,
     pub seat: wl_seat::WlSeat,
     pub viewporter: Option<wp_viewporter::WpViewporter>,
+    output_manager: Option<zxdg_output_manager_v1::ZxdgOutputManagerV1>,
     pub fractional_scale_manager:
         Option<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>,
     pub decoration_manager: Option<zxdg_decoration_manager_v1::ZxdgDecorationManagerV1>,
@@ -309,6 +311,8 @@ impl Globals {
                 .bind(&qh, 1..=6, ())
                 .context("Wayland compositor does not provide xdg_wm_base")?,
             viewporter: globals.bind(&qh, 1..=1, ()).ok(),
+            // Version 3 synchronizes logical geometry with wl_output.done.
+            output_manager: globals.bind(&qh, 3..=3, ()).ok(),
             fractional_scale_manager: globals.bind(&qh, 1..=1, ()).ok(),
             decoration_manager: globals.bind(&qh, 1..=1, ()).ok(),
             layer_shell: globals.bind(&qh, 1..=5, ()).ok(),
@@ -329,20 +333,31 @@ impl Globals {
 pub struct InProgressOutput {
     name: Option<String>,
     scale: Option<i32>,
-    position: Option<Point<DevicePixels>>,
+    xdg_output: Option<zxdg_output_v1::ZxdgOutputV1>,
+    position: Option<Point<Pixels>>,
     size: Option<Size<DevicePixels>>,
+    logical_position: Option<Point<Pixels>>,
+    logical_size: Option<Size<Pixels>>,
     subpixel: Option<wl_output::Subpixel>,
     refresh_interval: Option<Duration>,
 }
 
 impl InProgressOutput {
+    fn watch_layout(&mut self, globals: &Globals, output: &wl_output::WlOutput) {
+        if let Some(manager) = &globals.output_manager {
+            self.xdg_output = Some(manager.get_xdg_output(output, &globals.qh, output.id()));
+        }
+    }
+
     fn complete(&self) -> Option<Output> {
-        if let Some((position, size)) = self.position.zip(self.size) {
+        if let Some((position, size)) = self.logical_position.or(self.position).zip(self.size) {
             let scale = self.scale.unwrap_or(1);
             Some(Output {
                 name: self.name.clone(),
                 scale,
-                bounds: Bounds::new(position, size),
+                position,
+                mode_size: size,
+                logical_size: self.logical_size,
                 subpixel: self.subpixel,
                 refresh_interval: self.refresh_interval,
             })
@@ -356,9 +371,23 @@ impl InProgressOutput {
 pub struct Output {
     pub name: Option<String>,
     pub scale: i32,
-    pub bounds: Bounds<DevicePixels>,
+    position: Point<Pixels>,
+    mode_size: Size<DevicePixels>,
+    logical_size: Option<Size<Pixels>>,
     pub subpixel: Option<wl_output::Subpixel>,
     pub refresh_interval: Option<Duration>,
+}
+
+impl Output {
+    pub(super) fn logical_bounds(&self, scale: f32) -> Bounds<Pixels> {
+        // wl_output.geometry already uses compositor coordinates. Only the
+        // physical mode size needs scaling when logical geometry is unavailable.
+        Bounds::new(
+            self.position,
+            self.logical_size
+                .unwrap_or_else(|| self.mode_size.to_pixels(scale)),
+        )
+    }
 }
 
 pub(crate) struct WaylandClientState {
@@ -1056,6 +1085,14 @@ impl WaylandConnection {
                 })?
             }
         };
+        #[cfg(target_os = "linux")]
+        if log::log_enabled!(target: "gpui_linux::compositor", log::Level::Debug)
+            && let Ok(peer) = rustix::net::sockopt::socket_peercred(&stream)
+            && let Ok(name) =
+                std::fs::read_to_string(format!("/proc/{}/comm", peer.pid.as_raw_nonzero()))
+        {
+            log::debug!(target: "gpui_linux::compositor", "{}", name.trim());
+        }
         let conn =
             Connection::from_socket(stream).context("failed to connect to Wayland compositor")?;
         let (globals, mut event_queue) = registry_queue_init::<WaylandClientStatePtr>(&conn)
@@ -1114,8 +1151,12 @@ impl WaylandConnection {
         )
         .context("failed to bind required Wayland globals")?;
 
-        if let Some(manager) = &globals.color {
-            for output in wl_outputs.values() {
+        for output in wl_outputs.values() {
+            in_progress_outputs
+                .entry(output.id())
+                .or_default()
+                .watch_layout(&globals, output);
+            if let Some(manager) = &globals.color {
                 manager.watch(output, &qh);
             }
         }
@@ -1354,7 +1395,7 @@ impl WaylandConnection {
                 Rc::new(WaylandDisplay {
                     id: id.clone(),
                     name: output.name.clone(),
-                    bounds: output.bounds.to_pixels(output.scale as f32),
+                    bounds: output.logical_bounds(output.scale as f32),
                     refresh_interval: output.refresh_interval,
                 }) as Rc<dyn PlatformDisplay>
             })
@@ -1777,9 +1818,9 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WaylandClientStat
                     };
                     let output = registry.bind::<wl_output::WlOutput, _, _>(name, version, qh, ());
 
-                    state
-                        .in_progress_outputs
-                        .insert(output.id(), InProgressOutput::default());
+                    let mut pending = InProgressOutput::default();
+                    pending.watch_layout(&state.globals, &output);
+                    state.in_progress_outputs.insert(output.id(), pending);
                     state.output_globals.insert(name, output.id());
                     if let Some(manager) = &state.globals.color {
                         manager.watch(&output, qh);
@@ -1796,7 +1837,11 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WaylandClientStat
                     manager.remove(&id);
                 }
                 let was_complete = state.outputs.remove(&id).is_some();
-                state.in_progress_outputs.remove(&id);
+                if let Some(pending) = state.in_progress_outputs.remove(&id)
+                    && let Some(layout) = pending.xdg_output
+                {
+                    layout.destroy();
+                }
                 if let Some(output) = state.wl_outputs.remove(&id)
                     && output.version() >= wl_output::REQ_RELEASE_SINCE
                 {
@@ -1823,6 +1868,7 @@ delegate_noop!(WaylandClientStatePtr: ignore wl_shm::WlShm);
 delegate_noop!(WaylandClientStatePtr: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(WaylandClientStatePtr: ignore wl_buffer::WlBuffer);
 delegate_noop!(WaylandClientStatePtr: ignore wl_region::WlRegion);
+delegate_noop!(WaylandClientStatePtr: ignore zxdg_output_manager_v1::ZxdgOutputManagerV1);
 delegate_noop!(WaylandClientStatePtr: ignore wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1);
 delegate_noop!(WaylandClientStatePtr: ignore zxdg_decoration_manager_v1::ZxdgDecorationManagerV1);
 delegate_noop!(WaylandClientStatePtr: ignore zwlr_layer_shell_v1::ZwlrLayerShellV1);
@@ -1889,6 +1935,32 @@ impl Dispatch<wl_surface::WlSurface, ()> for WaylandClientStatePtr {
     }
 }
 
+impl Dispatch<zxdg_output_v1::ZxdgOutputV1, ObjectId> for WaylandClientStatePtr {
+    fn event(
+        this: &mut Self,
+        _: &zxdg_output_v1::ZxdgOutputV1,
+        event: zxdg_output_v1::Event,
+        id: &ObjectId,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let client = this.get_client();
+        let mut state = client.borrow_mut();
+        let Some(output) = state.in_progress_outputs.get_mut(id) else {
+            return;
+        };
+        match event {
+            zxdg_output_v1::Event::LogicalPosition { x, y } => {
+                output.logical_position = Some(point(px(x as f32), px(y as f32)));
+            }
+            zxdg_output_v1::Event::LogicalSize { width, height } => {
+                output.logical_size = Some(size(px(width as f32), px(height as f32)));
+            }
+            _ => {}
+        }
+    }
+}
+
 impl Dispatch<wl_output::WlOutput, ()> for WaylandClientStatePtr {
     fn event(
         this: &mut Self,
@@ -1913,7 +1985,7 @@ impl Dispatch<wl_output::WlOutput, ()> for WaylandClientStatePtr {
                 in_progress_output.scale = Some(factor);
             }
             wl_output::Event::Geometry { x, y, subpixel, .. } => {
-                in_progress_output.position = Some(point(DevicePixels(x), DevicePixels(y)));
+                in_progress_output.position = Some(point(px(x as f32), px(y as f32)));
                 if let WEnum::Value(subpixel) = subpixel {
                     in_progress_output.subpixel = Some(subpixel);
                 }
@@ -2313,7 +2385,8 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                                     let pre_edit =
                                         state.pre_edit_text.clone().unwrap_or(String::default());
                                     drop(state);
-                                    focused_window.handle_ime(ImeInput::SetMarkedText(pre_edit));
+                                    focused_window
+                                        .handle_ime(ImeInput::SetMarkedText(pre_edit, None));
                                     state = client.borrow_mut();
                                 }
 
@@ -2334,7 +2407,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                                     }
                                     if let Some(current_key) = new_pre_edit {
                                         focused_window
-                                            .handle_ime(ImeInput::SetMarkedText(current_key));
+                                            .handle_ime(ImeInput::SetMarkedText(current_key, None));
                                     }
                                     compose.feed(keysym);
                                     state = client.borrow_mut();
@@ -2415,10 +2488,30 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
 #[derive(Default)]
 struct Preedit {
     pending: Option<String>,
+    selection: Option<std::ops::Range<usize>>,
     marked: bool,
 }
 
 impl Preedit {
+    fn set_pending(&mut self, text: Option<String>, begin: i32, end: i32) {
+        // An empty preedit clears just the marked text via DeleteText.
+        // SetMarkedText would replace the editor's ordinary selection too.
+        let text = text.filter(|text| !text.is_empty());
+        // Wayland counts bytes in the preedit string. GPUI expects a
+        // relative UTF-16 range. Hidden or invalid cursors have no range.
+        self.selection = text.as_deref().and_then(|text| {
+            let offset = |byte: i32| {
+                Some(
+                    text.get(..usize::try_from(byte).ok()?)?
+                        .encode_utf16()
+                        .count(),
+                )
+            };
+            Some(offset(begin.min(end))?..offset(begin.max(end))?)
+        });
+        self.pending = text;
+    }
+
     fn finish_click(&mut self) -> Option<ImeInput> {
         let old = std::mem::take(self);
         match old.pending {
@@ -2478,8 +2571,12 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WaylandClientStatePtr {
                     }
                 }
             }
-            zwp_text_input_v3::Event::PreeditString { text, .. } => {
-                state.preedit.pending = text;
+            zwp_text_input_v3::Event::PreeditString {
+                text,
+                cursor_begin,
+                cursor_end,
+            } => {
+                state.preedit.set_pending(text, cursor_begin, cursor_end);
             }
             zwp_text_input_v3::Event::Done { serial } => {
                 let last_serial = state.serial_tracker.get(SerialKind::InputMethod);
@@ -2489,9 +2586,10 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WaylandClientStatePtr {
                 };
 
                 if let Some(text) = state.preedit.pending.take() {
-                    state.preedit.marked = !text.is_empty();
+                    state.preedit.marked = true;
+                    let selection = state.preedit.selection.take();
                     drop(state);
-                    window.handle_ime(ImeInput::SetMarkedText(text));
+                    window.handle_ime(ImeInput::SetMarkedText(text, selection));
                     if let Some(area) = window.get_ime_area() {
                         let mut state = client.borrow_mut();
                         set_ime_cursor_rectangle_after_done(
@@ -3339,6 +3437,55 @@ impl Dispatch<XdgDialogV1, ()> for WaylandClientStatePtr {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn fractional_output_bounds_use_desktop_coordinates() {
+        use super::*;
+        let mut output = InProgressOutput {
+            position: Some(point(px(1920.), px(0.))),
+            size: Some(size(DevicePixels(2400), DevicePixels(1500))),
+            scale: Some(2),
+            ..Default::default()
+        };
+        let expected = Bounds::new(point(px(1920.), px(0.)), size(px(1920.), px(1200.)));
+        // Without xdg-output only the physical mode needs conversion.
+        assert_eq!(output.complete().unwrap().logical_bounds(1.25), expected);
+        // Desktop layout is independent of the rounded wl_output scale and
+        // of a surface's preferred scale while straddling two outputs.
+        output.logical_position = Some(expected.origin);
+        output.logical_size = Some(expected.size);
+        for scale in [1., 1.25, 2.] {
+            assert_eq!(output.complete().unwrap().logical_bounds(scale), expected);
+        }
+        let moved = Bounds::new(point(px(-1600.), px(100.)), size(px(1600.), px(1000.)));
+        output.logical_position = Some(moved.origin);
+        output.logical_size = Some(moved.size);
+        assert_eq!(output.complete().unwrap().logical_bounds(2.), moved);
+    }
+
+    #[test]
+    fn preedit_selection_converts_wayland_bytes_to_utf16() {
+        let mut ime = Preedit::default();
+        // An empty preedit cancels only a marked range. Replacing text
+        // with an empty string would also erase an ordinary selection.
+        for text in [None, Some(String::new())] {
+            ime.set_pending(Some("かな".into()), 3, 3);
+            ime.set_pending(text, 0, 0);
+            assert!(ime.pending.is_none());
+            assert!(ime.selection.is_none());
+        }
+        for (start, end, expected) in [
+            (3, 3, Some(1..1)),
+            (3, 7, Some(1..3)),
+            (10, 3, Some(1..4)),
+            (-1, -1, None),
+            (1, 1, None),
+            (0, 11, None),
+        ] {
+            ime.set_pending(Some("か🙂な".into()), start, end);
+            assert_eq!(ime.selection, expected, "{start}..{end}");
+        }
+    }
+
     #[test]
     fn click_finishes_only_the_original_preedit() {
         let mut ime = super::Preedit::default();

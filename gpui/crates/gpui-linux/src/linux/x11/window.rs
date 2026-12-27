@@ -83,6 +83,8 @@ x11rb::atom_manager! {
         _NET_WM_SYNC,
         _NET_SUPPORTED,
         _MOTIF_WM_HINTS,
+        _MUTTER_NEEDS_FRAME,
+        _NET_FRAME_EXTENTS,
         _GTK_SHOW_WINDOW_MENU,
         _GTK_FRAME_EXTENTS,
         _GTK_EDGE_CONSTRAINTS,
@@ -297,6 +299,7 @@ pub struct X11WindowState {
     edge_constraints: Option<EdgeConstraints>,
     pub handle: AnyWindowHandle,
     last_insets: [u32; 4],
+    frame_focus_time: Option<xproto::Timestamp>,
     accesskit_adapter: Option<accesskit_unix::Adapter>,
 }
 
@@ -869,6 +872,7 @@ impl X11WindowState {
                 client_side_decorations_supported,
                 decorations: WindowDecorations::Server,
                 last_insets: [0, 0, 0, 0],
+                frame_focus_time: None,
                 edge_constraints: None,
                 accesskit_adapter: None,
                 counter_id: sync_request_counter,
@@ -1077,9 +1081,43 @@ impl X11WindowStatePtr {
         }
     }
 
+    fn request_activation(&self, time: xproto::Timestamp) {
+        let data = [1, time, 0, 0, 0];
+        let message = xproto::ClientMessageEvent::new(
+            32,
+            self.x_window,
+            self.state.borrow().atoms._NET_ACTIVE_WINDOW,
+            data,
+        );
+        self.xcb
+            .send_event(
+                false,
+                self.state.borrow().x_root_window,
+                xproto::EventMask::SUBSTRUCTURE_REDIRECT | xproto::EventMask::SUBSTRUCTURE_NOTIFY,
+                message,
+            )
+            .log_err();
+        xcb_flush(&self.xcb);
+    }
+
     pub fn property_notify(&self, event: xproto::PropertyNotifyEvent) -> anyhow::Result<()> {
-        let state = self.state.borrow_mut();
-        if event.atom == state.atoms._NET_WM_STATE {
+        let mut state = self.state.borrow_mut();
+        if event.atom == state.atoms._MUTTER_NEEDS_FRAME {
+            // Mutter reparents the client asynchronously and can drop keyboard
+            // focus while adding its frame. Preserve the original timestamp so
+            // the WM can reject activation after a newer user interaction.
+            state.frame_focus_time = (event.state == xproto::Property::NEW_VALUE
+                && state.active
+                && matches!(state.decorations, WindowDecorations::Server))
+            .then_some(event.time);
+        } else if event.atom == state.atoms._NET_FRAME_EXTENTS {
+            if let Some(time) = state.frame_focus_time.take()
+                && !state.active
+            {
+                drop(state);
+                self.request_activation(time);
+            }
+        } else if event.atom == state.atoms._NET_WM_STATE {
             let was_fullscreen = state.fullscreen;
             self.set_wm_properties(state)?;
             if self.state.borrow().fullscreen != was_fullscreen {
@@ -1327,6 +1365,8 @@ impl X11WindowStatePtr {
     pub fn set_bounds(&self, bounds: Bounds<i32>) -> anyhow::Result<()> {
         let (is_resize, content_size, scale_factor) = {
             let mut state = self.state.borrow_mut();
+            log::debug!(target: "gpui_linux::configure", "{} X11 ConfigureNotify · {} × {} device px",
+                state.handle.window_id().as_u64(), bounds.size.width, bounds.size.height);
             let bounds = bounds.map(|f| px(f as f32 / state.scale_factor));
 
             let is_resize = bounds.size.width != state.bounds.size.width
@@ -1574,23 +1614,7 @@ impl PlatformWindow for X11Window {
     }
 
     fn activate(&self) {
-        let data = [1, xproto::Time::CURRENT_TIME.into(), 0, 0, 0];
-        let message = xproto::ClientMessageEvent::new(
-            32,
-            self.0.x_window,
-            self.0.state.borrow().atoms._NET_ACTIVE_WINDOW,
-            data,
-        );
-        self.0
-            .xcb
-            .send_event(
-                false,
-                self.0.state.borrow().x_root_window,
-                xproto::EventMask::SUBSTRUCTURE_REDIRECT | xproto::EventMask::SUBSTRUCTURE_NOTIFY,
-                message,
-            )
-            .log_err();
-        xcb_flush(&self.0.xcb);
+        self.0.request_activation(xproto::Time::CURRENT_TIME.into());
     }
 
     fn request_attention(&self) {
@@ -1935,6 +1959,10 @@ impl PlatformWindow for X11Window {
     fn set_client_inset(&self, inset: Pixels) {
         let mut state = self.0.state.borrow_mut();
 
+        if matches!(state.decorations, WindowDecorations::Server) {
+            return;
+        }
+
         let dp = (f32::from(inset) * state.scale_factor) as u32;
 
         let insets = if state.fullscreen {
@@ -1989,6 +2017,21 @@ impl PlatformWindow for X11Window {
                 "x11: no compositor present, falling back to server-side window decorations"
             );
             decorations = gpui::WindowDecorations::Server;
+        }
+
+        // KWin treats even zero _GTK_FRAME_EXTENTS as client decorations
+        // when processing the Motif request. Remove the property first.
+        if matches!(decorations, WindowDecorations::Server)
+            && matches!(state.decorations, WindowDecorations::Client)
+        {
+            check_reply(
+                || "X11 DeleteProperty for _GTK_FRAME_EXTENTS failed.",
+                self.0
+                    .xcb
+                    .delete_property(self.0.x_window, state.atoms._GTK_FRAME_EXTENTS),
+            )
+            .log_err();
+            state.last_insets = [0; 4];
         }
 
         // https://github.com/rust-windowing/winit/blob/master/src/platform_impl/linux/x11/util/hint.rs#L53-L87

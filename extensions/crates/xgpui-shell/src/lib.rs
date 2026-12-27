@@ -7,7 +7,7 @@
 //! - Use [`gpui::Window::window_controls`] for platform support, along with
 //!   [`gpui::Window::is_resizable`] and [`gpui::Window::is_minimizable`] for per-window limits.
 //! - Use [`gpui::App::button_layout`] for the desktop's optional button order.
-//! - Use [`ShellOptions::resolved_preferences`] and
+//! - Use [`ShellOptions::resolved_preferences_for_app`] and
 //!   [`ResolvedShellPreferences::resolved_look`] for the shared frame's style.
 //! - Use [`ShellWindow::windows_titlebar_metrics`] for the app-composed Windows
 //!   caption row's actual height, centerline and reserved button insets.
@@ -22,18 +22,20 @@ pub use typography::ShellTypography;
 use frame::*;
 use std::{cell::RefCell, collections::HashMap};
 
-fn activation_key(event: &KeyDownEvent) -> bool {
-    matches!(event.keystroke.key.as_str(), "enter" | "space")
-        && !event.keystroke.modifiers.control
-        && !event.keystroke.modifiers.alt
-        && !event.keystroke.modifiers.platform
-        && !event.is_held
-}
-
 thread_local! {
     // Platform title reads are macOS-only. Keep the shell chrome's title locally.
     static SHELL_TITLES: RefCell<HashMap<WindowId, String>> = RefCell::new(HashMap::new());
 }
+
+struct ShellTitleCleanup {
+    _subscription: Subscription,
+}
+impl Global for ShellTitleCleanup {}
+
+fn remove_shell_title(id: WindowId) {
+    let _ = SHELL_TITLES.try_with(|titles| titles.borrow_mut().remove(&id));
+}
+
 pub trait ShellWindowTitle {
     fn set_shell_title(&mut self, title: &str);
     fn shell_title(&self) -> String;
@@ -62,6 +64,21 @@ impl ShellWindowTitle for Window {
 }
 
 /// Open an application with compositor-provided chrome or a shared client-side frame.
+///
+/// Replace `EmptyView` with your content view inside an application callback.
+///
+/// ```no_run
+/// use gpui::{App, AppContext, EmptyView, WindowOptions};
+/// use xgpui_shell::{ShellApp, ShellOptions, ShellWindowTitle};
+///
+/// fn open(cx: &mut App) -> gpui::Result<()> {
+///     cx.open_shell_window(WindowOptions::default(), ShellOptions::default(), |window, cx| {
+///         window.set_shell_title("Example");
+///         cx.new(|_| EmptyView)
+///     })?;
+///     Ok(())
+/// }
+/// ```
 pub trait ShellApp {
     fn open_shell_window<V: Render + 'static>(
         &mut self,
@@ -97,7 +114,7 @@ impl ShellApp for App {
         shell: ShellOptions,
         build: impl FnOnce(&mut Window, &mut App) -> (Entity<H>, Entity<V>),
     ) -> anyhow::Result<WindowHandle<ShellWindow>> {
-        app_titlebar::configure_window(&mut options);
+        app_titlebar::configure_for_platform(&mut options, self.platform_info().os);
         open_shell(self, options, shell, |window, cx| {
             let (titlebar, content) = build(window, cx);
             (Some(titlebar.into()), content.into())
@@ -111,6 +128,13 @@ fn open_shell(
     shell: ShellOptions,
     build: impl FnOnce(&mut Window, &mut App) -> (Option<AnyView>, AnyView),
 ) -> anyhow::Result<WindowHandle<ShellWindow>> {
+    // The root view can outlive its window. Observe closure once per app.
+    if !app.has_global::<ShellTitleCleanup>() {
+        let subscription = app.on_window_closed(|_, id| remove_shell_title(id));
+        app.set_global(ShellTitleCleanup {
+            _subscription: subscription,
+        });
+    }
     let show_chrome = options.show;
     let initial_title = options
         .titlebar
@@ -190,7 +214,7 @@ impl ShellWindow {
         if left + right == 0 {
             return None;
         }
-        let preferences = self.shell.resolved_preferences(&cx.desktop_preferences());
+        let preferences = self.shell.resolved_preferences_for_app(cx);
         let look = preferences.resolved_look(window.appearance(), window.is_window_active());
         let target = caption_target(
             &look,
@@ -222,13 +246,13 @@ impl ShellWindow {
 }
 impl Drop for ShellWindow {
     fn drop(&mut self) {
-        let _ = SHELL_TITLES.try_with(|titles| titles.borrow_mut().remove(&self.window_id));
+        // Also cover root replacement and shutdown without a close event.
+        remove_shell_title(self.window_id);
     }
 }
 impl Render for ShellWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = self.content.clone();
-        #[cfg(any(test, target_os = "linux", target_os = "freebsd"))]
         if self.show_chrome
             && matches!(
                 cx.platform_info().os,
@@ -239,7 +263,9 @@ impl Render for ShellWindow {
         {
             let mut state = ClientFrameState::for_window(&self.shell, window, cx);
             state.presenter = self.presenter.clone();
-            window.set_client_inset(if state.maximized { px(0.) } else { px(5.) });
+            // The backend masks tiled edges, including all four while maximized.
+            // Keep the inset available for the next configure before we render again.
+            window.set_client_inset(CLIENT_INSET);
             return render_client_frame(
                 state,
                 content.into_any_element(),
@@ -249,8 +275,17 @@ impl Render for ShellWindow {
                 cx,
             );
         }
-        // Clear any prior client frame when switching to server chrome/fullscreen.
-        window.set_client_inset(px(0.));
+        // Wayland needs the inset before the next client configure. X11
+        // needs a call on fullscreen entry to clear its native frame extents.
+        // Both backends mask the inset while fullscreen.
+        let keep_inset = self.show_chrome
+            && (cx.compositor_name() == "Wayland"
+                || (window.is_fullscreen()
+                    && matches!(
+                        cx.platform_info().os,
+                        OperatingSystem::Linux | OperatingSystem::FreeBsd
+                    )));
+        window.set_client_inset(if keep_inset { CLIENT_INSET } else { px(0.) });
         if self.show_chrome
             && let Some(titlebar) = self.titlebar.clone()
         {
@@ -316,7 +351,7 @@ impl ClientFrameState {
             Decorations::Server => Tiling::default(),
         };
         Self {
-            preferences: options.resolved_preferences(&cx.desktop_preferences()),
+            preferences: options.resolved_preferences_for_app(cx),
             windows_titlebar_height: options.windows_titlebar_height,
             appearance: window.appearance(),
             active: window.is_window_active(),
@@ -414,7 +449,7 @@ impl RenderOnce for ClientFramePreview {
         }
         render_client_frame(
             ClientFrameState {
-                preferences: self.options.resolved_preferences(&cx.desktop_preferences()),
+                preferences: self.options.resolved_preferences_for_app(cx),
                 windows_titlebar_height: self.options.windows_titlebar_height,
                 appearance: self.appearance,
                 active: self.active,
@@ -440,6 +475,8 @@ impl RenderOnce for ClientFramePreview {
     }
 }
 
+const CLIENT_INSET: Pixels = px(5.);
+
 fn render_client_frame(
     state: ClientFrameState,
     content: AnyElement,
@@ -454,7 +491,7 @@ fn render_client_frame(
         .preferences
         .resolved_look(state.appearance, state.active)
         .colors;
-    let inset = if maximized { px(0.) } else { px(5.) };
+    let inset = if maximized { px(0.) } else { CLIENT_INSET };
     let title = render_titlebar(&state, titlebar, interactive, false, window, cx);
     // The inset handles resizing; content events must not initiate window moves.
     let mut frame = div()
@@ -496,29 +533,30 @@ fn render_client_frame(
             CursorStyle::ResizeUpLeftDownRight,
         ),
     ];
-    frame = frame
-        .when(!maximized && !tiling.top, |s| s.pt(inset))
-        .when(!maximized && !tiling.bottom, |s| s.pb(inset))
-        .when(!maximized && !tiling.left, |s| s.pl(inset))
-        .when(!maximized && !tiling.right, |s| s.pr(inset))
-        .child(
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .when(!maximized && !tiling.is_tiled(), |s| {
-                    s.rounded(px(10.)).overflow_hidden()
-                })
-                .child(title)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .child(content),
-                ),
-        );
+    // Reserve corner space only where both adjacent edges can resize.
+    let edge_inset = |tiled: bool| if tiled { px(0.) } else { inset };
+    let top = edge_inset(tiling.top);
+    let bottom = edge_inset(tiling.bottom);
+    let left = edge_inset(tiling.left);
+    let right = edge_inset(tiling.right);
+    frame = frame.pt(top).pb(bottom).pl(left).pr(right).child(
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .when(!maximized && !tiling.is_tiled(), |s| {
+                s.rounded(px(10.)).overflow_hidden()
+            })
+            .child(title)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(content),
+            ),
+    );
     if interactive && !maximized && state.resizable {
         for (index, (edge, enabled, cursor)) in edges.into_iter().enumerate() {
             if !enabled {
@@ -526,6 +564,7 @@ fn render_client_frame(
             }
             let region = div()
                 .id(("shell-resize", index))
+                .debug_selector(move || format!("shell-resize-{edge:?}"))
                 .absolute()
                 .cursor(cursor)
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -533,10 +572,10 @@ fn render_client_frame(
                     window.start_window_resize(edge);
                 });
             let region = match edge {
-                ResizeEdge::Top => region.top_0().left(inset).right(inset).h(inset),
-                ResizeEdge::Bottom => region.bottom_0().left(inset).right(inset).h(inset),
-                ResizeEdge::Left => region.left_0().top(inset).bottom(inset).w(inset),
-                ResizeEdge::Right => region.right_0().top(inset).bottom(inset).w(inset),
+                ResizeEdge::Top => region.top_0().left(left).right(right).h(inset),
+                ResizeEdge::Bottom => region.bottom_0().left(left).right(right).h(inset),
+                ResizeEdge::Left => region.left_0().top(top).bottom(bottom).w(inset),
+                ResizeEdge::Right => region.right_0().top(top).bottom(bottom).w(inset),
                 ResizeEdge::TopLeft => region.top_0().left_0().size(inset),
                 ResizeEdge::TopRight => region.top_0().right_0().size(inset),
                 ResizeEdge::BottomLeft => region.bottom_0().left_0().size(inset),
@@ -595,17 +634,25 @@ fn render_titlebar(
     let side_width =
         target.width * left_buttons.len().max(right_buttons.len()) as f32 + side_padding;
     let custom_header = titlebar.is_some();
+    let adaptive = !custom_header
+        && matches!(
+            cx.platform_info().os,
+            OperatingSystem::Linux | OperatingSystem::FreeBsd
+        );
     let mut buttons = |side: Vec<WindowButton>, right: bool| {
-        let mut row = div()
-            .flex()
-            .items_center()
-            .flex_none()
-            .min_w(if custom_header {
-                target.width * side.len() as f32 + side_padding
+        let controls_width = target.width * side.len() as f32;
+        let row = div().flex().items_center().when(right, |s| s.justify_end());
+        // Balance the title when space permits. Only the space around the
+        // buttons may shrink, never the controls themselves.
+        let mut row = if adaptive {
+            row.flex_initial().w(side_width).min_w(controls_width)
+        } else {
+            row.flex_none().min_w(if custom_header {
+                controls_width + side_padding
             } else {
                 side_width
             })
-            .when(right, |s| s.justify_end());
+        };
         for button in side {
             let preview_focus =
                 !interactive && state.preview_focus && button == WindowButton::Close;
@@ -658,38 +705,19 @@ fn render_titlebar(
         .when(!windows, |s| s.border_b_1())
         .border_color(rgb(palette.border))
         .child(left)
-        .pl(px(if mac_native { 80.0 } else { 0.0 }))
+        .when(!adaptive, |s| s.pl(px(if mac_native { 80.0 } else { 0.0 })))
         .child(
             div()
                 .id("shell-title-drag")
+                .debug_selector(|| "shell-title-drag".into())
                 .flex_1()
+                .when(adaptive, |s| s.flex_basis(side_width))
                 .min_w_0()
                 .overflow_hidden()
                 .h_full()
                 .flex()
                 .items_center()
                 .justify_center()
-                .when(interactive && titlebar.is_none(), |title| {
-                    title
-                        .on_mouse_down(MouseButton::Left, {
-                            let action = preferences.double_click_action;
-                            move |event, window, _| {
-                                if event.click_count == 2 {
-                                    action.perform_at(window, event.position);
-                                } else {
-                                    window.start_window_move();
-                                }
-                            }
-                        })
-                        .on_mouse_down(MouseButton::Right, {
-                            let action = preferences.right_click_action;
-                            move |event, window, _| action.perform_at(window, event.position)
-                        })
-                        .on_mouse_down(MouseButton::Middle, {
-                            let action = preferences.middle_click_action;
-                            move |event, window, _| action.perform_at(window, event.position)
-                        })
-                })
                 .child(titlebar.unwrap_or_else(|| {
                     div()
                         .w_full()
@@ -699,7 +727,12 @@ fn render_titlebar(
                         .into_any_element()
                 })),
         )
-        .child(right);
+        .child(right)
+        // The balancing space beside the buttons is also native drag space.
+        // App-composed headers provide their own explicit drag regions.
+        .when(interactive && !custom_header, |title| {
+            app_titlebar::bind_drag_region(title, preferences, false, window, cx)
+        });
     title.into_any_element()
 }
 
@@ -709,10 +742,11 @@ fn with_control_behavior(
     element: Stateful<Div>,
     button: WindowButton,
     interactive: bool,
+    windows: bool,
 ) -> Stateful<Div> {
     element
         .debug_selector(move || format!("shell-control-{}", button.id()))
-        .when(interactive && cfg!(target_os = "windows"), |element| {
+        .when(interactive && windows, |element| {
             element.window_control_area(match button {
                 WindowButton::Close => WindowControlArea::Close,
                 WindowButton::Minimize => WindowControlArea::Min,
@@ -721,34 +755,24 @@ fn with_control_behavior(
         })
         .when(interactive, |element| {
             element
-                // On Windows a pointer press on a caption area is handled by the
-                // platform (min/max/close, Snap Layouts), like native caption buttons.
-                .when(!NATIVE_CAPTION_CLICKS, |element| {
-                    element.on_click(move |_, window, cx| {
+                // GPUI emits a single keyboard click on release. Windows handles
+                // pointer activation through its native caption hit testing.
+                .on_click(move |event, window, cx| {
+                    if !windows || matches!(event, ClickEvent::Keyboard(_)) {
                         cx.stop_propagation();
-                        activate_control(button, window);
-                    })
-                })
-                .on_key_down(move |event, window, cx| {
-                    if activation_key(event) {
-                        cx.stop_propagation();
-                        activate_control(button, window);
+                        activate_control(button, window, cx);
                     }
                 })
-                .on_a11y_action(AccessibleAction::Click, move |_, window, _| {
-                    activate_control(button, window)
+                .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+                    activate_control(button, window, cx)
                 })
         })
 }
 
-/// Windows routes pointer presses on caption areas to its own caption-button
-/// handling, and its caption buttons are not keyboard tab stops.
-const NATIVE_CAPTION_CLICKS: bool = cfg!(target_os = "windows");
-
 /// Windows 11 shows its Snap Layouts flyout over a hovered Maximize control; a
 /// tooltip there would cover it.
-fn shows_tooltip(button: WindowButton) -> bool {
-    !(cfg!(target_os = "windows") && button == WindowButton::Maximize)
+fn shows_tooltip(button: WindowButton, windows: bool) -> bool {
+    !(windows && button == WindowButton::Maximize)
 }
 
 fn shell_control(button: WindowButton, maximized: bool) -> ShellControl {
@@ -789,7 +813,7 @@ fn presented_control(
             |_, cx| ControlInteraction {
                 hovered: false,
                 pressed: false,
-                focus: cx.focus_handle().tab_stop(!NATIVE_CAPTION_CLICKS),
+                focus: cx.focus_handle().tab_stop(!windows),
             },
         )
     });
@@ -855,7 +879,7 @@ fn presented_control(
         element = element
             .track_focus(&focus)
             .cursor_pointer()
-            .when(shows_tooltip(button), |s| {
+            .when(shows_tooltip(button, windows), |s| {
                 s.tooltip(move |_, cx| cx.new(|_| ControlTooltip(label)).into())
             })
             .on_hover(move |hovered, _, cx| {
@@ -867,16 +891,18 @@ fn presented_control(
                     cx.notify();
                 })
             })
-            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                // Never let a control press start a window drag. On Windows the
+            .on_any_mouse_down(move |event, _, cx| {
+                // Keep title-bar actions off the controls. On Windows the
                 // press must reach the platform's caption-button handling.
-                if !NATIVE_CAPTION_CLICKS {
+                if !windows {
                     cx.stop_propagation();
                 }
-                down_state.update(cx, |state, cx| {
-                    state.pressed = true;
-                    cx.notify();
-                })
+                if event.button == MouseButton::Left {
+                    down_state.update(cx, |state, cx| {
+                        state.pressed = true;
+                        cx.notify();
+                    });
+                }
             })
             .on_mouse_up(MouseButton::Left, move |_, _, cx| {
                 up_state.update(cx, |state, cx| {
@@ -891,7 +917,7 @@ fn presented_control(
                 })
             });
     }
-    with_control_behavior(element, button, interactive).into_any_element()
+    with_control_behavior(element, button, interactive, windows).into_any_element()
 }
 
 fn builtin_control(
@@ -945,7 +971,7 @@ fn builtin_control(
     } else {
         element = element.child(builtin_symbol(control, scale, palette.text));
     }
-    with_control_behavior(element, button, interactive).into_any_element()
+    with_control_behavior(element, button, interactive, windows).into_any_element()
 }
 
 fn windows_caption_colors(
@@ -1024,7 +1050,8 @@ pub struct ShellOptions {
     pub colors: Option<ShellColors>,
     /// Override system high contrast.
     pub high_contrast: Option<bool>,
-    /// Override the sRGB focus accent as 0xRRGGBB.
+    /// Override the sRGB focus accent as 0xRRGGBB. See [ResolvedShellLook::focus]
+    /// for the effective ring color.
     pub accent: Option<u32>,
     /// Override logical text/target scaling, independent of device DPI.
     pub text_scale: Option<f32>,
@@ -1087,9 +1114,23 @@ pub struct ResolvedShellPreferences {
 }
 
 impl ShellOptions {
-    /// Resolve the same values used by the client frame. This does not apply them to
-    /// native/server decorations or alter desktop settings. Useful for diagnostics.
+    /// Resolve live frame preferences using the text scale still needed on top of
+    /// the window scale. Use this for app-composed title bars and previews.
+    pub fn resolved_preferences_for_app(&self, cx: &App) -> ResolvedShellPreferences {
+        self.resolve_with_text_scale(&cx.desktop_preferences(), cx.text_scale_factor())
+    }
+
+    /// Resolve a standalone desktop snapshot using its raw text scale. For live
+    /// windows use [Self::resolved_preferences_for_app] to account for X11 DPI.
     pub fn resolved_preferences(&self, desktop: &DesktopPreferences) -> ResolvedShellPreferences {
+        self.resolve_with_text_scale(desktop, desktop.text_scale.unwrap_or(1.))
+    }
+
+    fn resolve_with_text_scale(
+        &self,
+        desktop: &DesktopPreferences,
+        factor: f32,
+    ) -> ResolvedShellPreferences {
         let accent = desktop
             .accent_color
             .filter(|c| c.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)))
@@ -1106,7 +1147,7 @@ impl ShellOptions {
                 .or(desktop.high_contrast)
                 .unwrap_or(false),
             accent: self.accent.or(accent).unwrap_or(0x3584e4),
-            text_scale: shell_scale(self.text_scale.or(desktop.text_scale).unwrap_or(1.)),
+            text_scale: shell_scale(self.text_scale.unwrap_or(factor)),
             typography: self
                 .typography
                 .clone()
@@ -1164,7 +1205,8 @@ pub struct ShellColors {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResolvedShellLook {
     pub colors: ShellColors,
-    /// Effective focus-ring color (foreground in high contrast).
+    /// Effective focus-ring color. Built-in headers fall back to the foreground
+    /// when the accent has less than 3:1 contrast against the header.
     pub focus: u32,
     /// Typography with logical text scaling already applied once.
     pub typography: ShellTypography,
@@ -1180,7 +1222,35 @@ pub struct ResolvedShellLook {
     pub reduced_motion: bool,
 }
 
+// WCAG relative luminance for opaque sRGB colors.
+fn relative_luminance(color: u32) -> f32 {
+    let linear = |channel: u32| {
+        let value = (channel & 0xff) as f32 / 255.;
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(color >> 16) + 0.7152 * linear(color >> 8) + 0.0722 * linear(color)
+}
+
 impl ResolvedShellPreferences {
+    fn focus_color(&self, colors: ShellColors) -> u32 {
+        if self.high_contrast {
+            return colors.text;
+        }
+        // Apps supplying their own palette or header own its contrast.
+        if self.colors.is_none() && self.titlebar_background.is_none() {
+            let accent = relative_luminance(self.accent);
+            let header = relative_luminance(colors.header);
+            if (accent.max(header) + 0.05) < 3. * (accent.min(header) + 0.05) {
+                return colors.text;
+            }
+        }
+        self.accent
+    }
+
     /// Resolve the same style tokens used by the native client frame and its preview.
     pub fn resolved_look(&self, appearance: WindowAppearance, active: bool) -> ResolvedShellLook {
         let mut colors = self
@@ -1193,11 +1263,7 @@ impl ResolvedShellPreferences {
         typography.size *= self.text_scale;
         ResolvedShellLook {
             colors,
-            focus: if self.high_contrast {
-                colors.text
-            } else {
-                self.accent
-            },
+            focus: self.focus_color(colors),
             titlebar_height: (40.0 * self.text_scale)
                 .max(typography.size * 1.5 + 12.0 * self.text_scale),
             button_size: 33.0 * self.text_scale,
@@ -1264,7 +1330,7 @@ mod frame {
             WindowButton::Close => "Close window",
         }
     }
-    pub(super) fn activate_control(button: WindowButton, window: &mut Window) {
+    pub(super) fn activate_control(button: WindowButton, window: &mut Window, cx: &mut App) {
         // Capabilities may have changed between rendering and activation.
         match button {
             WindowButton::Minimize
@@ -1277,7 +1343,7 @@ mod frame {
             {
                 window.zoom_window()
             }
-            WindowButton::Close => window.remove_window(),
+            WindowButton::Close => window.request_close(cx),
             _ => (),
         }
     }
@@ -1362,9 +1428,7 @@ mod frame {
             } else {
                 format!("Preview: {label}")
             })
-            .when(interactive, |s| {
-                s.focusable().tab_stop(!NATIVE_CAPTION_CLICKS)
-            })
+            .when(interactive, |s| s.focusable().tab_stop(!windows))
             .flex_none()
             .flex()
             .items_center()
@@ -1379,12 +1443,11 @@ mod frame {
             .focus_visible(move |s| s.border_color(rgb(accent)))
             .when(interactive, |s| {
                 // No tooltip over the Windows Snap Layouts flyout (see `shows_tooltip`).
-                s.when(
-                    !(cfg!(target_os = "windows") && id == WindowButton::Maximize.id()),
-                    |s| s.tooltip(move |_, cx| cx.new(|_| ControlTooltip(label)).into()),
-                )
-                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                    if !NATIVE_CAPTION_CLICKS {
+                s.when(!(windows && id == WindowButton::Maximize.id()), |s| {
+                    s.tooltip(move |_, cx| cx.new(|_| ControlTooltip(label)).into())
+                })
+                .on_any_mouse_down(move |_, _, cx| {
+                    if !windows {
                         cx.stop_propagation()
                     }
                 })
@@ -1471,6 +1534,30 @@ mod frame {
 #[cfg(test)]
 mod input_tests {
     use super::*;
+
+    #[::core::prelude::v1::test]
+    fn desktop_text_scale_is_applied_once_across_window_backends() {
+        let desktop = DesktopPreferences {
+            text_scale: Some(1.5),
+            ..Default::default()
+        };
+        // X11 incorporates text scale into Xft.dpi. Wayland reports it separately.
+        for (window_scale, factor, override_scale, physical_height) in [
+            (1.5, 1., None, 60.),
+            (1., 1.5, None, 60.),
+            (1.25, 1.5, None, 75.),
+            (1.5, 1., Some(2.), 120.),
+        ] {
+            let options = ShellOptions {
+                text_scale: override_scale,
+                ..Default::default()
+            };
+            let look = options
+                .resolve_with_text_scale(&desktop, factor)
+                .resolved_look(WindowAppearance::Light, true);
+            assert_eq!(look.titlebar_height * window_scale, physical_height);
+        }
+    }
 
     #[::core::prelude::v1::test]
     fn windows_caption_targets_accept_rectangular_or_round_artwork() {
@@ -1618,6 +1705,26 @@ mod input_tests {
     }
 
     #[::core::prelude::v1::test]
+    fn focus_ring_stays_visible_on_builtin_headers() {
+        for (appearance, active, accent, expected) in [
+            (WindowAppearance::Light, true, 0xebebeb, 0x202020),
+            (WindowAppearance::Light, true, 0x3daee9, 0x202020),
+            (WindowAppearance::Dark, true, 0x3daee9, 0x3daee9),
+            (WindowAppearance::Dark, false, 0x000000, 0xaaaaaa),
+            (WindowAppearance::Light, false, 0x000000, 0x000000),
+        ] {
+            let preferences = ShellOptions {
+                accent: Some(accent),
+                ..Default::default()
+            }
+            .resolved_preferences(&DesktopPreferences::default());
+            let look = preferences.resolved_look(appearance, active);
+            assert_eq!(look.focus, expected, "{appearance:?}, accent {accent:#x}");
+            assert_eq!(preferences.accent, accent);
+        }
+    }
+
+    #[::core::prelude::v1::test]
     fn color_overrides_and_resets_follow_explicit_precedence() {
         let desktop = DesktopPreferences {
             high_contrast: Some(true),
@@ -1690,21 +1797,6 @@ mod input_tests {
             );
         }
     }
-
-    #[::core::prelude::v1::test]
-    fn activation_keys_do_not_consume_modified_shortcuts_or_repeats() {
-        let key = |text: &'static str, held| KeyDownEvent {
-            keystroke: Keystroke::parse(text).unwrap(),
-            is_held: held,
-            prefer_character_input: false,
-        };
-        assert!(activation_key(&key("enter", false)));
-        assert!(activation_key(&key("space", false)));
-        assert!(!activation_key(&key("ctrl-enter", false)));
-        assert!(!activation_key(&key("alt-space", false)));
-        assert!(!activation_key(&key("enter", true)));
-        assert!(!activation_key(&key("a", false)));
-    }
 }
 
 #[cfg(test)]
@@ -1717,6 +1809,51 @@ mod lifecycle_tests {
             div()
         }
     }
+    #[gpui::test]
+    fn fullscreen_hides_client_frame_but_preserves_restore_inset(cx: &mut TestAppContext) {
+        cx.set_platform_info(PlatformInfo {
+            os: OperatingSystem::Linux,
+            target: PlatformTarget::Native,
+        });
+        let handle = cx.update(|app| {
+            app.open_shell_window(
+                WindowOptions::default(),
+                ShellOptions::default(),
+                |_, app| app.new(|_| Content),
+            )
+            .unwrap()
+        });
+        let client = Decorations::Client {
+            tiling: Tiling::default(),
+        };
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        for (decorations, fullscreen, frame_visible, inset) in [
+            (client, false, true, CLIENT_INSET),
+            (client, true, false, CLIENT_INSET),
+            (client, false, true, CLIENT_INSET),
+            // KWin temporarily switches to server decorations in fullscreen.
+            (Decorations::Server, true, false, CLIENT_INSET),
+            (client, false, true, CLIENT_INSET),
+            (Decorations::Server, false, false, px(0.)),
+            // A fullscreen client can start without a previous client draw.
+            (client, true, false, CLIENT_INSET),
+            (client, false, true, CLIENT_INSET),
+        ] {
+            visual.simulate_window_decorations_change(handle.into(), decorations);
+            visual.update(|window, app| {
+                if window.is_fullscreen() != fullscreen {
+                    window.toggle_fullscreen();
+                }
+                window.draw(app).clear(app);
+                assert_eq!(window.client_inset(), Some(inset));
+            });
+            assert_eq!(
+                visual.debug_bounds("shell-titlebar-bounds").is_some(),
+                frame_visible
+            );
+        }
+    }
+
     #[gpui::test]
     fn independent_titles_are_released_on_close(cx: &mut TestAppContext) {
         let (one, two) = cx.update(|cx| {
@@ -1747,16 +1884,20 @@ mod lifecycle_tests {
             assert_eq!(window.shell_title(), "Second")
         })
         .unwrap();
-        cx.update_window(*one, |_, window, _| {
-            assert_eq!(window.shell_title(), "Updated");
-            window.remove_window();
-        })
-        .unwrap();
+        // A caller can retain the root view beyond the native window's lifetime.
+        let retained_root = cx
+            .update_window(*one, |root, window, _| {
+                assert_eq!(window.shell_title(), "Updated");
+                window.remove_window();
+                root
+            })
+            .unwrap();
         cx.run_until_parked();
         SHELL_TITLES.with(|titles| {
             assert!(!titles.borrow().contains_key(&one_id));
             assert!(titles.borrow().contains_key(&two_id));
         });
+        drop(retained_root);
         cx.update_window(*two, |_, window, _| window.remove_window())
             .unwrap();
         cx.run_until_parked();
@@ -1777,6 +1918,170 @@ mod preview_tests {
                 ShellOptions::default(),
                 div().size_full().child("Content"),
             ))
+        }
+    }
+
+    struct ScaledHeader(&'static str);
+
+    impl Render for ScaledHeader {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let mut frame = ClientFramePreview::new(
+                "A long window title that must truncate before the controls",
+                ShellOptions {
+                    text_scale: Some(2.),
+                    ..Default::default()
+                },
+                div(),
+            );
+            frame.button_layout = Some(WindowButtonLayout::parse(self.0).unwrap());
+            frame
+        }
+    }
+
+    #[gpui::test]
+    fn scaled_controls_fit_narrow_headers_and_wide_titles_stay_centered(cx: &mut TestAppContext) {
+        cx.set_platform_info(PlatformInfo {
+            os: OperatingSystem::Linux,
+            target: PlatformTarget::Native,
+        });
+        for layout in [":minimize,maximize,close", "close,minimize,maximize:"] {
+            for width in [320., 800.] {
+                let host =
+                    cx.open_window(size(px(width), px(240.)), move |_, _| ScaledHeader(layout));
+                let mut visual = VisualTestContext::from_window(host.into(), cx);
+                visual.update(|window, app| window.draw(app).clear(app));
+                let header = visual.debug_bounds("shell-titlebar-bounds").unwrap();
+                let drag = visual.debug_bounds("shell-title-drag").unwrap();
+                for id in [
+                    "shell-control-close",
+                    "shell-control-minimize",
+                    "shell-control-maximize",
+                ] {
+                    let button = visual.debug_bounds(id).unwrap();
+                    assert_eq!(button.size.width, px(66.));
+                    assert!(
+                        button.left() >= header.left() && button.right() <= header.right(),
+                        "{layout} {button:?} outside {header:?}"
+                    );
+                    assert!(button.right() <= drag.left() || button.left() >= drag.right());
+                }
+                assert!(drag.size.width >= px(24.), "{drag:?}");
+                if width == 800. {
+                    assert!((header.center().x - drag.center().x).abs() <= px(1.));
+                }
+            }
+        }
+    }
+
+    struct TiledFrameHost(Tiling);
+
+    impl Render for TiledFrameHost {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let mut state = ClientFrameState::for_window(&ShellOptions::default(), window, cx);
+            state.tiling = self.0;
+            state.resizable = true;
+            render_client_frame(state, div().into_any_element(), None, true, window, cx)
+        }
+    }
+
+    #[gpui::test]
+    fn titlebar_blank_margins_handle_presses_but_controls_do_not_drag(cx: &mut TestAppContext) {
+        cx.set_platform_info(PlatformInfo {
+            os: OperatingSystem::Linux,
+            target: PlatformTarget::Native,
+        });
+        let host = cx.open_window(size(px(600.), px(240.)), |_, _| {
+            TiledFrameHost(Tiling::default())
+        });
+        let mut visual = VisualTestContext::from_window(host.into(), cx);
+        visual.update(|window, app| window.draw(app).clear(app));
+        let header = visual.debug_bounds("shell-titlebar-bounds").unwrap();
+        let close = visual.debug_bounds("shell-control-close").unwrap();
+        let y = header.center().y;
+        for x in [header.left() + px(2.), header.right() - px(2.)] {
+            let position = point(x, y);
+            let result = visual.update(|window, app| {
+                window.dispatch_event(
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        position,
+                        button: MouseButton::Left,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                    app,
+                )
+            });
+            assert!(
+                !result.propagate,
+                "unhandled title bar press at {position:?}"
+            );
+            visual.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+        }
+        // A native move or window menu request panics on the test platform.
+        for button in [MouseButton::Right, MouseButton::Middle, MouseButton::Left] {
+            visual.simulate_mouse_down(close.center(), button, Modifiers::default());
+            visual.simulate_mouse_move(header.center(), button, Modifiers::default());
+            visual.simulate_mouse_up(header.center(), button, Modifiers::default());
+        }
+    }
+
+    #[gpui::test]
+    fn titlebar_click_and_small_motion_do_not_start_a_move(cx: &mut TestAppContext) {
+        let host = cx.open_window(size(px(600.), px(240.)), |_, _| {
+            TiledFrameHost(Tiling::default())
+        });
+        let mut visual = VisualTestContext::from_window(host.into(), cx);
+        visual.update(|window, app| window.draw(app).clear(app));
+        let title = visual.debug_bounds("shell-title-drag").unwrap().center();
+        // The test platform panics on a native move request.
+        visual.simulate_mouse_down(title, MouseButton::Left, Modifiers::default());
+        let near = title + point(px(3.), px(1.));
+        visual.simulate_mouse_move(near, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(near, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(
+            title + point(px(20.), px(0.)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+    }
+
+    #[gpui::test]
+    fn resize_edges_reach_tiled_neighbors(cx: &mut TestAppContext) {
+        for (tiling, horizontal, vertical, corner, start, end) in [
+            (
+                Tiling {
+                    top: true,
+                    left: true,
+                    ..Default::default()
+                },
+                "shell-resize-Bottom",
+                "shell-resize-Right",
+                "shell-resize-BottomRight",
+                0.,
+                195.,
+            ),
+            (
+                Tiling {
+                    bottom: true,
+                    right: true,
+                    ..Default::default()
+                },
+                "shell-resize-Top",
+                "shell-resize-Left",
+                "shell-resize-TopLeft",
+                5.,
+                200.,
+            ),
+        ] {
+            let host = cx.open_window(size(px(200.), px(200.)), move |_, _| TiledFrameHost(tiling));
+            let mut visual = VisualTestContext::from_window(host.into(), cx);
+            visual.update(|window, app| window.draw(app).clear(app));
+            let row = visual.debug_bounds(horizontal).unwrap();
+            let column = visual.debug_bounds(vertical).unwrap();
+            assert_eq!((row.left(), row.right()), (px(start), px(end)));
+            assert_eq!((column.top(), column.bottom()), (px(start), px(end)));
+            assert!(visual.debug_bounds(corner).is_some());
+            assert!(visual.debug_bounds("shell-resize-TopRight").is_none());
         }
     }
 
@@ -2185,7 +2490,94 @@ mod presenter_tests {
     }
 
     #[gpui::test]
-    fn presented_close_activates_once_without_starting_a_window_move(cx: &mut TestAppContext) {
+    fn focused_close_ignores_modified_keys_and_accepts_plain_activation(cx: &mut TestAppContext) {
+        cx.set_platform_info(PlatformInfo {
+            os: OperatingSystem::Linux,
+            target: PlatformTarget::Native,
+        });
+        for (presented, activation) in [(false, "enter"), (true, "space")] {
+            let handle = cx.update(|app| {
+                app.open_shell_window(
+                    WindowOptions::default(),
+                    ShellOptions::default(),
+                    |_, app| app.new(|_| Body),
+                )
+                .unwrap()
+            });
+            cx.simulate_window_decorations_change(
+                handle.into(),
+                Decorations::Client {
+                    tiling: Tiling::default(),
+                },
+            );
+            if presented {
+                handle
+                    .update(cx, |shell, _, cx| {
+                        shell.set_control_presenter(Some(recording(&Seen::default())), cx)
+                    })
+                    .unwrap();
+            }
+            let mut visual = VisualTestContext::from_window(handle.into(), cx);
+            visual.update(|window, app| {
+                window.on_window_should_close(app, |_, _| false);
+                window.draw(app).clear(app);
+            });
+            let close = visual.debug_bounds("shell-control-close").unwrap();
+            visual.simulate_click(close.center(), Modifiers::default());
+            assert!(
+                visual.read(|app| app.windows().contains(&handle.into())),
+                "Close bypassed the app's veto"
+            );
+            visual.update(|window, app| {
+                window.draw(app).clear(app);
+                window.on_window_should_close(app, |_, _| true);
+                window.blur(app);
+                window.focus_prev(app);
+                window.draw(app).clear(app);
+                assert!(window.focused(app).is_some());
+            });
+            for shortcut in [
+                "ctrl-enter",
+                "alt-space",
+                "shift-enter",
+                "shift-space",
+                "fn-enter",
+                "a",
+            ] {
+                visual.simulate_keystrokes(shortcut);
+                assert!(
+                    visual.read(|app| app.windows().contains(&handle.into())),
+                    "{shortcut} closed the window"
+                );
+                visual.simulate_event(KeyUpEvent {
+                    keystroke: Keystroke::parse(shortcut).unwrap(),
+                });
+            }
+            for is_held in [false, true] {
+                visual.simulate_event(KeyDownEvent {
+                    keystroke: Keystroke::parse(activation).unwrap(),
+                    is_held,
+                    prefer_character_input: false,
+                });
+                assert!(
+                    visual.read(|app| app.windows().contains(&handle.into())),
+                    "closed before release"
+                );
+            }
+            visual.simulate_event(KeyUpEvent {
+                keystroke: Keystroke::parse(activation).unwrap(),
+            });
+            assert!(
+                handle.update(cx, |_, _, _| ()).is_err(),
+                "{activation} did not close the window"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn windows_presented_close_leaves_pointer_activation_to_native_caption(
+        cx: &mut TestAppContext,
+    ) {
         let seen = Seen::default();
         let handle = open_windows_shell(cx, &seen);
         let mut visual = VisualTestContext::from_window(handle.into(), cx);
@@ -2194,13 +2586,9 @@ mod presenter_tests {
         // The test window panics on start_window_move, so a drag would fail here.
         visual.simulate_click(close.center(), Modifiers::default());
         cx.run_until_parked();
-        // On Windows the press is left to the platform's caption-button handling,
-        // which the test platform doesn't have, so the shell must not close it.
-        assert_eq!(
-            handle.update(cx, |_, _, _| ()).is_err(),
-            !NATIVE_CAPTION_CLICKS,
-            "the shell closes on click everywhere except Windows"
-        );
+        // The simulated Windows platform has no native caption handler.
+        // GPUI must leave the window open on every test host.
+        assert!(handle.update(cx, |_, _, _| ()).is_ok());
     }
 
     #[gpui::test]

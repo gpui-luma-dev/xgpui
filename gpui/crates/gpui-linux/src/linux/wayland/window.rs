@@ -147,6 +147,7 @@ pub struct WaylandWindowState {
     pending_frame_callback: Option<wl_callback::WlCallback>,
     in_progress_configure: Option<InProgressConfigure>,
     resize_throttle: bool,
+    in_progress_decorations: Option<WindowDecorations>,
     in_progress_window_controls: Option<WindowControls>,
     window_controls: WindowControls,
     client_inset: Option<Pixels>,
@@ -658,6 +659,7 @@ impl WaylandWindowState {
             injected_loss: InjectedLoss::from_env(Instant::now()),
             presentation: PresentationState::Unpresented,
             pending_frame_callback: None,
+            in_progress_decorations: None,
             in_progress_window_controls: None,
             window_controls: WindowControls::default(),
             client_inset: None,
@@ -785,7 +787,7 @@ enum FrameLoop {
 pub(crate) struct WaylandWindow(pub WaylandWindowStatePtr);
 pub enum ImeInput {
     InsertText(String),
-    SetMarkedText(String),
+    SetMarkedText(String, Option<std::ops::Range<usize>>),
     UnmarkText,
     DeleteText,
 }
@@ -1204,9 +1206,18 @@ impl WaylandWindowStatePtr {
         if let xdg_surface::Event::Configure { serial } = event {
             {
                 let mut state = self.state.borrow_mut();
-                if let Some(window_controls) = state.in_progress_window_controls.take() {
-                    state.window_controls = window_controls;
-
+                // Decoration and toplevel events belong to the same surface
+                // configure. Apply the negotiated mode before computing insets.
+                let mut changed = false;
+                if let Some(mode) = state.in_progress_decorations.take() {
+                    changed = state.decorations != mode;
+                    state.decorations = mode;
+                }
+                if let Some(controls) = state.in_progress_window_controls.take() {
+                    state.window_controls = controls;
+                    changed = true;
+                }
+                if changed {
                     drop(state);
                     let mut callbacks = self.callbacks.borrow_mut();
                     if let Some(appearance_changed) = callbacks.appearance_changed.as_mut() {
@@ -1218,7 +1229,8 @@ impl WaylandWindowStatePtr {
                 let mut state = self.state.borrow_mut();
 
                 if let Some(mut configure) = state.in_progress_configure.take() {
-                    let got_unmaximized = state.maximized && !configure.maximized;
+                    let restoring = state.maximized
+                        || (state.tiling.is_tiled() && !configure.tiling.is_tiled());
                     let fullscreen_changed = state.fullscreen != configure.fullscreen;
                     let mode_changed = fullscreen_changed || state.maximized != configure.maximized;
                     state.fullscreen = configure.fullscreen;
@@ -1235,17 +1247,13 @@ impl WaylandWindowStatePtr {
                             state.resize_throttle = true;
                         }
                         if !configure.fullscreen && !configure.maximized {
-                            configure.size = if got_unmaximized {
-                                Some(state.window_bounds.size)
-                            } else {
-                                compute_outer_size(state.inset(), configure.size, state.tiling)
-                            };
-                            if let Some(size) = configure.size {
-                                state.window_bounds = Bounds {
-                                    origin: Point::default(),
-                                    size,
-                                };
-                            }
+                            configure.size = windowed_size(
+                                state.inset(),
+                                configure.size,
+                                state.tiling,
+                                restoring,
+                                &mut state.window_bounds,
+                            );
                         }
                     }
                     let resized = configure.size.is_some_and(|size| size != state.bounds.size);
@@ -1274,6 +1282,10 @@ impl WaylandWindowStatePtr {
             }
             let state = self.state.borrow_mut();
             state.surface_state.ack_configure(serial);
+
+            log::debug!(target: "gpui_linux::configure", "{} Wayland #{} · {} × {} · {:?}",
+                state.handle.window_id().as_u64(), serial, state.bounds.size.width.as_f32(),
+                state.bounds.size.height.as_f32(), state.decorations);
 
             let window_geometry = inset_by_tiling(
                 state.bounds.map_origin(|_| px(0.0)),
@@ -1313,23 +1325,12 @@ impl WaylandWindowStatePtr {
 
     pub fn handle_toplevel_decoration_event(&self, event: zxdg_toplevel_decoration_v1::Event) {
         if let zxdg_toplevel_decoration_v1::Event::Configure { mode } = event {
-            match mode {
+            let decorations = match mode {
                 WEnum::Value(zxdg_toplevel_decoration_v1::Mode::ServerSide) => {
-                    self.state.borrow_mut().decorations = WindowDecorations::Server;
-                    let callback = self.callbacks.borrow_mut().appearance_changed.take();
-                    if let Some(mut fun) = callback {
-                        fun();
-                        self.callbacks.borrow_mut().appearance_changed = Some(fun);
-                    }
+                    WindowDecorations::Server
                 }
                 WEnum::Value(zxdg_toplevel_decoration_v1::Mode::ClientSide) => {
-                    self.state.borrow_mut().decorations = WindowDecorations::Client;
-                    // Update background to be transparent
-                    let callback = self.callbacks.borrow_mut().appearance_changed.take();
-                    if let Some(mut fun) = callback {
-                        fun();
-                        self.callbacks.borrow_mut().appearance_changed = Some(fun);
-                    }
+                    WindowDecorations::Client
                 }
                 WEnum::Value(_) => {
                     log::warn!("Unknown decoration mode");
@@ -1339,9 +1340,8 @@ impl WaylandWindowStatePtr {
                     log::warn!("Unknown decoration mode: {}", v);
                     return;
                 }
-            }
-            update_window(self.state.borrow_mut());
-            self.request_redraw();
+            };
+            self.state.borrow_mut().in_progress_decorations = Some(decorations);
         }
     }
 
@@ -1617,8 +1617,8 @@ impl WaylandWindowStatePtr {
                 ImeInput::InsertText(text) => {
                     input_handler.replace_text_in_range(None, &text);
                 }
-                ImeInput::SetMarkedText(text) => {
-                    input_handler.replace_and_mark_text_in_range(None, &text, None);
+                ImeInput::SetMarkedText(text, selection) => {
+                    input_handler.replace_and_mark_text_in_range(None, &text, selection);
                 }
                 ImeInput::UnmarkText => {
                     input_handler.unmark_text();
@@ -1942,9 +1942,7 @@ impl PlatformWindow for WaylandWindow {
         } else if state.maximized {
             WindowBounds::Maximized(state.window_bounds)
         } else {
-            let inset = state.inset();
-            drop(state);
-            WindowBounds::Windowed(self.bounds().inset(inset))
+            WindowBounds::Windowed(inset_by_tiling(state.bounds, state.inset(), state.tiling))
         }
     }
 
@@ -2020,7 +2018,7 @@ impl PlatformWindow for WaylandWindow {
         Some(Rc::new(WaylandDisplay {
             id,
             name: display.name.clone(),
-            bounds: display.bounds.to_pixels(state.scale),
+            bounds: display.logical_bounds(state.scale),
             refresh_interval: display.refresh_interval,
         }))
     }
@@ -2422,24 +2420,14 @@ impl PlatformWindow for WaylandWindow {
     }
 
     fn request_decorations(&self, decorations: WindowDecorations) {
-        let mut state = self.borrow_mut();
-        match state.surface_state.decoration().as_ref() {
-            Some(decoration) => {
-                decoration.set_mode(decorations.to_xdg());
-                state.decorations = decorations;
-                update_window(state);
-            }
-            None => {
-                if matches!(decorations, WindowDecorations::Server) {
-                    log::info!(
-                        "Server-side decorations requested, but the Wayland server does not support them. Falling back to client-side decorations."
-                    );
-                }
-                state.decorations = WindowDecorations::Client;
-                update_window(state);
-            }
+        let state = self.borrow();
+        if let Some(decoration) = state.surface_state.decoration() {
+            // A request can be declined. Keep drawing the current frame until
+            // the compositor configures its replacement.
+            decoration.set_mode(decorations.to_xdg());
+        } else if decorations == WindowDecorations::Server {
+            log::info!("Wayland compositor has no decoration manager; keeping client decorations.");
         }
-        self.0.request_redraw();
     }
 
     fn window_controls(&self) -> WindowControls {
@@ -2790,30 +2778,41 @@ impl ResizeEdgeWaylandExt for ResizeEdge {
     }
 }
 
-/// The configuration event is in terms of the window geometry, which we are constantly
-/// updating to account for the client decorations. But that's not the area we want to render
-/// to, due to our intrusize CSD. So, here we calculate the 'actual' size, by adding back in the insets
-fn compute_outer_size(
+/// Keep the last floating bounds across tile changes. Mutter can leave the
+/// size unspecified when restoring after switching between tiles.
+fn windowed_size(
     inset: Pixels,
-    new_size: Option<Size<Pixels>>,
+    requested: Option<Size<Pixels>>,
     tiling: Tiling,
+    restoring: bool,
+    floating: &mut Bounds<Pixels>,
 ) -> Option<Size<Pixels>> {
-    new_size.map(|mut new_size| {
-        if !tiling.top {
-            new_size.height += inset;
-        }
-        if !tiling.bottom {
-            new_size.height += inset;
-        }
-        if !tiling.left {
-            new_size.width += inset;
-        }
-        if !tiling.right {
-            new_size.width += inset;
-        }
+    let Some(requested) = requested else {
+        return restoring.then_some(floating.size);
+    };
+    let outer = compute_outer_size(inset, requested, tiling);
+    if !tiling.is_tiled() {
+        *floating = Bounds::new(Point::default(), outer);
+    }
+    Some(outer)
+}
 
-        new_size
-    })
+/// A configure supplies inner geometry, excluding exposed client insets.
+fn compute_outer_size(inset: Pixels, mut new_size: Size<Pixels>, tiling: Tiling) -> Size<Pixels> {
+    if !tiling.top {
+        new_size.height += inset;
+    }
+    if !tiling.bottom {
+        new_size.height += inset;
+    }
+    if !tiling.left {
+        new_size.width += inset;
+    }
+    if !tiling.right {
+        new_size.width += inset;
+    }
+
+    new_size
 }
 
 fn inset_by_tiling(mut bounds: Bounds<Pixels>, inset: Pixels, tiling: Tiling) -> Bounds<Pixels> {
@@ -2833,4 +2832,55 @@ fn inset_by_tiling(mut bounds: Bounds<Pixels>, inset: Pixels, tiling: Tiling) ->
     }
 
     bounds
+}
+
+#[cfg(test)]
+mod configure_tests {
+    use super::*;
+
+    #[test]
+    fn unmaximize_respects_tiled_geometry_and_restores_floating_size() {
+        let saved = size(px(1060.), px(820.));
+        let tile = size(px(800.), px(1096.));
+        let left = Tiling {
+            right: false,
+            ..Tiling::tiled()
+        };
+        let right = Tiling {
+            left: false,
+            ..Tiling::tiled()
+        };
+        let mut floating = Bounds::new(Point::default(), saved);
+        assert_eq!(
+            windowed_size(px(5.), None, left, true, &mut floating),
+            Some(saved)
+        );
+        let mut previous = Tiling::tiled();
+        for (tiling, requested, expected, x) in [
+            (left, Some(tile), size(px(805.), px(1096.)), 0.),
+            (right, Some(tile), size(px(805.), px(1096.)), 5.),
+            (Tiling::default(), None, saved, 5.),
+            (Tiling::tiled(), Some(tile), tile, 0.),
+            (Tiling::default(), Some(tile), size(px(810.), px(1106.)), 5.),
+        ] {
+            let outer = windowed_size(
+                px(5.),
+                requested,
+                tiling,
+                previous.is_tiled() && !tiling.is_tiled(),
+                &mut floating,
+            );
+            assert_eq!(outer, Some(expected), "{tiling:?}");
+            let inner = inset_by_tiling(Bounds::new(Point::default(), expected), px(5.), tiling);
+            assert_eq!(inner.origin.x, px(x));
+            assert_eq!(inner.origin.y, if tiling.top { px(0.) } else { px(5.) });
+            assert_eq!(inner.size, requested.unwrap_or(size(px(1050.), px(810.))));
+            previous = tiling;
+        }
+        assert_eq!(floating.size, size(px(810.), px(1106.)));
+        assert_eq!(
+            windowed_size(px(5.), None, Tiling::default(), false, &mut floating),
+            None
+        );
+    }
 }

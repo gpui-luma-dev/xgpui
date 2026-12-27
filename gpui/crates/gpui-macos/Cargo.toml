@@ -26,8 +26,8 @@ screen-capture = ["gpui/screen-capture", "dep:objc2-core-media", "dep:objc2-scre
 
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui = { package = "xgpui", version = "9.0.0" }
-accesskit = { version = "0.24.0", features = ["enumn"] }
-accesskit_macos = { version = "0.26.0" }
+accesskit = { version = "0.25.2", features = ["enumn"] }
+accesskit_macos = { version = "0.27.3" }
 anyhow = { version = "1.0.86" }
 block2 = { version = "0.6" }
 core-foundation = { version = "0.10" }

@@ -19,8 +19,7 @@ fn main() {
             self.frames += 1;
             eprintln!("Linux smoke window frame {}", self.frames);
             if self.frames == 1 {
-                let title = format!("{} (updated)", self.title);
-                window.on_next_frame(move |window, _| window.set_lab_title(&title));
+                window.on_next_frame(|window, cx| window.request_close(cx));
                 // Ask the compositor to activate this window. On Wayland this runs an
                 // xdg_activation token round trip that wayland-protocol-check.sh verifies.
                 window.activate_window();
@@ -43,17 +42,39 @@ fn main() {
                         "window must paint content"
                     );
                     match window.window_decorations() {
-                        Decorations::Client { .. } => {
+                        Decorations::Client { tiling } => {
                             assert!(
                                 window.client_inset().is_some_and(|inset| inset > px(0.)),
                                 "client-decorated window must have the shared resize frame"
                             );
+                            if !tiling.is_tiled()
+                                && let WindowBounds::Windowed(outer) = window.window_bounds()
+                                && let WindowBounds::Windowed(inner) = window.inner_window_bounds()
+                            {
+                                assert!(inner.size.width < outer.size.width);
+                                assert!(inner.size.height < outer.size.height);
+                            }
+                            if cx.compositor_name() == "X11" {
+                                window.request_decorations(WindowDecorations::Server);
+                                assert_eq!(window.window_decorations(), Decorations::Server);
+                                assert_eq!(
+                                    window.inner_window_bounds(),
+                                    window.window_bounds(),
+                                    "server decoration requests must clear client insets immediately"
+                                );
+                            }
                         }
-                        Decorations::Server => assert_eq!(window.client_inset(), Some(px(0.))),
+                        // Wayland retains the client inset for a future client
+                        // configure. It must not shrink a server-decorated window.
+                        Decorations::Server => assert_eq!(
+                            window.inner_window_bounds(),
+                            window.window_bounds(),
+                            "server decorations must not reserve client frame space"
+                        ),
                     }
                     let count = completed.get() + 1;
                     completed.set(count);
-                    window.remove_window();
+                    window.request_close(cx);
                     if count == 2 {
                         cx.quit();
                     }
@@ -118,6 +139,16 @@ fn main() {
                             .expect("set a native cursor before closing the Wayland window");
                     }
                     assert_eq!(window.appearance(), WindowAppearance::Dark);
+                    let veto_next = Cell::new(true);
+                    window.on_window_should_close(cx, move |window, _| {
+                        if veto_next.replace(false) {
+                            // Seeing this title on a later frame proves the callback
+                            // ran and the veto kept this particular window alive.
+                            window.set_lab_title(&format!("{title} (updated)"));
+                            return false;
+                        }
+                        true
+                    });
                     window.set_lab_title(title);
                     let notice = xgpui_ext_lab::negotiate_wide(window);
                     let status = window.color_status();
@@ -146,7 +177,7 @@ fn main() {
     );
     assert_eq!(closed.get(), 2, "both windows must close cleanly");
     println!(
-        "Linux display smoke passed: window creation, rendered frames, title, decoration insets and color negotiation"
+        "Linux display smoke passed: window creation, rendered frames, titles, decoration geometry, close vetoes and color negotiation"
     );
 }
 

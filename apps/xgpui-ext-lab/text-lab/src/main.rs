@@ -476,6 +476,9 @@ fn main() -> Result<()> {
             );
         }
         input::bind_keys(cx);
+        if options.workload == Workload::Composition {
+            xgpui_ext_lab::bind_focus_keys(cx);
+        }
         // Wayland does not expose a primary display; use an available output.
         let display = cx
             .primary_display()

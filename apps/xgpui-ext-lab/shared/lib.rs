@@ -3,6 +3,34 @@ use gpui::{prelude::*, *};
 pub use xgpui_shell::ShellWindow as LabWindow;
 use xgpui_shell::{ShellApp, ShellOptions, ShellWindowTitle};
 
+actions!(shell_lab, [FocusNext, FocusPrevious]);
+
+/// Tab and Shift-Tab move keyboard focus through the whole window, title-bar
+/// controls included.
+pub fn bind_focus_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("tab", FocusNext, None),
+        KeyBinding::new("shift-tab", FocusPrevious, None),
+    ]);
+    cx.on_action(|_: &FocusNext, cx| move_focus(cx, true));
+    cx.on_action(|_: &FocusPrevious, cx| move_focus(cx, false));
+}
+
+fn move_focus(cx: &mut App, forward: bool) {
+    if let Some(handle) = cx.active_window() {
+        // The dispatching window is borrowed until the action returns.
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                if forward {
+                    window.focus_next(cx)
+                } else {
+                    window.focus_prev(cx)
+                }
+            });
+        });
+    }
+}
+
 /// Compatibility adapter for existing lab callers; reusable shell code lives in xgpui-shell.
 pub trait LabWindowTitle {
     fn set_lab_title(&mut self, title: &str);

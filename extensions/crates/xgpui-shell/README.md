@@ -24,6 +24,12 @@ cx.open_shell_window(options, ShellOptions::default(), |window, cx| {
 ```
 The returned handle refers to `ShellWindow`. Its `set_options` method updates that window's overrides. Set the initial title through `WindowOptions.titlebar.title`, or keep it synchronized with `set_shell_title`.
 
+## Handle close requests
+
+Use `window.on_window_should_close(cx, ...)` to check for unsaved changes. Returning `false` keeps the window open for both native close requests and shell controls. If you show an asynchronous prompt, call `window.remove_window()` after confirmation to finish closing without prompting again. App-drawn Close buttons can call `window.request_close(cx)` to run the same check.
+
+In the shell lab, select **Window operations → Block next close**. The next close attempt leaves that window open and records an event. A second attempt closes it.
+
 ## Compose a title bar
 
 Use `ShellApp::open_shell_window_with_titlebar` with a builder returning `(Entity<Titlebar>, Entity<Content>)`. Place title text or empty space inside `ShellDragRegion`; keep interactive buttons and inputs outside that drag region.
@@ -103,9 +109,17 @@ On Windows the controls behave like native caption buttons, with or without a pr
 
 `ShellOptions::default()` follows available desktop values. Explicit optional fields override them per window, including `Some(false)`, a black accent and `Some(TitlebarAction::None)`. Resetting an override restores desktop/default resolution.
 
-The Linux backend reads accent, contrast, reduced motion, logical text scale, font descriptions and supported title-bar actions. Settings portal values take precedence over optional GNOME/KDE native fallbacks. Missing tools or settings leave fields unset. Existing appearance and button-layout APIs remain separate.
+The Linux backend reads accent, contrast, reduced motion, logical text scale, font descriptions and supported title-bar actions. Standard Settings portal values take precedence, including an explicit reduced-motion setting. For fonts and animation preferences, the backend checks the current desktop’s portal keys and native settings before trying the other desktop’s portal keys. Missing tools or settings leave fields unset. Existing appearance and button-layout APIs remain separate.
 
-Desktop font descriptions style the shell title; logical text scale is clamped to 0.5–4 and stays separate from display DPI. Reduced motion is exposed as policy; the static frame has no animations. Application content retains its own styling.
+On GNOME, the client frame follows the window manager’s button layout. An empty layout or `:` hides all window buttons. If the Settings portal disconnects, the backend checks GSettings every five seconds and retains the last known layout when no value is available. With no layout from either source at startup, the frame defaults to minimize, maximize and close on the right, subject to window capabilities.
+
+On KDE Plasma, the Linux backend reads KWin’s left and right button settings with `kreadconfig6` or `kreadconfig5`. If the KWin reader is unavailable, the portal’s GNOME layout is used when present. The frame follows the configured order of minimize, maximize and close, including empty sides. It skips spacers and KWin-specific actions. For double-click and active title-bar middle and right clicks, each supported KWin action (Nothing, Maximize, Minimize or Operations menu) takes precedence over the GNOME portal value. Missing or unsupported actions fall back individually to the portal and then to shell defaults. Per-window overrides take precedence over both sources.
+
+The Linux backend watches the Settings portal’s D-Bus name. When the service disappears, the backend reads native settings and clears optional preferences that have no fallback. When the service returns, the backend subscribes again and reads a fresh snapshot, even if the new service sends no change signal.
+
+The backend also refreshes native settings every 15 seconds while connected and retries after five seconds on failure. These timers cover sessions that restrict D-Bus notifications. Each portal request has a five-second timeout.
+
+Desktop font descriptions style the shell title. Use `ShellOptions::resolved_preferences_for_app(cx)` for live title bars and previews. It uses GPUI’s additional text scale, so X11 windows whose DPI already includes the desktop setting apply it only once. Explicit `text_scale` overrides still set the logical multiplier (0.5–4). Use `resolved_preferences(&desktop)` for standalone snapshots with the raw desktop value. Reduced motion is exposed as policy; the static frame has no animations. Application content retains its own styling.
 
 Core `App::desktop_preferences()` reads the snapshot, and `App::observe_desktop_preferences(...)` subscribes to changes. Keep the returned subscription alive. Other platforms currently return an empty optional snapshot.
 
@@ -115,6 +129,8 @@ Core `App::desktop_preferences()` reads the snapshot, and `App::observe_desktop_
 just labs --profile dev shell
 # Linux: request a client frame
 just labs --profile dev shell --client-decorations
+# Test window dragging and double-click actions on the standard title bar
+just labs --profile dev shell --client-decorations --standard-titlebar
 # Check capabilities on a fixed-size window
 just labs --profile dev shell --client-decorations --fixed-size
 ```
@@ -163,8 +179,11 @@ let themed = ShellOptions {
 
 Resolution starts with the appearance/activation/high-contrast palette. `colors`
 replaces that palette, then `titlebar_background` replaces its header. Explicit
-colors win even in high contrast: the app owns their contrast. The focus color
-uses the separately resolved accent, or the palette text color in high contrast.
+colors win even in high contrast. The app owns contrast for custom palettes and
+header backgrounds. On built-in headers, the keyboard focus ring uses the title
+text color if the accent has less than 3:1 contrast against the header. High
+contrast always uses the title text color. Read `ResolvedShellLook::focus` for
+the displayed ring color and `ResolvedShellPreferences::accent` for the selected accent.
 The palette covers shared frame borders, control foregrounds and hover treatment;
 the header background includes reserved native-control space and trailing padding.
 Application content keeps its own styling.

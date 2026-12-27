@@ -10,6 +10,8 @@ mod platform;
 mod power;
 pub mod system_cursor;
 mod system_notifications;
+#[cfg(all(test, any(feature = "wayland", feature = "x11")))]
+mod test_bus;
 #[cfg(any(feature = "wayland", feature = "x11"))]
 mod text_system;
 #[cfg(feature = "wayland")]

@@ -77,7 +77,6 @@ impl LabTitleBar {
         _cx: &mut Context<Self>,
     ) -> AnyElement {
         let lab = self.lab.clone();
-        let key_lab = lab.clone();
         let a11y_lab = lab.clone();
         div()
             .id(id)
@@ -103,19 +102,6 @@ impl LabTitleBar {
                     lab.dispatch(action, event.position(), window, cx)
                 })
             })
-            .on_key_down(move |event, window, app| {
-                if matches!(event.keystroke.key.as_str(), "enter" | "space")
-                    && !event.is_held
-                    && !event.keystroke.modifiers.control
-                    && !event.keystroke.modifiers.alt
-                    && !event.keystroke.modifiers.platform
-                {
-                    app.stop_propagation();
-                    key_lab.update(app, |lab, cx| {
-                        lab.dispatch(action, Point::default(), window, cx)
-                    });
-                }
-            })
             .on_a11y_action(AccessibleAction::Click, move |_, window, app| {
                 a11y_lab.update(app, |lab, cx| {
                     lab.dispatch(action, Point::default(), window, cx)
@@ -131,7 +117,7 @@ impl Render for LabTitleBar {
         let lab = self.lab.read(cx);
         let options = lab.overrides.shell_options();
         let look = options
-            .resolved_preferences(&cx.desktop_preferences())
+            .resolved_preferences_for_app(cx)
             .resolved_look(window.appearance(), window.is_window_active());
         let windows_metrics = window
             .root::<ShellWindow>()
@@ -167,18 +153,31 @@ impl Render for LabTitleBar {
                 cx,
             ))
             .child(div().w(px(1.)).h(px(20.)).bg(rgb(look.colors.border)))
-            .child(
-                ShellDragRegion::new(
-                    "app-header-drag",
-                    div()
-                        .size_full()
-                        .flex()
-                        .items_center()
-                        .px_2()
-                        .overflow_hidden()
-                        .child(div().truncate().child(window.shell_title())),
-                )
-                .options(options),
+            .when_else(
+                linux_window_operations(cx.platform_info())
+                    && matches!(window.window_decorations(), Decorations::Server),
+                // The compositor already supplies the title and drag surface.
+                |header| header.child(div().flex_1()),
+                |header| {
+                    header.child(
+                        ShellDragRegion::new(
+                            "app-header-drag",
+                            div()
+                                .size_full()
+                                .flex()
+                                .items_center()
+                                .px_2()
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .debug_selector(|| "lab-window-title".into())
+                                        .truncate()
+                                        .child(window.shell_title()),
+                                ),
+                        )
+                        .options(options),
+                    )
+                },
             )
             .when_some(windows_metrics, |header, metrics| {
                 header.child(
