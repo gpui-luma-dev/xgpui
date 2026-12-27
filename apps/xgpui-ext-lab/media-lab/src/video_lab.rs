@@ -669,7 +669,9 @@ pub fn capture(png: &FilePath, wgpu: bool) -> Result<()> {
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         let _ = png;
-        anyhow::bail!("native video capture requires macOS Metal, Windows D3D11 or Linux Vulkan DMA-BUF")
+        anyhow::bail!(
+            "native video capture requires macOS Metal, Windows D3D11 or Linux Vulkan DMA-BUF"
+        )
     }
 }
 

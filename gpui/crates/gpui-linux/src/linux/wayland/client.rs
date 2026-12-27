@@ -1332,11 +1332,7 @@ impl WaylandConnection {
                 };
                 let state = client.borrow();
                 let appearance = state.common.borrow().effective_appearance();
-                let windows = state
-                    .windows
-                    .values()
-                    .map(|window| window.clone())
-                    .collect::<Vec<_>>();
+                let windows = state.windows.values().cloned().collect::<Vec<_>>();
                 drop(state);
                 for mut window in windows {
                     window.set_appearance(appearance);

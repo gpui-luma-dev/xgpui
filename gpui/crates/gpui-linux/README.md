@@ -66,3 +66,25 @@ The accepted capture is `release/1.25.3` at commit
 (`8dd255c3eafb5231056fe4e6f601cedd011f1c93`).
 
 Licensed under Apache-2.0. xgpui is independent of Zed Industries.
+
+## Window behavior and verification
+
+- Wayland finishes preedit on the original text handler before dispatching
+  a click. A replacement text-input proxy isolates late compositor events.
+  X11 retains its XIM reset and unmark path. In `just text composition`, start
+  composing in one field, click the other and verify the first field keeps
+  the composition exactly once and subsequent input goes to the second.
+- An app appearance override affects GPUI chrome across Wayland and X11.
+  Clearing it restores the latest desktop preference. Wayland attention
+  requests omit the input serial and depend on compositor policy.
+- Enable `xgpui-platform/test-support` for synchronous scene readback.
+  `just window-probes shader` checks rendered pixels. A wide SDR capture
+  returns a clipped sRGB preview. It cannot measure the panel gamut.
+  Keep the output awake for animation probes. On KDE, check
+  `kscreen-doctor --dpms show` if readback succeeds but animation stalls.
+  A powered-down output can suspend frame callbacks in an unlocked session.
+- Embedded native views remain deferred. Wayland subsurfaces would need
+  synchronized placement at fractional scales, input and IME routing,
+  clipping, opacity, ordering with GPUI layers, and safe buffer retirement
+  during resize and close. A child surface alone cannot meet the native
+  view contract. X11 embedding also needs an independent implementation.

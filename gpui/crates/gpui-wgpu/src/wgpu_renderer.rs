@@ -3205,8 +3205,16 @@ impl WgpuRenderer {
         core.render_frame(scene, &view, size, associated, wgpu::Color::TRANSPARENT)?;
         let mut pixels = core.read_texture(&target)?;
         if core.encoding != SdrEncoding::Srgb {
+            // Flat UI fills often span a whole scanline. Reuse the previous
+            // conversion to avoid six transfer-function evaluations per pixel.
+            let mut previous = [0; 4];
+            let mut converted = previous;
             for pixel in pixels.pixels_mut() {
-                pixel.0 = preview_pixel(pixel.0, core.encoding, associated);
+                if pixel.0 != previous {
+                    previous = pixel.0;
+                    converted = preview_pixel(previous, core.encoding, associated);
+                }
+                pixel.0 = converted;
             }
         }
         if let Some(error) = self
