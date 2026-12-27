@@ -1246,6 +1246,10 @@ impl Render for Lab {
                     "Inner window bounds",
                     format!("{:?}", window.inner_window_bounds()),
                 ),
+                property(
+                    "Display bounds",
+                    detected(window.display(cx).map(|display| display.bounds())),
+                ),
                 property("Content viewport", format!("{:?}", window.viewport_size())),
                 property(
                     "Device scale",
