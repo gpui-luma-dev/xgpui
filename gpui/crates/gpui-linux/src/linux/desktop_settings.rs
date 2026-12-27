@@ -113,7 +113,7 @@ async fn command(program: &str, args: Vec<&str>) -> Option<String> {
 
 // gsettings prints GVariant strings. Decode only the documented quoted string
 // representation; unsupported escape sequences are unavailable, never guessed.
-fn string(value: &str) -> Option<String> {
+fn quoted_string(value: &str) -> Option<String> {
     let quote = value.chars().next()?;
     if !matches!(quote, '\'' | '"') || !value.ends_with(quote) || value.len() < 2 {
         return None;
@@ -137,7 +137,11 @@ fn string(value: &str) -> Option<String> {
             result.push(c);
         }
     }
-    (!result.trim().is_empty()).then_some(result)
+    Some(result)
+}
+
+fn string(value: &str) -> Option<String> {
+    quoted_string(value).filter(|s| !s.trim().is_empty())
 }
 
 fn gnome(values: &HashMap<String, String>) -> Snapshot {
@@ -165,7 +169,8 @@ fn gnome(values: &HashMap<String, String>) -> Snapshot {
         Some("default" | "prefer-light") => Some(WindowAppearance::Light),
         _ => None,
     };
-    s.button_layout = get("wm.preferences", "button-layout").and_then(string);
+    // An empty layout explicitly removes every button, just like ":".
+    s.button_layout = get("wm.preferences", "button-layout").and_then(quoted_string);
     s.cursor_theme = get("interface", "cursor-theme").and_then(string);
     s.cursor_size = get("interface", "cursor-size")
         .and_then(|s| s.parse::<u32>().ok())
@@ -264,6 +269,22 @@ mod tests {
         assert_eq!(gnome(&HashMap::new()), Snapshot::default());
         for invalid in ["unquoted", "'broken", "'bad\\q'", "''"] {
             assert_eq!(string(invalid), None);
+        }
+    }
+
+    #[test]
+    fn gnome_distinguishes_empty_button_layouts_from_missing_settings() {
+        for (raw, expected) in [
+            ("''", Some("")),
+            ("':'", Some(":")),
+            ("'close:'", Some("close:")),
+            ("'broken", None),
+        ] {
+            let values = HashMap::from([(
+                "org.gnome.desktop.wm.preferences/button-layout".into(),
+                raw.into(),
+            )]);
+            assert_eq!(gnome(&values).button_layout.as_deref(), expected, "{raw}");
         }
     }
 

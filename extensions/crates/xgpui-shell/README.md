@@ -105,6 +105,8 @@ On Windows the controls behave like native caption buttons, with or without a pr
 
 The Linux backend reads accent, contrast, reduced motion, logical text scale, font descriptions and supported title-bar actions. Settings portal values take precedence over optional GNOME/KDE native fallbacks. Missing tools or settings leave fields unset. Existing appearance and button-layout APIs remain separate.
 
+On GNOME, the client frame follows the window manager’s button layout. An empty layout or `:` hides all window buttons. If the Settings portal disconnects, the backend checks GSettings every five seconds and retains the last known layout when no value is available. With no layout from either source at startup, the frame defaults to minimize, maximize and close on the right, subject to window capabilities.
+
 Desktop font descriptions style the shell title; logical text scale is clamped to 0.5–4 and stays separate from display DPI. Reduced motion is exposed as policy; the static frame has no animations. Application content retains its own styling.
 
 Core `App::desktop_preferences()` reads the snapshot, and `App::observe_desktop_preferences(...)` subscribes to changes. Keep the returned subscription alive. Other platforms currently return an empty optional snapshot.
