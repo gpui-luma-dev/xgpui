@@ -239,7 +239,9 @@ impl Render for ShellWindow {
         {
             let mut state = ClientFrameState::for_window(&self.shell, window, cx);
             state.presenter = self.presenter.clone();
-            window.set_client_inset(if state.maximized { px(0.) } else { px(5.) });
+            // The backend masks tiled edges, including all four while maximized.
+            // Keep the inset available for the next configure before we render again.
+            window.set_client_inset(CLIENT_INSET);
             return render_client_frame(
                 state,
                 content.into_any_element(),
@@ -440,6 +442,8 @@ impl RenderOnce for ClientFramePreview {
     }
 }
 
+const CLIENT_INSET: Pixels = px(5.);
+
 fn render_client_frame(
     state: ClientFrameState,
     content: AnyElement,
@@ -454,7 +458,7 @@ fn render_client_frame(
         .preferences
         .resolved_look(state.appearance, state.active)
         .colors;
-    let inset = if maximized { px(0.) } else { px(5.) };
+    let inset = if maximized { px(0.) } else { CLIENT_INSET };
     let title = render_titlebar(&state, titlebar, interactive, false, window, cx);
     // The inset handles resizing; content events must not initiate window moves.
     let mut frame = div()

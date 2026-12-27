@@ -1235,11 +1235,12 @@ impl WaylandWindowStatePtr {
                             state.resize_throttle = true;
                         }
                         if !configure.fullscreen && !configure.maximized {
-                            configure.size = if got_unmaximized {
-                                Some(state.window_bounds.size)
-                            } else {
-                                compute_outer_size(state.inset(), configure.size, state.tiling)
-                            };
+                            configure.size = compute_outer_size(
+                                state.inset(),
+                                configure.size,
+                                state.tiling,
+                                got_unmaximized.then_some(state.window_bounds.size),
+                            );
                             if let Some(size) = configure.size {
                                 state.window_bounds = Bounds {
                                     origin: Point::default(),
@@ -2790,30 +2791,32 @@ impl ResizeEdgeWaylandExt for ResizeEdge {
     }
 }
 
-/// The configuration event is in terms of the window geometry, which we are constantly
-/// updating to account for the client decorations. But that's not the area we want to render
-/// to, due to our intrusize CSD. So, here we calculate the 'actual' size, by adding back in the insets
+/// A configure supplies inner geometry, excluding exposed client insets.
+/// Saved outer bounds are only a fallback for a sizeless unmaximize:
+/// the last saved size may belong to a different tile or floating state.
 fn compute_outer_size(
     inset: Pixels,
     new_size: Option<Size<Pixels>>,
     tiling: Tiling,
+    restore_size: Option<Size<Pixels>>,
 ) -> Option<Size<Pixels>> {
-    new_size.map(|mut new_size| {
-        if !tiling.top {
-            new_size.height += inset;
-        }
-        if !tiling.bottom {
-            new_size.height += inset;
-        }
-        if !tiling.left {
-            new_size.width += inset;
-        }
-        if !tiling.right {
-            new_size.width += inset;
-        }
+    let Some(mut new_size) = new_size else {
+        return restore_size;
+    };
+    if !tiling.top {
+        new_size.height += inset;
+    }
+    if !tiling.bottom {
+        new_size.height += inset;
+    }
+    if !tiling.left {
+        new_size.width += inset;
+    }
+    if !tiling.right {
+        new_size.width += inset;
+    }
 
-        new_size
-    })
+    Some(new_size)
 }
 
 fn inset_by_tiling(mut bounds: Bounds<Pixels>, inset: Pixels, tiling: Tiling) -> Bounds<Pixels> {
@@ -2833,4 +2836,37 @@ fn inset_by_tiling(mut bounds: Bounds<Pixels>, inset: Pixels, tiling: Tiling) ->
     }
 
     bounds
+}
+
+#[cfg(test)]
+mod configure_tests {
+    use super::*;
+
+    #[test]
+    fn unmaximize_respects_tiled_geometry_and_restores_floating_size() {
+        let saved = size(px(1060.), px(820.));
+        let tile = size(px(800.), px(1096.));
+        let left = Tiling {
+            right: false,
+            ..Tiling::tiled()
+        };
+        let right = Tiling {
+            left: false,
+            ..Tiling::tiled()
+        };
+        for (tiling, requested, expected) in [
+            (Tiling::default(), Some(tile), size(px(810.), px(1106.))),
+            (Tiling::default(), None, saved),
+            (left, None, saved),
+            (left, Some(tile), size(px(805.), px(1096.))),
+            (right, Some(tile), size(px(805.), px(1096.))),
+            (Tiling::tiled(), Some(tile), tile),
+        ] {
+            assert_eq!(
+                compute_outer_size(px(5.), requested, tiling, Some(saved)),
+                Some(expected),
+                "{tiling:?}"
+            );
+        }
+    }
 }
