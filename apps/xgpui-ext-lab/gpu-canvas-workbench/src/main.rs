@@ -174,7 +174,7 @@ mod workbench {
                 if !stats.sizes_seen.contains(&size) {
                     stats.sizes_seen.push(size);
                 }
-                stats.wide = window.color_status().is_presenting_p3();
+                stats.wide = window.color_status().is_presenting_wide_gamut_sdr();
             }
             let busy = self
                 .workbench
@@ -596,7 +596,7 @@ mod workbench {
                             } else {
                                 Corners::all(px(RADIUS - 1.))
                             };
-                            if compare && window.color_status().is_presenting_p3() {
+                            if compare && window.color_status().is_presenting_wide_gamut_sdr() {
                                 // Same frame twice: wide gamut on the left,
                                 // sRGB preview on the right. On a wide display
                                 // out-of-sRGB colours (the P3 patches) differ
@@ -1079,7 +1079,7 @@ mod workbench {
 
     impl Render for Workbench {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            self.wide = window.color_status().is_presenting_p3();
+            self.wide = window.color_status().is_presenting_wide_gamut_sdr();
             let now = Instant::now();
             if let Some(last) = self.last_frame.replace(now) {
                 self.frame_times
@@ -1255,7 +1255,7 @@ mod workbench {
                     } else {
                         xgpui_ext_lab::negotiate_wide(window)
                     };
-                    let wide = window.color_status().is_presenting_p3();
+                    let wide = window.color_status().is_presenting_wide_gamut_sdr();
                     let engine =
                         EngineDriver::new(options.slots, !options.ui_thread_engine, Instant::now())
                             .expect("workbench engine");

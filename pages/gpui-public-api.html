@@ -396,9 +396,9 @@ impl From&lt;CustomDraw&gt; for Primitive { /* Custom(draw) */ }
 </code></pre>
 <h2 id="added-backend-crate-public-apis">ADDED backend-crate public APIs</h2>
 <h3>Automatic P3 output (proposed)</h3>
-<p><code>WindowColorStatus::can_present_p3()</code> combines backend support,
+<p><code>WindowColorStatus::can_present_wide_gamut_sdr()</code> combines backend support,
 display evidence and fallback policy. Unknown primaries allow P3.
-<code>is_presenting_p3()</code> also requires effective wide SDR for this frame.
+<code>is_presenting_wide_gamut_sdr()</code> also requires effective wide SDR for this frame.
 <code>Window::ensure_color_mode(mode)</code> reuses an active or pending
 request for the same mode. Existing <code>Window::set_color_mode</code>
 callers can still force negotiation. These additive queries

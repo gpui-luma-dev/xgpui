@@ -512,7 +512,7 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
 
     impl Render for Lab {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            self.wide = window.color_status().is_presenting_p3();
+            self.wide = window.color_status().is_presenting_wide_gamut_sdr();
             let now = Instant::now();
             if let Some(last) = self.last_frame.replace(now) {
                 self.frame_times
@@ -875,7 +875,7 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
                         } else {
                             xgpui_ext_lab::negotiate_wide(window)
                         };
-                        let wide = window.color_status().is_presenting_p3();
+                        let wide = window.color_status().is_presenting_wide_gamut_sdr();
                         let format = if options.p3
                             || (!options.sdr && window.color_status().supports_wide_gamut_sdr())
                         {

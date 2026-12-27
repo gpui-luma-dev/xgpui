@@ -123,7 +123,7 @@ impl WindowColorStatus {
     /// explicit fallback calls for an sRGB preview. This is not calibration.
     /// Request wide SDR even if the initial profile is unavailable, since
     /// some platforms only report primaries after negotiation.
-    pub fn can_present_p3(&self) -> bool {
+    pub fn can_present_wide_gamut_sdr(&self) -> bool {
         self.supports_wide_gamut_sdr
             && self.display_wide_gamut != Some(false)
             && self.fallback.is_none()
@@ -132,8 +132,8 @@ impl WindowColorStatus {
     /// Whether to use P3 content for this frame instead of an sRGB preview.
     /// A queued request leaves the currently effective mode in force.
     /// Use `effective` directly for low-level surface format validation.
-    pub fn is_presenting_p3(&self) -> bool {
-        self.effective == WindowColorMode::WideGamutSdr && self.can_present_p3()
+    pub fn is_presenting_wide_gamut_sdr(&self) -> bool {
+        self.effective == WindowColorMode::WideGamutSdr && self.can_present_wide_gamut_sdr()
     }
 
     /// OS display-profile evidence; `None` means unknown, not unsupported.
@@ -172,13 +172,13 @@ mod tests {
             (Sdr, true, None, Some(SdrDisplay), false, false),
         ] {
             let status = WindowColorStatus::new(Wide, mode, support, display, fallback);
-            assert_eq!(status.can_present_p3(), capable, "{status:?}");
-            assert_eq!(status.is_presenting_p3(), active, "{status:?}");
+            assert_eq!(status.can_present_wide_gamut_sdr(), capable, "{status:?}");
+            assert_eq!(status.is_presenting_wide_gamut_sdr(), active, "{status:?}");
         }
         for (requested, current, active) in [(Wide, Sdr, false), (Sdr, Wide, true)] {
             let status =
                 WindowColorStatus::new(requested, current, true, None, None).with_pending(true);
-            assert_eq!(status.is_presenting_p3(), active);
+            assert_eq!(status.is_presenting_wide_gamut_sdr(), active);
         }
     }
 

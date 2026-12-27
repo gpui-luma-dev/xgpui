@@ -126,7 +126,7 @@ impl Photo {
     pub(super) fn check(&mut self, window: &mut Window) {
         let result = (|| -> anyhow::Result<String> {
             anyhow::ensure!(
-                window.color_status().is_presenting_p3(),
+                window.color_status().is_presenting_wide_gamut_sdr(),
                 "Select Window output: Extended for the FP16 readback"
             );
             anyhow::ensure!(

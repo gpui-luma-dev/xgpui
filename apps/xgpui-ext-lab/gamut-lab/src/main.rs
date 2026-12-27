@@ -156,7 +156,7 @@ impl Lab {
 }
 impl Render for Lab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.wide = window.color_status().is_presenting_p3();
+        self.wide = window.color_status().is_presenting_wide_gamut_sdr();
         let mode = if cfg!(target_os = "linux") && self.wide {
             if self.gradient {
                 "Instanced OkLab gradients · Wayland P3 SDR"
@@ -240,11 +240,11 @@ impl Render for Lab {
             .py_2()
             .rounded_md()
             .bg(rgb(0x374151))
-            .when(status.can_present_p3(), |s| {
+            .when(status.can_present_wide_gamut_sdr(), |s| {
                 s.hover(|s| s.bg(rgb(0x4b5563)))
             })
             .on_click(cx.listener(|this, _, window, cx| {
-                if !window.color_status().can_present_p3() {
+                if !window.color_status().can_present_wide_gamut_sdr() {
                     return;
                 }
                 this.notice = if this.wide {
@@ -252,12 +252,12 @@ impl Render for Lab {
                 } else {
                     xgpui_ext_lab::negotiate_wide(window)
                 };
-                this.wide = window.color_status().is_presenting_p3();
+                this.wide = window.color_status().is_presenting_wide_gamut_sdr();
                 cx.notify();
             }))
             .child(if self.wide {
                 "Switch to sRGB"
-            } else if !status.can_present_p3() {
+            } else if !status.can_present_wide_gamut_sdr() {
                 "Current setup: standard SDR"
             } else {
                 "Switch to P3"
@@ -377,7 +377,7 @@ fn main() -> Result<()> {
                     } else {
                         xgpui_ext_lab::negotiate_wide(window)
                     };
-                    let mut wide = window.color_status().is_presenting_p3();
+                    let mut wide = window.color_status().is_presenting_wide_gamut_sdr();
                     let painter = if window.color_status().supports_wide_gamut_sdr() && options.instanced {
                         match WidePainter::new() {
                             Ok(painter) => Some(painter),

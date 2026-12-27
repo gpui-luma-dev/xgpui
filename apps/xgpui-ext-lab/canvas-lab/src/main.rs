@@ -361,8 +361,8 @@ impl Render for Lab {
                         this.focus.focus(window, cx);
                         cx.notify();
                     })))
-                .child(if self.fractal.enabled { if window.color_status().is_presenting_p3() { "Mandelbrot · native P3 output • Drag: pan • Scroll: zoom • F: cards • R: reset" } else { "Mandelbrot · P3 source, sRGB preview • Drag: pan • Scroll: zoom • F: cards • R: reset" } } else { "Shift-drag: select • Drag cards: move/snap • Option: free move • Esc: cancel" })
-                .child(if self.fractal.enabled { if window.color_status().is_presenting_p3() { "Display P3 wide SDR • M: preview (adds capture cost)" } else { "Standard SDR output — native P3 is not active • M: preview (adds capture cost)" } } else { "Scroll / Pinch: zoom • Background / Space-drag: pan • G: grid • R: reset • O: fit scene • B: 10k/100k • M: panel • T: map/view • F: Mandelbrot" })
+                .child(if self.fractal.enabled { if window.color_status().is_presenting_wide_gamut_sdr() { "Mandelbrot · native P3 output • Drag: pan • Scroll: zoom • F: cards • R: reset" } else { "Mandelbrot · P3 source, sRGB preview • Drag: pan • Scroll: zoom • F: cards • R: reset" } } else { "Shift-drag: select • Drag cards: move/snap • Option: free move • Esc: cancel" })
+                .child(if self.fractal.enabled { if window.color_status().is_presenting_wide_gamut_sdr() { "Display P3 wide SDR • M: preview (adds capture cost)" } else { "Standard SDR output — native P3 is not active • M: preview (adds capture cost)" } } else { "Scroll / Pinch: zoom • Background / Space-drag: pan • G: grid • R: reset • O: fit scene • B: 10k/100k • M: panel • T: map/view • F: Mandelbrot" })
                 .child(if self.fractal.enabled { format!("{:.1}% • {}", self.camera.zoom() * 100., self.fractal.status()) } else { format!("{:.1}% • {count}/{} visible • {full_count} elements • {proxy_count} proxies ({point_count} points) • {} selected", zoom * 100., self.scene.len(), self.selected.len()) }))
             .child(div().id("viewport").relative().flex_1().w_full().overflow_hidden()
                 .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {

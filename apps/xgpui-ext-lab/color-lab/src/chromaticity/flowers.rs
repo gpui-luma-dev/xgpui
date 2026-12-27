@@ -678,7 +678,7 @@ impl Flowers {
                 "available on macOS and Windows only; this host cannot read back the extended frame"
             );
             anyhow::ensure!(
-                window.color_status().is_presenting_p3() && !self.preview,
+                window.color_status().is_presenting_wide_gamut_sdr() && !self.preview,
                 "Select Window output: Extended and ProPhoto image: extended for the FP16 readback"
             );
             anyhow::ensure!(self.view == View::Wipe, "Use the wipe view");
@@ -758,13 +758,13 @@ pub(super) struct Presentation {
     pub(super) warning: Option<&'static str>,
 }
 pub(super) fn presentation(status: WindowColorStatus, preview: bool) -> Presentation {
-    let extended = status.is_presenting_p3() && !preview;
+    let extended = status.is_presenting_wide_gamut_sdr() && !preview;
     let evidence = match status.display_wide_gamut() {
         Some(true) => DisplayEvidence::Wide,
         Some(false) => DisplayEvidence::Standard,
         None => DisplayEvidence::Unknown,
     };
-    let composition = if !status.is_presenting_p3() {
+    let composition = if !status.is_presenting_wide_gamut_sdr() {
         "sRGB preview: stored colors are mapped to sRGB before display"
     } else if preview {
         "explicit sRGB preview: stored colors are mapped to sRGB before display"
@@ -780,7 +780,7 @@ pub(super) fn presentation(status: WindowColorStatus, preview: bool) -> Presenta
             "the OS reports wide-gamut primaries for this display (OS metadata, not a measurement)"
         }
         DisplayEvidence::Standard => "the OS reports a standard-gamut (sRGB-class) display",
-        DisplayEvidence::Unknown if status.is_presenting_p3() => {
+        DisplayEvidence::Unknown if status.is_presenting_wide_gamut_sdr() => {
             "display gamut unknown; P3 composition is active"
         }
         DisplayEvidence::Unknown => {
@@ -839,7 +839,7 @@ impl Lab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let wide = window.color_status().is_presenting_p3();
+        let wide = window.color_status().is_presenting_wide_gamut_sdr();
         if let Some(flowers) = &mut self.flowers {
             flowers.poll(window);
         }

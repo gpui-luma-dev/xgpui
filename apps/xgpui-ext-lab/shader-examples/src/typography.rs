@@ -329,7 +329,7 @@ impl Render for TypographyDemo {
                         window.color_status().display_wide_gamut(), window.scale_factor())))
                     .child(div().text_size(px(13.)).child(self.presentation_error.clone().unwrap_or_else(|| {
                         if window.color_status().requested() == WindowColorMode::WideGamutSdr
-                            && !window.color_status().is_pending() && !window.color_status().is_presenting_p3() {
+                            && !window.color_status().is_pending() && !window.color_status().is_presenting_wide_gamut_sdr() {
                             "Wide gamut is not effective: this run does not validate issue #53.".into()
                         } else {
                             "Issue #53: verify effects with Effective: WideGamutSdr on native macOS/Metal.".into()

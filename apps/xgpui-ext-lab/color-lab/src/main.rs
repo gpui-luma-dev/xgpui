@@ -22,7 +22,7 @@ struct ColorLab {
 impl Render for ColorLab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let status = window.color_status();
-        let wide = status.is_presenting_p3() && self.painter.is_some();
+        let wide = status.is_presenting_wide_gamut_sdr() && self.painter.is_some();
         let srgb = color_samples::rows(self.preset, self.policy, self.translucent).unwrap();
         let p3 = color_samples::rows_in_space(
             self.preset,

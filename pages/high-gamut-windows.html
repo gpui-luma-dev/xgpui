@@ -34,7 +34,7 @@ tag P3 buffers directly. Both paths convert ordinary sRGB colors before
 blending into an encoded 8-bit target. The linear Float16 composition
 details below apply to Metal and D3D11. X11 keeps default presentation.</p>
 <p>Use <code>window.ensure_color_mode(WindowColorMode::WideGamutSdr)</code>
-to request wide SDR. Check <code>window.color_status().is_presenting_p3()</code>
+to request wide SDR. Check <code>window.color_status().is_presenting_wide_gamut_sdr()</code>
 each frame to choose P3 content or an sRGB preview. An unknown profile permits
 P3. When a profile changes, the window keeps the previous result until the
 new description arrives, then redraws if the gamut classification changes.
