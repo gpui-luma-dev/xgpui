@@ -178,7 +178,9 @@ fn gnome(values: &HashMap<String, String>) -> Snapshot {
         _ => None,
     };
     // An empty layout explicitly removes every button, just like ":".
-    s.button_layout = get("wm.preferences", "button-layout").and_then(quoted_string);
+    s.button_layout = get("wm.preferences", "button-layout")
+        .and_then(quoted_string)
+        .filter(|layout| gpui::WindowButtonLayout::parse(layout).is_ok());
     s.cursor_theme = get("interface", "cursor-theme").and_then(string);
     s.cursor_size = get("interface", "cursor-size")
         .and_then(|s| s.parse::<u32>().ok())
@@ -309,6 +311,7 @@ mod tests {
             ("':'", Some(":")),
             ("'close:'", Some("close:")),
             ("'broken", None),
+            ("'invalid'", None),
         ] {
             let values = HashMap::from([(
                 "org.gnome.desktop.wm.preferences/button-layout".into(),

@@ -2494,6 +2494,9 @@ struct Preedit {
 
 impl Preedit {
     fn set_pending(&mut self, text: Option<String>, begin: i32, end: i32) {
+        // An empty preedit clears just the marked text via DeleteText.
+        // SetMarkedText would replace the editor's ordinary selection too.
+        let text = text.filter(|text| !text.is_empty());
         // Wayland counts bytes in the preedit string. GPUI expects a
         // relative UTF-16 range. Hidden or invalid cursors have no range.
         self.selection = text.as_deref().and_then(|text| {
@@ -2583,7 +2586,7 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WaylandClientStatePtr {
                 };
 
                 if let Some(text) = state.preedit.pending.take() {
-                    state.preedit.marked = !text.is_empty();
+                    state.preedit.marked = true;
                     let selection = state.preedit.selection.take();
                     drop(state);
                     window.handle_ime(ImeInput::SetMarkedText(text, selection));
@@ -3462,6 +3465,14 @@ mod tests {
     #[test]
     fn preedit_selection_converts_wayland_bytes_to_utf16() {
         let mut ime = Preedit::default();
+        // An empty preedit cancels only a marked range. Replacing text
+        // with an empty string would also erase an ordinary selection.
+        for text in [None, Some(String::new())] {
+            ime.set_pending(Some("かな".into()), 3, 3);
+            ime.set_pending(text, 0, 0);
+            assert!(ime.pending.is_none());
+            assert!(ime.selection.is_none());
+        }
         for (start, end, expected) in [
             (3, 3, Some(1..1)),
             (3, 7, Some(1..3)),

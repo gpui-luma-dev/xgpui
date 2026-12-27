@@ -191,3 +191,21 @@ Verified in isolated nested GNOME and KDE sessions on Fedora 45.
   and clipboard contents on both desktops.
 - Forced the X11 backend under XWayland at 1.25×. Verified GNOME Shell
   and KWin names, fractional bounds and ConfigureNotify events.
+
+## Regression audit
+
+Ran the `linux_windows` executable on nested GNOME Shell 51.2 and KWin
+6.8.4, with both Wayland and XWayland on each desktop. All four runs
+passed the two-window checks for painting, titles, decoration geometry,
+close vetoes and color negotiation.
+
+- On XWayland at 1.25×, requested fullscreen through `_NET_WM_STATE` with
+  the standard client title bar. Before the fix, `_GTK_FRAME_EXTENTS`
+  stayed at six device pixels per side. Both window managers now report
+  zero on every edge in fullscreen and six again after exit.
+- With the Settings interface absent on KDE, the lab continued retrying
+  without repeated property-cache warnings. GNOME reported a connected
+  portal. A private D-Bus test covers loss of the portal name, reacquisition
+  and a live contrast change after reconnection.
+- Headless regressions cover empty Wayland preedit updates and invalid
+  button layouts. These cases were simulated separately from live input.

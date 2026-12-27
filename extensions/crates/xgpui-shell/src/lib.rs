@@ -276,18 +276,17 @@ impl Render for ShellWindow {
                 cx,
             );
         }
-        // Wayland masks client insets in server mode and fullscreen. Keep
-        // the value ready for the first client configure, before the next draw.
-        if self.show_chrome && cx.compositor_name() == "Wayland" {
-            window.set_client_inset(CLIENT_INSET);
-        } else if !window.is_fullscreen()
-            || !matches!(
-                cx.platform_info().os,
-                OperatingSystem::Linux | OperatingSystem::FreeBsd
-            )
-        {
-            window.set_client_inset(px(0.));
-        }
+        // Wayland needs the inset before the next client configure. X11
+        // needs a call on fullscreen entry to clear its native frame extents.
+        // Both backends mask the inset while fullscreen.
+        let keep_inset = self.show_chrome
+            && (cx.compositor_name() == "Wayland"
+                || (window.is_fullscreen()
+                    && matches!(
+                        cx.platform_info().os,
+                        OperatingSystem::Linux | OperatingSystem::FreeBsd
+                    )));
+        window.set_client_inset(if keep_inset { CLIENT_INSET } else { px(0.) });
         if self.show_chrome
             && let Some(titlebar) = self.titlebar.clone()
         {
@@ -1843,6 +1842,9 @@ mod lifecycle_tests {
             (Decorations::Server, true, false, CLIENT_INSET),
             (client, false, true, CLIENT_INSET),
             (Decorations::Server, false, false, px(0.)),
+            // A fullscreen client can start without a previous client draw.
+            (client, true, false, CLIENT_INSET),
+            (client, false, true, CLIENT_INSET),
         ] {
             visual.simulate_window_decorations_change(handle.into(), decorations);
             visual.update(|window, app| {

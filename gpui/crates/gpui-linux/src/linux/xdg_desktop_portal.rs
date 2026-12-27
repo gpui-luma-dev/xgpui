@@ -2,7 +2,7 @@
 //!
 //! This module uses the [ashpd] crate
 
-use ashpd::desktop::settings::{Namespace, Settings};
+use ashpd::desktop::settings::{Namespace, Setting};
 use ashpd::zbus;
 use calloop::channel::{Channel, Sender};
 use calloop::{EventSource, Poll, PostAction, Readiness, Token, TokenFactory};
@@ -150,9 +150,17 @@ async fn listen_session(
     session: Desktop,
     connection: &zbus::Connection,
 ) -> anyhow::Result<()> {
-    let settings = bounded(Settings::with_connection(connection.clone())).await??;
+    // Both operations exist since Settings v1. Avoid the version lookup
+    // and property cache, which warn on every retry if Settings is absent.
+    let settings = zbus::proxy::Builder::<zbus::Proxy<'_>>::new(connection)
+        .destination(PORTAL)?
+        .path("/org/freedesktop/portal/desktop")?
+        .interface("org.freedesktop.portal.Settings")?
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await?;
     // Subscribe before reading so an intervening preference change is not lost.
-    let changes = bounded(settings.receive_setting_changed()).await??;
+    let changes = bounded(settings.receive_signal("SettingChanged")).await??;
     pin_mut!(changes);
     let mut fallback = desktop_settings::read(session).await;
     let mut refreshed = Instant::now();
@@ -161,7 +169,7 @@ async fn listen_session(
             fallback = desktop_settings::read(session).await;
             refreshed = Instant::now();
         }
-        let values = bounded(settings.read_all(&NAMESPACES)).await??;
+        let values = bounded(settings.call("ReadAll", &NAMESPACES.as_slice())).await??;
         let snapshot = Snapshot::from_settings(&values, &fallback, session);
         snapshot.emit_changes(previous.as_ref(), sender)?;
         *previous = Some(snapshot);
@@ -171,8 +179,10 @@ async fn listen_session(
         pin_mut!(refresh);
         loop {
             match select(changes.next(), &mut refresh).await {
-                Either::Left((Some(setting), _)) => {
-                    if NAMESPACES.contains(&setting.namespace()) {
+                Either::Left((Some(message), _)) => {
+                    if let Ok(setting) = message.body().deserialize::<Setting>()
+                        && NAMESPACES.contains(&setting.namespace())
+                    {
                         break;
                     }
                 }
@@ -256,7 +266,8 @@ impl Snapshot {
             cursor_size: value::<i32>(values, interface, "cursor-size")
                 .filter(|size| (1..=512).contains(size))
                 .map(|size| size as u32),
-            button_layout: value(values, wm, "button-layout"),
+            button_layout: value::<String>(values, wm, "button-layout")
+                .filter(|layout| gpui::WindowButtonLayout::parse(layout).is_ok()),
         };
         log::debug!(target: "gpui_linux::settings", "Connected\n{}",
             portal.sources(native, session, other_font.is_some(), other_motion.is_some()));
@@ -509,19 +520,25 @@ mod tests {
         value.into().try_into().unwrap()
     }
 
-    struct MockSettings;
+    #[derive(Default)]
+    struct MockSettings {
+        version_reads: std::sync::atomic::AtomicUsize,
+        contrast: u32,
+    }
 
     #[ashpd::zbus::interface(name = "org.freedesktop.portal.Settings", crate = "ashpd::zbus")]
     impl MockSettings {
         #[zbus(property)]
         fn version(&self) -> u32 {
+            self.version_reads
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             2
         }
 
         fn read_all(&self, _namespaces: Vec<String>) -> HashMap<String, Namespace> {
             HashMap::from([(
                 NAMESPACES[0].into(),
-                HashMap::from([("contrast".into(), owned(1u32))]),
+                HashMap::from([("contrast".into(), owned(self.contrast))]),
             )])
         }
     }
@@ -534,8 +551,15 @@ mod tests {
     fn portal_loss_and_return_interrupt_the_refresh_and_retry_timers() -> anyhow::Result<()> {
         smol::block_on(async {
             let (_bus, address) = super::super::test_bus::TestBus::start()?;
+            let path = "/org/freedesktop/portal/desktop";
             let server = zbus::connection::Builder::address(address.as_str())?
-                .serve_at("/org/freedesktop/portal/desktop", MockSettings)?
+                .serve_at(
+                    path,
+                    MockSettings {
+                        contrast: 1,
+                        ..Default::default()
+                    },
+                )?
                 .name(PORTAL)?
                 .build()
                 .await?;
@@ -546,12 +570,31 @@ mod tests {
             let _listener = smol::spawn(async move {
                 listen_on_bus(&sender, Desktop::Other, &mut None, client).await
             });
-            for (step, expected) in [Some(true), None, Some(true)].into_iter().enumerate() {
+            let settings = server
+                .object_server()
+                .interface::<_, MockSettings>(path)
+                .await?;
+            for (step, expected) in [Some(true), None, Some(true), Some(false)]
+                .into_iter()
+                .enumerate()
+            {
                 if step == 1 {
                     server.release_name(PORTAL).await?;
                 }
                 if step == 2 {
                     server.request_name(PORTAL).await?;
+                }
+                if step == 3 {
+                    settings.get_mut().await.contrast = 0;
+                    server
+                        .emit_signal(
+                            None::<&str>,
+                            path,
+                            "org.freedesktop.portal.Settings",
+                            "SettingChanged",
+                            &(NAMESPACES[0], "contrast", Value::from(0u32)),
+                        )
+                        .await?;
                 }
                 let start = Instant::now();
                 loop {
@@ -566,6 +609,15 @@ mod tests {
                     smol::Timer::after(Duration::from_millis(10)).await;
                 }
             }
+            assert_eq!(
+                settings
+                    .get()
+                    .await
+                    .version_reads
+                    .load(std::sync::atomic::Ordering::Relaxed),
+                0,
+                "ReadAll and SettingChanged require no property lookups"
+            );
             Ok(())
         })
     }
@@ -836,6 +888,23 @@ mod tests {
             assert_eq!(s.preferences.text_scale, None);
             assert_eq!(s.preferences.font, None);
             assert_eq!(s.cursor_size, None);
+        }
+        let native = Snapshot {
+            button_layout: Some("close:".into()),
+            ..Default::default()
+        };
+        for (layout, expected) in [
+            ("invalid", "close:"),
+            ("", ""),
+            (":", ":"),
+            ("appmenu:close", "appmenu:close"),
+        ] {
+            let values = HashMap::from([(
+                NAMESPACES[2].into(),
+                HashMap::from([("button-layout".into(), owned(layout))]),
+            )]);
+            let s = Snapshot::from_settings(&values, &native, Desktop::Gnome);
+            assert_eq!(s.button_layout.as_deref(), Some(expected));
         }
         assert_eq!(action(Some("unsupported".into())), None);
     }

@@ -152,6 +152,9 @@ impl Lab {
             })
             .unwrap_or_else(|| "Output pending".into());
         let viewport = window.viewport_size();
+        // X11 reports current geometry even in maximized and fullscreen modes.
+        let restore_bounds =
+            backend == "Wayland" && (window.is_fullscreen() || window.is_maximized());
         let mode = match window.window_decorations() {
             Decorations::Server => "Server",
             Decorations::Client { .. } => "Client",
@@ -240,14 +243,14 @@ impl Lab {
                     ),
                     format!(
                         "{} · {}",
-                        if window.is_fullscreen() || window.is_maximized() {
+                        if restore_bounds {
                             "Restore bounds"
                         } else {
                             "Outer bounds"
                         },
                         geometry(window.window_bounds().get_bounds())
                     ),
-                    if window.is_maximized() || window.is_fullscreen() {
+                    if restore_bounds {
                         "Live size shown under Output and scaling".into()
                     } else {
                         format!(
