@@ -734,11 +734,11 @@ fn with_control_behavior(
                 .on_click(move |event, window, cx| {
                     if !NATIVE_CAPTION_CLICKS || matches!(event, ClickEvent::Keyboard(_)) {
                         cx.stop_propagation();
-                        activate_control(button, window);
+                        activate_control(button, window, cx);
                     }
                 })
-                .on_a11y_action(AccessibleAction::Click, move |_, window, _| {
-                    activate_control(button, window)
+                .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+                    activate_control(button, window, cx)
                 })
         })
 }
@@ -1266,7 +1266,7 @@ mod frame {
             WindowButton::Close => "Close window",
         }
     }
-    pub(super) fn activate_control(button: WindowButton, window: &mut Window) {
+    pub(super) fn activate_control(button: WindowButton, window: &mut Window, cx: &mut App) {
         // Capabilities may have changed between rendering and activation.
         match button {
             WindowButton::Minimize
@@ -1279,7 +1279,7 @@ mod frame {
             {
                 window.zoom_window()
             }
-            WindowButton::Close => window.remove_window(),
+            WindowButton::Close => window.request_close(cx),
             _ => (),
         }
     }
@@ -2305,7 +2305,19 @@ mod presenter_tests {
             }
             let mut visual = VisualTestContext::from_window(handle.into(), cx);
             visual.update(|window, app| {
+                window.on_window_should_close(app, |_, _| false);
                 window.draw(app).clear(app);
+            });
+            let close = visual.debug_bounds("shell-control-close").unwrap();
+            visual.simulate_click(close.center(), Modifiers::default());
+            assert!(
+                visual.read(|app| app.windows().contains(&handle.into())),
+                "Close bypassed the app's veto"
+            );
+            visual.update(|window, app| {
+                window.draw(app).clear(app);
+                window.on_window_should_close(app, |_, _| true);
+                window.blur(app);
                 window.focus_prev(app);
                 window.draw(app).clear(app);
                 assert!(window.focused(app).is_some());

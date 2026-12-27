@@ -24,6 +24,12 @@ cx.open_shell_window(options, ShellOptions::default(), |window, cx| {
 ```
 The returned handle refers to `ShellWindow`. Its `set_options` method updates that window's overrides. Set the initial title through `WindowOptions.titlebar.title`, or keep it synchronized with `set_shell_title`.
 
+## Handle close requests
+
+Use `window.on_window_should_close(cx, ...)` to check for unsaved changes. Returning `false` keeps the window open for both native close requests and shell controls. If you show an asynchronous prompt, call `window.remove_window()` after confirmation to finish closing without prompting again. App-drawn Close buttons can call `window.request_close(cx)` to run the same check.
+
+In the shell lab, select **Window operations → Block next close**. The next close attempt leaves that window open and records an event. A second attempt closes it.
+
 ## Compose a title bar
 
 Use `ShellApp::open_shell_window_with_titlebar` with a builder returning `(Entity<Titlebar>, Entity<Content>)`. Place title text or empty space inside `ShellDragRegion`; keep interactive buttons and inputs outside that drag region.

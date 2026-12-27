@@ -160,6 +160,7 @@ enum Action {
     Reset,
     Refresh,
     TogglePlatformReadings,
+    ToggleCloseVeto,
     LongTitle,
     Maximize,
     Minimize,
@@ -316,6 +317,7 @@ struct Lab {
     overrides: Overrides,
     requested: WindowDecorations,
     long_title: bool,
+    veto_next_close: bool,
     show_platform_readings: bool,
     preview_mode: PreviewMode,
     preview_appearance: Option<WindowAppearance>,
@@ -338,6 +340,18 @@ impl Lab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let weak = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_, app| {
+            weak.update(app, |lab, cx| {
+                if !std::mem::take(&mut lab.veto_next_close) {
+                    return true;
+                }
+                lab.record("Blocked one close request. Closing again will close this window.");
+                cx.notify();
+                false
+            })
+            .unwrap_or(true)
+        });
         let mut subscriptions = vec![
             cx.observe_window_bounds(window, |this, _, cx| {
                 this.record("Window bounds/state changed");
@@ -381,6 +395,7 @@ impl Lab {
             overrides,
             requested,
             long_title: false,
+            veto_next_close: false,
             show_platform_readings: true,
             preview_mode: PreviewMode::default(),
             preview_appearance: None,
@@ -434,6 +449,7 @@ impl Lab {
         cx: &mut Context<Self>,
     ) {
         if matches!(action, Action::Reset) {
+            self.veto_next_close = false;
             self.reset_preview(window, cx);
         }
         if self.overrides.apply(action) {
@@ -450,6 +466,7 @@ impl Lab {
         }
         let controls = window.window_controls();
         match action {
+            Action::ToggleCloseVeto => self.veto_next_close = !self.veto_next_close,
             Action::TogglePlatformReadings => {
                 self.show_platform_readings = !self.show_platform_readings;
                 self.record("Toggled platform readings using an app-owned title-bar control");
@@ -1270,6 +1287,15 @@ impl Render for Lab {
                 Action::NormalSize,
                 window.is_resizable() && !window.is_maximized() && !window.is_fullscreen(),
             ),
+            (
+                if self.veto_next_close {
+                    "Allow close"
+                } else {
+                    "Block next close"
+                },
+                Action::ToggleCloseVeto,
+                true,
+            ),
             ("Toggle long title", Action::LongTitle, true),
             ("Refresh view", Action::Refresh, true),
             ("New window", Action::NewWindow { fixed: false }, true),
@@ -1641,6 +1667,20 @@ mod tests {
             os: OperatingSystem::Linux,
             target: PlatformTarget::Web
         }));
+    }
+
+    #[gpui::test]
+    fn block_next_close_is_consumed_once(cx: &mut TestAppContext) {
+        let (handle, lab) =
+            cx.update(|app| open_lab(app, WindowDecorations::Client, false).unwrap());
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        visual.update(|window, app| {
+            lab.update(app, |lab, cx| {
+                lab.dispatch(Action::ToggleCloseVeto, Point::default(), window, cx)
+            });
+        });
+        assert!(!visual.simulate_close());
+        assert!(visual.simulate_close());
     }
 
     #[gpui::test]

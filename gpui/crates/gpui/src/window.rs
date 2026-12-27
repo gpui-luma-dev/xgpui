@@ -744,6 +744,13 @@ impl<M: Focusable + EventEmitter<DismissEvent> + Render> ManagedView for M {}
 pub struct DismissEvent;
 
 type FrameCallback = Box<dyn FnOnce(&mut Window, &mut App)>;
+type CloseCallback = Box<dyn Fn(&mut Window, &mut App) -> bool>;
+
+enum CloseHandler {
+    Unset,
+    Ready(CloseCallback),
+    Checking,
+}
 
 pub(crate) type AnyMouseListener =
     Box<dyn FnMut(&dyn Any, DispatchPhase, &mut Window, &mut App) + 'static>;
@@ -1459,6 +1466,7 @@ pub struct Window {
     pub(crate) handle: AnyWindowHandle,
     pub(crate) invalidator: WindowInvalidator,
     pub(crate) removed: bool,
+    close_handler: Cell<CloseHandler>,
     pub(crate) platform_window: Box<dyn PlatformWindow>,
     pub(crate) display_id: Option<DisplayId>,
     pub(crate) display_observers: SingleSubscriberSet<AnyObserver>,
@@ -2693,6 +2701,7 @@ impl Window {
             handle,
             invalidator,
             removed: false,
+            close_handler: Cell::new(CloseHandler::Unset),
             platform_window,
             display_id,
             display_observers: SingleSubscriberSet::new(),
@@ -3015,7 +3024,33 @@ impl Window {
         }
     }
 
-    /// Close this window.
+    /// Request closure from an application-drawn window control. This consults
+    /// [`Self::on_window_should_close`] just like a native close request.
+    /// A request made inside the callback is ignored.
+    pub fn request_close(&mut self, cx: &mut App) {
+        if !self.removed && self.should_close(cx) {
+            self.remove_window();
+        }
+    }
+
+    fn should_close(&mut self, cx: &mut App) -> bool {
+        let callback = match self.close_handler.replace(CloseHandler::Checking) {
+            CloseHandler::Unset => {
+                self.close_handler.set(CloseHandler::Unset);
+                return true;
+            }
+            CloseHandler::Checking => return false,
+            CloseHandler::Ready(callback) => callback,
+        };
+        let allowed = callback(self, cx);
+        // A callback may install its own replacement.
+        if matches!(self.close_handler.get_mut(), CloseHandler::Checking) {
+            self.close_handler.set(CloseHandler::Ready(callback));
+        }
+        allowed
+    }
+
+    /// Close this window unconditionally, bypassing [`Self::on_window_should_close`].
     pub fn remove_window(&mut self) {
         self.removed = true;
     }
@@ -8357,10 +8392,13 @@ impl Window {
         cx: &App,
         f: impl Fn(&mut Window, &mut App) -> bool + 'static,
     ) {
-        let mut cx = self.to_async(cx);
-        self.platform_window.on_should_close(Box::new(move || {
-            cx.update(|window, cx| f(window, cx)).unwrap_or(true)
-        }))
+        let previous = self.close_handler.replace(CloseHandler::Ready(Box::new(f)));
+        if matches!(previous, CloseHandler::Unset) {
+            let mut cx = self.to_async(cx);
+            self.platform_window.on_should_close(Box::new(move || {
+                cx.update(Window::should_close).unwrap_or(true)
+            }));
+        }
     }
 
     /// Register an action listener on this node for the next frame. The type of action
@@ -9492,6 +9530,28 @@ mod tests {
                 assert_eq!(window.focus_generation, 0);
             })
             .expect("window exists");
+    }
+
+    #[gpui::test]
+    fn test_close_requests_share_native_veto_and_allow_replacement(cx: &mut TestAppContext) {
+        let handle = cx.add_window(|_, _| EmptyView);
+        let mut visual = crate::VisualTestContext::from_window(handle.into(), cx);
+        visual.update(|window, app| {
+            window.on_window_should_close(app, |window, app| {
+                window.request_close(app);
+                window.on_window_should_close(app, |_, _| false);
+                true
+            });
+        });
+        assert!(visual.simulate_close());
+        assert!(!visual.simulate_close());
+        visual.update(|window, app| {
+            window.request_close(app);
+            assert!(!window.removed);
+            window.on_window_should_close(app, |_, _| true);
+            window.request_close(app);
+            assert!(window.removed);
+        });
     }
 
     #[gpui::test]
