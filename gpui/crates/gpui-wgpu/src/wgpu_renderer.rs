@@ -267,6 +267,7 @@ impl WgpuResources {
 }
 
 struct WgpuRendererCore {
+    adapter: wgpu::Adapter,
     resources: WgpuResources,
     custom_compositor: Option<crate::custom_draw::CustomCompositor>,
     shaders: ShaderRenderer,
@@ -313,6 +314,9 @@ pub(crate) enum SdrEncoding {
     Srgb = 0,
     P3Gamma22 = 1,
     DisplayP3 = 2,
+    LinearP3 = 3,
+    #[cfg(all(not(target_family = "wasm"), any(test, feature = "test-support")))]
+    Preview = 4,
 }
 
 pub struct WgpuRenderer {
@@ -1238,20 +1242,12 @@ impl WgpuRenderer {
         }
         self.surface_config.alpha_mode = new_alpha_mode;
         let format = self.surface_config.format;
-
-        let Some(core) = self.core_mut() else {
-            return;
-        };
-        let resources = &mut core.resources;
-        resources.pipelines = WgpuRendererCore::create_pipelines(
-            &resources.device,
-            &resources.bind_group_layouts,
-            format,
-            new_alpha_mode,
-            core.rendering_params.path_sample_count,
-            core.dual_source_blending,
-            core.uses_texture_instance_data,
-        );
+        let Some(core) = self.core_mut() else { return };
+        if core.target_format == format {
+            core.rebuild_pipelines(format, new_alpha_mode);
+        } else {
+            core.surface_frame = None;
+        }
 
         if let RendererState::Ready { surface, core } = &self.state {
             surface.configure(&core.resources.device, &self.surface_config);
@@ -1427,8 +1423,8 @@ impl WgpuRenderer {
             .create_view(&wgpu::TextureViewDescriptor::default());
         let premultiplied_alpha =
             self.surface_config.alpha_mode == wgpu::CompositeAlphaMode::PreMultiplied;
-        core.encoding = encoding;
-        if let Err(error) = core.render_surface_frame(scene, &frame_view, size, premultiplied_alpha)
+        if let Err(error) =
+            core.render_output(scene, &frame_view, size, premultiplied_alpha, encoding)
         {
             log::error!("{error:#}");
             return false;
@@ -1445,6 +1441,27 @@ impl WgpuRenderer {
 }
 
 impl WgpuRendererCore {
+    // Rebuild only on a format or alpha-mode transition. Atlas pages are
+    // independent of the target, but cached effects and pipelines are not.
+    fn rebuild_pipelines(&mut self, format: wgpu::TextureFormat, alpha: wgpu::CompositeAlphaMode) {
+        self.target_format = format;
+        self.rendering_params = RenderingParameters::new(&self.adapter, format);
+        self.resources.invalidate_intermediate_textures();
+        self.custom_compositor = None;
+        self.backdrops = None;
+        self.surface_frame = None;
+        self.shaders = ShaderRenderer::default();
+        self.resources.pipelines = Self::create_pipelines(
+            &self.resources.device,
+            &self.resources.bind_group_layouts,
+            format,
+            alpha,
+            self.rendering_params.path_sample_count,
+            self.dual_source_blending,
+            self.uses_texture_instance_data,
+        );
+    }
+
     fn new(
         context: &WgpuContext,
         atlas: Arc<WgpuAtlas>,
@@ -1570,6 +1587,7 @@ impl WgpuRendererCore {
         let max_texture_size = device.limits().max_texture_dimension_2d;
 
         Self {
+            adapter: context.adapter.clone(),
             encoding: SdrEncoding::Srgb,
             custom_compositor: None,
             shaders: ShaderRenderer::default(),
@@ -1756,7 +1774,7 @@ impl WgpuRendererCore {
                                 false,
                                 wgpu::Color::TRANSPARENT,
                             )?;
-                            let bytes = extent.width.0 as usize * extent.height.0 as usize * 4
+                            let bytes = extent.width.0 as usize * extent.height.0 as usize * if self.target_format == wgpu::TextureFormat::Rgba16Float { 8 } else { 4 }
                                 + key.byte_len();
                             if compositor.mask_bytes + bytes > 64 * 1024 * 1024 {
                                 compositor.masks.clear();
@@ -3116,40 +3134,6 @@ impl WgpuRenderer {
     }
 }
 
-// Match the renderer's encoded-space blending. Unassociate before decoding.
-#[cfg(all(not(target_family = "wasm"), any(test, feature = "test-support")))]
-fn preview_pixel([r, g, b, a]: [u8; 4], encoding: SdrEncoding, associated: bool) -> [u8; 4] {
-    if associated && a == 0 {
-        return [0; 4];
-    }
-    let scale = if associated { f32::from(a) } else { 255. };
-    let [r, g, b] = [r, g, b].map(|v| {
-        let c = f32::from(v) / scale;
-        if encoding == SdrEncoding::P3Gamma22 {
-            c.powf(2.2)
-        } else if c <= 0.04045 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        }
-    });
-    let [r, g, b] = [
-        1.2249402 * r - 0.22494018 * g,
-        -0.04205695 * r + 1.0420569 * g,
-        -0.01963755 * r - 0.07863605 * g + 1.0982736 * b,
-    ]
-    .map(|v| {
-        let c = v.clamp(0., 1.);
-        let encoded = if c <= 0.0031308 {
-            12.92 * c
-        } else {
-            1.055 * c.powf(1. / 2.4) - 0.055
-        };
-        (encoded * scale).round() as u8
-    });
-    [r, g, b, a]
-}
-
 #[cfg(all(not(target_family = "wasm"), feature = "test-support"))]
 impl WgpuRenderer {
     /// Replays the window scene into a private RGBA8 target using the window's
@@ -3165,16 +3149,16 @@ impl WgpuRenderer {
         let RendererState::Ready { core, .. } = &mut self.state else {
             anyhow::bail!("cannot capture an unconfigured window");
         };
-        core.encoding = match (wide, self.display_p3) {
-            (true, true) => SdrEncoding::DisplayP3,
-            (true, false) => SdrEncoding::P3Gamma22,
-            _ => SdrEncoding::Srgb,
+        let encoding = if wide {
+            SdrEncoding::Preview
+        } else {
+            SdrEncoding::Srgb
         };
         let (width, height) = (self.surface_config.width, self.surface_config.height);
         anyhow::ensure!(width > 0 && height > 0, "empty window capture");
         anyhow::ensure!(
             matches!(
-                core.target_format,
+                self.surface_config.format,
                 wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
             ),
             "readback requires an 8-bit SDR surface"
@@ -3192,7 +3176,7 @@ impl WgpuRenderer {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: core.target_format,
+                format: self.surface_config.format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
             });
@@ -3202,21 +3186,8 @@ impl WgpuRenderer {
         };
         let view = target.create_view(&Default::default());
         let associated = self.surface_config.alpha_mode == wgpu::CompositeAlphaMode::PreMultiplied;
-        core.render_frame(scene, &view, size, associated, wgpu::Color::TRANSPARENT)?;
-        let mut pixels = core.read_texture(&target)?;
-        if core.encoding != SdrEncoding::Srgb {
-            // Flat UI fills often span a whole scanline. Reuse the previous
-            // conversion to avoid six transfer-function evaluations per pixel.
-            let mut previous = [0; 4];
-            let mut converted = previous;
-            for pixel in pixels.pixels_mut() {
-                if pixel.0 != previous {
-                    previous = pixel.0;
-                    converted = preview_pixel(previous, core.encoding, associated);
-                }
-                pixel.0 = converted;
-            }
-        }
+        core.render_output(scene, &view, size, associated, encoding)?;
+        let pixels = core.read_texture(&target)?;
         if let Some(error) = self
             .device_errors
             .observe_error(&mut self.observed_error_generation)
@@ -3506,7 +3477,7 @@ impl WgpuRendererCore {
         drop(mapped_data);
         readback_buffer.unmap();
 
-        if self.target_format == wgpu::TextureFormat::Bgra8Unorm {
+        if texture.format() == wgpu::TextureFormat::Bgra8Unorm {
             for pixel in pixels.chunks_exact_mut(4) {
                 pixel.swap(0, 2);
             }
@@ -3882,20 +3853,27 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn preview_conversion_preserves_transparency_and_clips_p3() {
-        for mode in [SdrEncoding::P3Gamma22, SdrEncoding::DisplayP3] {
-            assert_eq!(preview_pixel([0; 4], mode, true), [0; 4]);
-            assert_eq!(
-                preview_pixel([128, 0, 0, 128], mode, true),
-                [128, 0, 0, 128]
+    fn wide_frame_blends_before_output_encoding() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let size = device_size(13, 7);
+        renderer.ensure_render_target(size)?;
+        let target = renderer.render_target.as_ref().unwrap().view.clone();
+        let mut scene = Scene::default();
+        scene.insert_primitive(solid_quad(0., 0., 13., 7., gpui::black()));
+        scene.insert_primitive(solid_quad(0., 0., 13., 7., gpui::rgba(0xffffff80).into()));
+        scene.finish();
+        for (encoding, expected) in [(SdrEncoding::DisplayP3, 188), (SdrEncoding::P3Gamma22, 186)] {
+            renderer
+                .core
+                .render_output(&scene, &target, size, false, encoding)?;
+            assert_pixel(
+                &renderer.read_image()?,
+                6,
+                3,
+                [expected, expected, expected, 255],
             );
-            assert_eq!(
-                preview_pixel([255, 0, 0, 255], mode, false),
-                [255, 0, 0, 255]
-            );
-            let [r, g, b, a] = preview_pixel([180, 120, 80, 255], mode, false);
-            assert!(r > 180 && g < 120 && b < 80 && a == 255);
         }
+        Ok(())
     }
 
     #[cfg(target_os = "linux")]
@@ -3904,29 +3882,18 @@ mod tests {
         let mut renderer = WgpuHeadlessRenderer::new()?;
         let size = device_size(16, 16);
         renderer.ensure_render_target(size)?;
-        let core = &mut renderer.core;
-        let resources = &mut core.resources;
-        resources.pipelines = WgpuRendererCore::create_pipelines(
-            &resources.device,
-            &resources.bind_group_layouts,
-            core.target_format,
-            wgpu::CompositeAlphaMode::PreMultiplied,
-            core.rendering_params.path_sample_count,
-            core.dual_source_blending,
-            core.uses_texture_instance_data,
-        );
+        let target = renderer.render_target.as_ref().unwrap().view.clone();
         let mut scene = Scene::default();
         scene.insert_primitive(solid_quad(0., 0., 8., 16., gpui::rgba(0xff000080).into()));
         scene.finish();
         for (encoding, expected) in [
+            (SdrEncoding::Preview, [128, 0, 0, 128]),
             (SdrEncoding::P3Gamma22, [117, 27, 20, 128]),
             (SdrEncoding::DisplayP3, [117, 26, 18, 128]),
         ] {
-            renderer.core.encoding = encoding;
-            let view = &renderer.render_target.as_ref().unwrap().view;
             renderer
                 .core
-                .render_frame(&scene, view, size, true, wgpu::Color::TRANSPARENT)?;
+                .render_output(&scene, &target, size, true, encoding)?;
             let image = renderer.read_image()?;
             assert_pixel(&image, 4, 8, expected);
             assert_pixel(&image, 12, 8, [0; 4]);
@@ -3989,21 +3956,27 @@ mod tests {
         scene.finish();
         let size = device_size(48, 16);
         assert!(renderer.render_scene_to_image(&scene, size).is_err());
-        renderer.core.encoding = SdrEncoding::P3Gamma22;
-        let image = renderer.render_scene_to_image(&scene, size)?;
-        assert_pixel(&image, 8, 8, [233, 54, 40, 255]);
-        assert_pixel(&image, 24, 8, RED);
-        assert_pixel(&image, 40, 8, RED);
-        renderer.core.encoding = SdrEncoding::DisplayP3;
-        let image = renderer.render_scene_to_image(&scene, size)?;
-        assert_pixel(&image, 8, 8, [234, 51, 36, 255]);
-        assert_pixel(&image, 24, 8, RED);
-        assert_pixel(&image, 40, 8, RED);
-        renderer.core.encoding = SdrEncoding::Srgb;
+        let target = renderer.render_target.as_ref().unwrap().view.clone();
+        for (encoding, expected) in [
+            (SdrEncoding::P3Gamma22, [233, 54, 40, 255]),
+            (SdrEncoding::DisplayP3, [234, 51, 36, 255]),
+            (SdrEncoding::Preview, RED),
+        ] {
+            renderer
+                .core
+                .render_output(&scene, &target, size, false, encoding)?;
+            let image = renderer.read_image()?;
+            assert_pixel(&image, 8, 8, expected);
+            assert_pixel(&image, 24, 8, RED);
+            assert_pixel(&image, 40, 8, RED);
+        }
         let mut baseline = Scene::default();
         baseline.insert_primitive(solid_quad(0., 0., 16., 16., gpui::red()));
         baseline.finish();
-        assert_pixel(&renderer.render_scene_to_image(&baseline, size)?, 8, 8, RED);
+        renderer
+            .core
+            .render_output(&baseline, &target, size, false, SdrEncoding::Srgb)?;
+        assert_pixel(&renderer.read_image()?, 8, 8, RED);
         Ok(())
     }
 

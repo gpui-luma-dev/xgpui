@@ -17,6 +17,7 @@ fn encode_srgb(c: f32) -> f32 {
     return select(12.92 * c, 1.055 * pow(c, 1.0 / 2.4) - 0.055, c > 0.0031308);
 }
 fn encode_p3(rgb: vec3<f32>) -> vec3<f32> {
+    if p.linear.w == 3. { return rgb; }
     let c = saturate(rgb);
     if p.linear.w > 1.5 { return vec3(encode_srgb(c.r), encode_srgb(c.g), encode_srgb(c.b)); }
     return pow(c, vec3(1. / 2.2));
