@@ -639,7 +639,7 @@ pub fn render(_: &mut Lab, _: &mut Window, cx: &mut Context<Lab>) -> Stateful<Di
     div()
         .id("video-unavailable")
         .p_6()
-        .child("This interactive synthetic source requires macOS Metal or Windows D3D11. Linux DMA-BUF adapters have separate native checks.")
+        .child("This interactive synthetic source requires macOS Metal, Windows D3D11 or Linux Vulkan DMA-BUF.")
         .child(
             button("video-back", "← Images", false).on_click(cx.listener(|this, _, _, cx| {
                 this.video_mode = false;
@@ -669,7 +669,7 @@ pub fn capture(png: &FilePath, wgpu: bool) -> Result<()> {
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         let _ = png;
-        anyhow::bail!("native video capture requires macOS Metal or Windows D3D11")
+        anyhow::bail!("native video capture requires macOS Metal, Windows D3D11 or Linux Vulkan DMA-BUF")
     }
 }
 

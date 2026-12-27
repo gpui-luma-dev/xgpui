@@ -72,13 +72,15 @@ Trim uses total length across contours; dash phase restarts at each retained
 contour. The headless PNG has the same layout at 68% trim, with pixel checks for
 visible and decreasing coverage. See the SVG web guide for bounds and semantics.
 
-## Native video presentation (macOS Metal / Windows D3D11)
+## Native video presentation (macOS Metal / Windows D3D11 / Linux Vulkan)
 
-Both platforms use one shared frame generator in `video_lab/pattern.rs`: scrolling
+All three platforms use one shared frame generator in `video_lab/pattern.rs`: scrolling
 diagonal bands and a bouncing puck, with fixed color/alpha reference areas.
 BGRA pixels, frame indices, timestamps and controls match across hosts. Only the
 native buffer/presentation adapters differ. macOS copies the shared rows into
-fresh IOSurfaces; Windows initializes source-sized D3D11 textures from them.
+fresh IOSurfaces. Windows initializes source-sized D3D11 textures from them.
+Linux exports BGRA DMA-BUFs. Run `just media video-native-test` on a supported
+GPU to check pixels and resource lifetimes alongside the interactive lab.
 No published-crate API or renderer change is needed for these lab fixtures.
 
 ```sh
