@@ -23,3 +23,24 @@ The regression test `fractional_output_bounds_use_desktop_coordinates`
 covers the output origin, negative offsets and scale fallback. Physical
 mixed-DPI displays, XWayland and compositors without xdg-output v3 remain
 unverified by this run.
+
+## Wayland decoration negotiation
+
+On the same Fedora 45 stack, ran the default Shell Lab (server request,
+app toolbar) and `--client-decorations --standard-titlebar` on isolated
+1920 × 1200 outputs. Switched **Request Server** and **Request Client**
+repeatedly. Compared AT-SPI window controls with Wayland configure events,
+window geometry and KWin's frame and client rectangles.
+
+- GNOME Shell / Mutter 51.2 offered no xdg-decoration manager. Both
+  requests kept one client Close button and a 5-pixel floating frame inset.
+- KWin 6.8.4 supplied a 28-pixel title bar in server mode and no title bar
+  in client mode. The standard window kept its 1050 × 810 frame through
+  repeated switches. The client area was 1050 × 782 in server mode and
+  1050 × 810 in client mode. The 5-pixel shadow inset returned on the
+  first client configure. No client window controls appeared in server mode.
+- The standard window also switched modes while maximized and restored
+  from fullscreen after both requests. The lab toolbar kept its app actions
+  across mode changes. The headless test
+  `negotiated_frame_owns_the_title_and_controls_but_keeps_lab_actions`
+  checks that the toolbar omits its window title when the compositor owns it.

@@ -153,18 +153,31 @@ impl Render for LabTitleBar {
                 cx,
             ))
             .child(div().w(px(1.)).h(px(20.)).bg(rgb(look.colors.border)))
-            .child(
-                ShellDragRegion::new(
-                    "app-header-drag",
-                    div()
-                        .size_full()
-                        .flex()
-                        .items_center()
-                        .px_2()
-                        .overflow_hidden()
-                        .child(div().truncate().child(window.shell_title())),
-                )
-                .options(options),
+            .when_else(
+                linux_window_operations(cx.platform_info())
+                    && matches!(window.window_decorations(), Decorations::Server),
+                // The compositor already supplies the title and drag surface.
+                |header| header.child(div().flex_1()),
+                |header| {
+                    header.child(
+                        ShellDragRegion::new(
+                            "app-header-drag",
+                            div()
+                                .size_full()
+                                .flex()
+                                .items_center()
+                                .px_2()
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .debug_selector(|| "lab-window-title".into())
+                                        .truncate()
+                                        .child(window.shell_title()),
+                                ),
+                        )
+                        .options(options),
+                    )
+                },
             )
             .when_some(windows_metrics, |header, metrics| {
                 header.child(

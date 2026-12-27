@@ -1617,6 +1617,35 @@ mod tests {
     }
 
     #[gpui::test]
+    fn negotiated_frame_owns_the_title_and_controls_but_keeps_lab_actions(cx: &mut TestAppContext) {
+        cx.set_platform_info(PlatformInfo {
+            os: OperatingSystem::Linux,
+            target: PlatformTarget::Native,
+        });
+        let (handle, lab) =
+            cx.update(|app| open_lab(app, WindowDecorations::Server, false).unwrap());
+        // Exclude the simulated frame, which uses the same control selectors.
+        lab.update(cx, |lab, _| lab.preview_mode = PreviewMode::Fullscreen);
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        let client = Decorations::Client {
+            tiling: Tiling::default(),
+        };
+        for mode in [client, Decorations::Server, client, Decorations::Server] {
+            visual.simulate_window_decorations_change(handle.into(), mode);
+            visual.update(|window, app| window.draw(app).clear(app));
+            let owns_frame = matches!(mode, Decorations::Client { .. });
+            for id in ["lab-window-title", "shell-control-close"] {
+                assert_eq!(
+                    visual.debug_bounds(id).is_some(),
+                    owns_frame,
+                    "{mode:?} {id}"
+                );
+            }
+            assert!(visual.debug_bounds("header-panel").is_some());
+        }
+    }
+
+    #[gpui::test]
     fn app_titlebar_toggle_is_clickable_and_does_not_change_window_bounds(cx: &mut TestAppContext) {
         cx.set_platform_info(PlatformInfo {
             os: OperatingSystem::Mac,

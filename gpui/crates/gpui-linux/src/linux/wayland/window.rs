@@ -147,6 +147,7 @@ pub struct WaylandWindowState {
     pending_frame_callback: Option<wl_callback::WlCallback>,
     in_progress_configure: Option<InProgressConfigure>,
     resize_throttle: bool,
+    in_progress_decorations: Option<WindowDecorations>,
     in_progress_window_controls: Option<WindowControls>,
     window_controls: WindowControls,
     client_inset: Option<Pixels>,
@@ -658,6 +659,7 @@ impl WaylandWindowState {
             injected_loss: InjectedLoss::from_env(Instant::now()),
             presentation: PresentationState::Unpresented,
             pending_frame_callback: None,
+            in_progress_decorations: None,
             in_progress_window_controls: None,
             window_controls: WindowControls::default(),
             client_inset: None,
@@ -1204,9 +1206,18 @@ impl WaylandWindowStatePtr {
         if let xdg_surface::Event::Configure { serial } = event {
             {
                 let mut state = self.state.borrow_mut();
-                if let Some(window_controls) = state.in_progress_window_controls.take() {
-                    state.window_controls = window_controls;
-
+                // Decoration and toplevel events belong to the same surface
+                // configure. Apply the negotiated mode before computing insets.
+                let mut changed = false;
+                if let Some(mode) = state.in_progress_decorations.take() {
+                    changed = state.decorations != mode;
+                    state.decorations = mode;
+                }
+                if let Some(controls) = state.in_progress_window_controls.take() {
+                    state.window_controls = controls;
+                    changed = true;
+                }
+                if changed {
                     drop(state);
                     let mut callbacks = self.callbacks.borrow_mut();
                     if let Some(appearance_changed) = callbacks.appearance_changed.as_mut() {
@@ -1310,23 +1321,12 @@ impl WaylandWindowStatePtr {
 
     pub fn handle_toplevel_decoration_event(&self, event: zxdg_toplevel_decoration_v1::Event) {
         if let zxdg_toplevel_decoration_v1::Event::Configure { mode } = event {
-            match mode {
+            let decorations = match mode {
                 WEnum::Value(zxdg_toplevel_decoration_v1::Mode::ServerSide) => {
-                    self.state.borrow_mut().decorations = WindowDecorations::Server;
-                    let callback = self.callbacks.borrow_mut().appearance_changed.take();
-                    if let Some(mut fun) = callback {
-                        fun();
-                        self.callbacks.borrow_mut().appearance_changed = Some(fun);
-                    }
+                    WindowDecorations::Server
                 }
                 WEnum::Value(zxdg_toplevel_decoration_v1::Mode::ClientSide) => {
-                    self.state.borrow_mut().decorations = WindowDecorations::Client;
-                    // Update background to be transparent
-                    let callback = self.callbacks.borrow_mut().appearance_changed.take();
-                    if let Some(mut fun) = callback {
-                        fun();
-                        self.callbacks.borrow_mut().appearance_changed = Some(fun);
-                    }
+                    WindowDecorations::Client
                 }
                 WEnum::Value(_) => {
                     log::warn!("Unknown decoration mode");
@@ -1336,9 +1336,8 @@ impl WaylandWindowStatePtr {
                     log::warn!("Unknown decoration mode: {}", v);
                     return;
                 }
-            }
-            update_window(self.state.borrow_mut());
-            self.request_redraw();
+            };
+            self.state.borrow_mut().in_progress_decorations = Some(decorations);
         }
     }
 
@@ -2417,24 +2416,14 @@ impl PlatformWindow for WaylandWindow {
     }
 
     fn request_decorations(&self, decorations: WindowDecorations) {
-        let mut state = self.borrow_mut();
-        match state.surface_state.decoration().as_ref() {
-            Some(decoration) => {
-                decoration.set_mode(decorations.to_xdg());
-                state.decorations = decorations;
-                update_window(state);
-            }
-            None => {
-                if matches!(decorations, WindowDecorations::Server) {
-                    log::info!(
-                        "Server-side decorations requested, but the Wayland server does not support them. Falling back to client-side decorations."
-                    );
-                }
-                state.decorations = WindowDecorations::Client;
-                update_window(state);
-            }
+        let state = self.borrow();
+        if let Some(decoration) = state.surface_state.decoration() {
+            // A request can be declined. Keep drawing the current frame until
+            // the compositor configures its replacement.
+            decoration.set_mode(decorations.to_xdg());
+        } else if decorations == WindowDecorations::Server {
+            log::info!("Wayland compositor has no decoration manager; keeping client decorations.");
         }
-        self.0.request_redraw();
     }
 
     fn window_controls(&self) -> WindowControls {

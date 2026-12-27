@@ -261,9 +261,11 @@ impl Render for ShellWindow {
                 cx,
             );
         }
-        // KWin can switch to server decorations just for fullscreen. The backend
-        // masks the inset there and needs it again before the first restore draw.
-        if !window.is_fullscreen()
+        // Wayland masks client insets in server mode and fullscreen. Keep
+        // the value ready for the first client configure, before the next draw.
+        if self.show_chrome && cx.compositor_name() == "Wayland" {
+            window.set_client_inset(CLIENT_INSET);
+        } else if !window.is_fullscreen()
             || !matches!(
                 cx.platform_info().os,
                 OperatingSystem::Linux | OperatingSystem::FreeBsd
