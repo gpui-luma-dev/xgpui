@@ -14,6 +14,7 @@ use std::{
 
 #[path = "desktop_settings.rs"]
 mod desktop_settings;
+use desktop_settings::Desktop;
 
 use gpui::{BackgroundExecutor, Task, WindowAppearance};
 
@@ -61,11 +62,12 @@ const NAMESPACES: [&str; 5] = [
 
 // Missing or disconnected portal services must not permanently disable live settings.
 async fn listen(sender: Sender<Event>) -> anyhow::Result<()> {
+    let session = desktop_settings::current();
     let mut previous = None;
     loop {
-        if let Err(error) = listen_session(&sender, &mut previous).await {
+        if let Err(error) = listen_session(&sender, &mut previous, session).await {
             log::debug!("desktop settings unavailable; retrying: {error:#}");
-            let snapshot = desktop_settings::read()
+            let snapshot = desktop_settings::read(session)
                 .await
                 .with_last_known_window_settings(previous.as_ref());
             snapshot.emit_changes(previous.as_ref(), &sender)?;
@@ -78,20 +80,21 @@ async fn listen(sender: Sender<Event>) -> anyhow::Result<()> {
 async fn listen_session(
     sender: &Sender<Event>,
     previous: &mut Option<Snapshot>,
+    session: Desktop,
 ) -> anyhow::Result<()> {
     let settings = bounded(Settings::new()).await??;
     // Subscribe before reading so an intervening preference change is not lost.
     let changes = bounded(settings.receive_setting_changed()).await??;
     pin_mut!(changes);
-    let mut fallback = desktop_settings::read().await;
+    let mut fallback = desktop_settings::read(session).await;
     let mut refreshed = Instant::now();
     loop {
         if refreshed.elapsed() >= Duration::from_secs(15) {
-            fallback = desktop_settings::read().await;
+            fallback = desktop_settings::read(session).await;
             refreshed = Instant::now();
         }
         let values = bounded(settings.read_all(&NAMESPACES)).await??;
-        let snapshot = Snapshot::from_values(&values).with_fallback(&fallback);
+        let snapshot = Snapshot::from_values(&values).with_fallback(&fallback, session);
         snapshot.emit_changes(previous.as_ref(), sender)?;
         *previous = Some(snapshot);
         // Periodic refresh detects portal owner restarts and removed settings even when
@@ -194,7 +197,7 @@ impl Snapshot {
     }
 
     // Fill each absent value independently. Explicit false, black, and no-action win.
-    fn with_fallback(mut self, fallback: &Self) -> Self {
+    fn with_fallback(mut self, fallback: &Self, session: Desktop) -> Self {
         let p = &mut self.preferences;
         let f = &fallback.preferences;
         p.accent_color = p.accent_color.or(f.accent_color);
@@ -208,9 +211,13 @@ impl Snapshot {
         self.appearance = self.appearance.or(fallback.appearance);
         self.cursor_theme = self.cursor_theme.or_else(|| fallback.cursor_theme.clone());
         self.cursor_size = self.cursor_size.or(fallback.cursor_size);
-        self.button_layout = self
-            .button_layout
-            .or_else(|| fallback.button_layout.clone());
+        // The portal layout belongs to the GNOME namespace. On Plasma it
+        // can report GTK defaults even when the user customized KWin.
+        if (session == Desktop::Kde || self.button_layout.is_none())
+            && let Some(layout) = &fallback.button_layout
+        {
+            self.button_layout = Some(layout.clone());
+        }
         self
     }
 
@@ -353,6 +360,32 @@ mod tests {
     }
 
     #[test]
+    fn kwin_layout_takes_priority_over_gnome_portal_layout_only_on_kde() {
+        for (session, native, expected) in [
+            (Desktop::Kde, Some("close:maximize"), "close:maximize"),
+            (Desktop::Kde, Some(":"), ":"),
+            (Desktop::Kde, None, "appmenu:close"),
+            (Desktop::Gnome, Some("close:maximize"), "appmenu:close"),
+        ] {
+            let fallback = Snapshot {
+                button_layout: native.map(str::to_owned),
+                ..Default::default()
+            };
+            let portal = Snapshot {
+                button_layout: Some("appmenu:close".into()),
+                ..Default::default()
+            };
+            assert_eq!(
+                portal
+                    .with_fallback(&fallback, session)
+                    .button_layout
+                    .as_deref(),
+                Some(expected)
+            );
+        }
+    }
+
+    #[test]
     fn portal_values_win_per_field_and_removal_reveals_fallback() {
         let fallback = Snapshot {
             preferences: gpui::DesktopPreferences {
@@ -376,7 +409,7 @@ mod tests {
             appearance: Some(WindowAppearance::Light),
             ..Default::default()
         }
-        .with_fallback(&fallback);
+        .with_fallback(&fallback, Desktop::Gnome);
         assert_eq!(portal.preferences.accent_color, Some([0.0; 3]));
         assert_eq!(portal.preferences.high_contrast, Some(false));
         assert_eq!(
@@ -385,9 +418,9 @@ mod tests {
         );
         assert_eq!(portal.preferences.font.as_deref(), Some("Desktop font"));
         assert_eq!(portal.appearance, Some(WindowAppearance::Light));
-        let removed = Snapshot::default().with_fallback(&fallback);
+        let removed = Snapshot::default().with_fallback(&fallback, Desktop::Gnome);
         assert_eq!(removed, fallback);
-        let unavailable = Snapshot::default().with_fallback(&Snapshot::default());
+        let unavailable = Snapshot::default().with_fallback(&Snapshot::default(), Desktop::Other);
         assert_eq!(unavailable.preferences, gpui::DesktopPreferences::default());
         let (sender, receiver) = calloop::channel::channel();
         removed.emit_changes(Some(&portal), &sender).unwrap();
@@ -564,7 +597,7 @@ mod tests {
             NAMESPACES[1].into(),
             HashMap::from([("text-scaling-factor".into(), owned(f64::NAN))]),
         )]);
-        let snapshot = Snapshot::from_values(&values).with_fallback(&fallback);
+        let snapshot = Snapshot::from_values(&values).with_fallback(&fallback, Desktop::Gnome);
         assert_eq!(snapshot.preferences.text_scale, Some(1.5));
     }
 
