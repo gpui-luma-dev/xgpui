@@ -126,7 +126,7 @@
 <ul>
 <li><strong>Use for:</strong> game engines, 3D viewports, simulations, image pipelines, long compute passes, and anything with its own render loop or frames too heavy for GPUI's frame budget.</li>
 <li><strong>Why it's special:</strong> there are no restrictions on what the engine does: any shaders, render passes, compute, resources and frame rate, in wgpu (macOS, Linux, Windows) or raw Metal (macOS). Frames reach the window through a shared texture ring with zero copies and GPU-side synchronisation (IOSurface and <code>MTLSharedEvent</code> on macOS, Vulkan external memory and timeline semaphores on Linux, shared D3D12 textures and fences on Windows). Because the pipelines are separate, a slow or misbehaving engine can't freeze the UI: the last ready frame stays on screen. Device loss is recoverable, and heavy mode splits engine work into short submissions so the UI keeps its frame rate even when engines saturate the GPU. RGBA16F slots carry wide-gamut linear Display P3 and accept compute-shader writes directly.</li>
-<li><strong>Limits:</strong> the engine must use the same GPU as the window; there is no automatic adapter matching. Linux shows wide content as an sRGB preview for now.</li>
+<li><strong>Limits:</strong> the engine must use the same GPU as the window; there is no automatic adapter matching. Linux uses the sRGB preview unless a <a href="high-gamut-windows.html#wayland">Wayland window negotiates P3</a>.</li>
 </ul>
 <p>Guide: <a href="gpu-interop.html">GPU interop</a></p>
 

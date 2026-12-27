@@ -21,11 +21,15 @@
 <main id="content" tabindex="-1">
 <p><a href="shell.html">← Desktop shell</a></p><article class="extension-document"><h1 id="shell-lab-and-linux-preferences">Shell lab and Linux preferences</h1>
 <p>Interactive diagnostics for xgpui issue 149. The lab reads the platform's current
-preferences and uses the same <code>ShellOptions::resolved_preferences</code> resolver as the
+preferences and uses the same <code>ShellOptions::resolved_preferences_for_app</code> resolver as the
 client frame. It never writes desktop settings.</p>
 <h2 id="run">Run</h2>
 <p>From the xgpui repository:</p>
-<pre><code class="language-sh">just labs --profile dev shell
+<pre><code class="language-sh"># Change system appearance or text size and watch the reported values.
+just shell platform-features
+
+# Linux only. Compare desktop settings with the resolved client frame.
+just shell linux-diagnostics
 
 # Ask for the xgpui client frame on Linux (the compositor can decline).
 just labs --profile dev shell --client-decorations
@@ -192,8 +196,7 @@ Using <code>--tests</code> for Clippy in the shared lab package also selects unr
 binaries and hits existing media-lab warnings; those files were not changed.</p>
 <h3 id="platform-readings-icon-source-and-hover-target">Platform readings, icon source and hover target</h3>
 <p>The right pane now starts with <strong>Platform preferences — actual readings</strong>. On
-macOS/Windows it explicitly says desktop font/accent/contrast/motion/title-bar
-action detection is not implemented; empty readings are not native OS defaults.
+Windows, look for accent color, high contrast, reduced motion and text scale. Missing values indicate unavailable readings.
 Appearance and window state are still reported. The API currently has no native
 decoration-theme or icon-artwork preference. Client-frame icons are xgpui-shell
 artwork; platform button layout controls placement/availability, not their shape.</p>
@@ -290,10 +293,9 @@ summary records those limits on each matrix job. This CI subtask does not change
 preference/lab/titlebar prerequisite commits without merging their PRs.</p>
 <p>Local CI-command verification on macOS: 24 headless tests passed (16 shell,
 seven lab and one core observer), focused strict Clippy and build passed, and
-workflow YAML/run-step syntax, formatting and diff checks passed. Hosted
-Linux/Windows jobs have not yet established native platform results.</p>
+workflow YAML/run-step syntax, formatting and diff checks passed. These early checks covered macOS only.</p>
 <h2 id="linux-desktop-preferences">Linux desktop preferences</h2>
-<p>The shell work is integrated. This release prepares the first shell publication; final core API release approval and native desktop acceptance remain separate gates.</p>
+<p>Run <code>just shell linux-diagnostics</code> to compare desktop readings with the active window. See the <a href="https://github.com/gpui-luma-dev/xgpui/blob/main/docs/extensions/shell-linux-validation.md">Linux validation record</a> for GNOME and KWin results.</p>
 <h3 id="integration">Integration</h3>
 <p><code>App::desktop_preferences()</code> returns optional platform values.
 <code>App::observe_desktop_preferences(...)</code> reports changes; keep the returned
@@ -304,8 +306,7 @@ entity when the desktop snapshot changes. Applications do not need a D-Bus clien
 <code>Some(0)</code> for a black accent and <code>Some(TitlebarAction::None)</code> for disabled actions.
 <code>ShellWindow::set_options</code> replaces the window's overrides and redraws it.</p>
 <p>The existing light/dark and button-layout APIs remain responsible for those
-preferences. Other platforms currently return an empty desktop snapshot; their
-native window chrome is unchanged.</p>
+preferences. Windows also reports accent, high contrast, reduced motion and text scale. See <a href="shell.html#follow-desktop-preferences">how to resolve live preferences</a>.</p>
 <h3 id="providers-and-fallbacks">Providers and fallbacks</h3>
 <p>Values resolve per field: standardized portal value, desktop portal extension,
 optional native desktop reader, then the consumer's default. Explicit window

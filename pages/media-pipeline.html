@@ -187,13 +187,10 @@ is into Rec.2020 before association. <code>ImageColor::LINEAR_REC2020</code> des
 supplied input, independently of any encoded transfer curve. Existing P3 loaders
 keep their behavior.</p>
 <p>Metal, D3D11 and wgpu image shaders interpret the new storage tag for clipped
-sRGB previews. Native Metal and macOS wgpu execution are tested; D3D11 runtime
-remains unverified. GPU preview adjustments still use sRGB/P3 working matrices.
+sRGB previews. See the backend table below for coverage. GPU preview adjustments still use sRGB/P3 working matrices.
 <code>wide()</code> accepts P3 and Rec.2020 storage in an opted-in native wide-SDR window.
 Metal converts Rec.2020 to extended linear P3 and preserves extended channels
-through normal blending, captures and blur. Windows converts to scRGB, with its
-existing capture/path-mask restrictions and unverified native runtime. Browser /
-wgpu hosts reject native wide output. Tiled FP16 canvas pages remain P3.</p>
+through normal blending, captures and blur. Windows converts to scRGB. On <a href="high-gamut-windows.html#wayland">Wayland</a>, check the effective window mode before choosing wide placement. Browsers use the sRGB preview. Tiled FP16 canvas pages remain P3.</p>
 <p>For the full P3 gamut, keep P3 storage: P3 red has a small negative blue component
 in Rec.2020, which bounded Rec.2020 ingestion maps. Adobe RGB fits Rec.2020.
 Wide image adjustments use sRGB/P3 working matrices and require each affine row's
@@ -238,7 +235,7 @@ validated core upload data synchronously without loader admission.</p>
 <table><thead><tr><th>Backend</th><th>RGBA16F sampling</th><th>Output policy / validation</th></tr></thead><tbody>
 <tr><td>macOS Metal</td><td>Native RGBA16Float, <a target="_blank" rel="noopener noreferrer" href="https://en.wikipedia.org/wiki/Trilinear_filtering">trilinear mips ↗</a></td><td>Explicit sRGB preview, or accepted wide-SDR linear-P3 compositor; release pixels and UI tested</td></tr>
 <tr><td>Windows D3D11</td><td>R16G16B16A16_FLOAT</td><td>Preview or wide-SDR/scRGB compositor; Windows native labs/lab-test passed in owner testing, 2026-11-04; physical output measurement is separate</td></tr>
-<tr><td>wgpu / Linux</td><td>Rgba16Float</td><td>Explicit sRGB preview; wide placement returns an error; macOS wgpu pixel tests, Linux native QA pending</td></tr>
+<tr><td>wgpu / Linux</td><td>Rgba16Float</td><td>Linear P3 on a Wayland window with accepted wide SDR. Choose the sRGB preview on X11 or when negotiation fails.</td></tr>
 <tr><td>Wasm WebGPU / WebGL2</td><td>Rgba16Float through wgpu</td><td>Explicit sRGB preview; both browser demos manually tested; no browser wide presentation claim</td></tr>
 </tbody></table>
 <p>Unsupported texture/device limits fail rather than quantizing to RGBA8. A native

@@ -20,6 +20,37 @@
 </aside>
 <main id="content" tabindex="-1">
 <p><a href="index.html">← Overview</a></p><article class="extension-document"><h1 id="whats-new">What's new</h1>
+<h2 id="xgpui-10-0-0">XGPUI 10.0.0 — wide color on Wayland and desktop integration</h2>
+<p><strong>Upgrading from 9.x?</strong> XGPUI now exposes AccessKit 0.25. Update your platform and extension crates together so they share the same window, element and accessibility types. See <a href="gpui-public-api.html#core-10-accesskit">how to migrate</a>.</p>
+<ul>
+<li><strong>Wayland.</strong> On supported compositors, <a href="high-gamut-windows.html#wayland">wide SDR windows</a> blend layers and blur in linear Display P3. You can capture the result before display conversion. X11 and XWayland keep the sRGB preview.</li>
+<li><strong>Windows and macOS.</strong> Wide windows can use <a href="high-gamut-windows.html#wide-window-backgrounds">transparent and blurred backgrounds</a>. Windows also supports Mica, path-masked shaders and backdrop effects. Pair <code>xgpui-shader</code> 0.11.0 with the 9.0.0 Windows and wgpu backends for correct color conversion.</li>
+<li><strong>Desktop shell.</strong> A <a href="shell.html#close-requests">custom Close button</a> can honor the same unsaved-work check as the native button. Windows reports changes to accent, contrast, motion and text size. On X11, live headers account for scaling already included in window DPI.</li>
+<li><strong>GPU interop.</strong> Linux engines using ash can <a href="gpu-interop.html#vulkan-target">present Vulkan images</a> after waiting for their own producer fence.</li>
+</ul>
+<p>Check <a href="https://github.com/gpui-luma-dev/xgpui/issues/667">release issue #667</a> for publication status and <a href="https://github.com/gpui-luma-dev/xgpui/releases">GitHub releases</a> for verified packages.</p>
+<details><summary>Crate versions for XGPUI 10</summary><table><thead><tr><th>Crate</th><th>Previous</th><th>This release</th></tr></thead><tbody>
+<tr><td><a href="crates/gpui.html"><code>xgpui</code></a></td><td>9.0.1</td><td>10.0.0</td></tr>
+<tr><td><a href="crates/gpui-apple.html"><code>xgpui-apple</code></a></td><td>10.0.0</td><td>11.0.0</td></tr>
+<tr><td><a href="crates/xgpui-canvas.html"><code>xgpui-canvas</code></a></td><td>0.10.0</td><td>0.11.0</td></tr>
+<tr><td><a href="crates/xgpui-color.html"><code>xgpui-color</code></a></td><td>0.5.1</td><td>0.5.1 (unchanged)</td></tr>
+<tr><td><a href="crates/xgpui-curve.html"><code>xgpui-curve</code></a></td><td>0.9.0</td><td>0.10.0</td></tr>
+<tr><td><a href="crates/xgpui-gamut.html"><code>xgpui-gamut</code></a></td><td>0.11.0</td><td>0.12.0</td></tr>
+<tr><td><a href="crates/xgpui-gpu-interop.html"><code>xgpui-gpu-interop</code></a></td><td>0.9.0</td><td>0.10.0</td></tr>
+<tr><td><a href="crates/gpui-ios.html"><code>xgpui-ios</code></a></td><td>7.0.0</td><td>8.0.0</td></tr>
+<tr><td><a href="crates/gpui-linux.html"><code>xgpui-linux</code></a></td><td>8.0.0</td><td>9.0.0</td></tr>
+<tr><td><a href="crates/gpui-macos.html"><code>xgpui-macos</code></a></td><td>10.0.1</td><td>11.0.0</td></tr>
+<tr><td><a href="crates/gpui-macros.html"><code>xgpui-macros</code></a></td><td>1.0.8</td><td>1.0.9</td></tr>
+<tr><td><a href="crates/xgpui-media.html"><code>xgpui-media</code></a></td><td>0.13.0</td><td>0.14.0</td></tr>
+<tr><td><a href="crates/xgpui-parley.html"><code>xgpui-parley</code></a></td><td>0.15.0</td><td>0.16.0</td></tr>
+<tr><td><a href="crates/gpui-platform.html"><code>xgpui-platform</code></a></td><td>8.0.0</td><td>9.0.0</td></tr>
+<tr><td><a href="crates/xgpui-shader.html"><code>xgpui-shader</code></a></td><td>0.10.1</td><td>0.11.0</td></tr>
+<tr><td><a href="crates/xgpui-shell.html"><code>xgpui-shell</code></a></td><td>0.9.0</td><td>0.10.0</td></tr>
+<tr><td><a href="crates/xgpui-svg.html"><code>xgpui-svg</code></a></td><td>0.9.0</td><td>0.10.0</td></tr>
+<tr><td><a href="crates/gpui-web.html"><code>xgpui-web</code></a></td><td>8.0.0</td><td>9.0.0</td></tr>
+<tr><td><a href="crates/gpui-wgpu.html"><code>xgpui-wgpu</code></a></td><td>8.0.0</td><td>9.0.0</td></tr>
+<tr><td><a href="crates/gpui-windows.html"><code>xgpui-windows</code></a></td><td>8.0.1</td><td>9.0.0</td></tr>
+</tbody></table></details>
 <h2 id="xgpui-shader-0-10-1">xgpui-shader 0.10.1 and xgpui-windows 8.0.1 — continuous corners</h2>
 <p>A compatible release: smoother corners for painted surfaces, and an input method fix on Windows.</p>
 <ul>
