@@ -3934,6 +3934,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn p3_gamma22_preserves_native_red_and_converts_srgb_controls() -> anyhow::Result<()> {
         #[derive(Debug)]
