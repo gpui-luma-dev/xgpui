@@ -626,29 +626,29 @@ impl Lab {
     }
 
     fn preference(
-        &self,
-        name: &str,
+        name: &'static str,
         detected: String,
         effective: String,
         choices: Vec<Stateful<Div>>,
-    ) -> AnyElement {
+    ) -> Stateful<Div> {
         div()
+            .id(name)
+            .role(Role::Group)
+            .aria_label(name)
+            .aria_description(format!(
+                "Detected: {detected}. Resolved client frame: {effective}"
+            ))
             .flex()
             .flex_col()
             .gap_2()
             .py_3()
             .border_b_1()
             .border_color(rgb(0x334155))
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(name.to_owned()),
-            )
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
             .child(format!(
                 "Detected: {detected}  ·  Resolved client frame: {effective}"
             ))
             .child(div().flex().flex_wrap().gap_2().children(choices))
-            .into_any_element()
     }
     fn platform_preferences(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let desktop = cx.desktop_preferences();
@@ -1023,7 +1023,7 @@ impl Render for Lab {
             )
         })
         .collect();
-        preferences.push(self.preference(
+        preferences.push(Self::preference(
             "Contrast",
             detected(desktop.high_contrast),
             resolved.high_contrast.to_string(),
@@ -1052,7 +1052,7 @@ impl Render for Lab {
             )
         })
         .collect();
-        preferences.push(self.preference(
+        preferences.push(Self::preference(
             "Focus accent",
             detected(desktop.accent_color),
             format!("#{:06X}", resolved.accent),
@@ -1082,7 +1082,7 @@ impl Render for Lab {
             )
         })
         .collect();
-        preferences.push(self.preference(
+        preferences.push(Self::preference(
             "Logical text/target scale",
             detected(desktop.text_scale),
             format!("{:.0}%", resolved.text_scale * 100.),
@@ -1134,7 +1134,7 @@ impl Render for Lab {
                 )
             })
             .collect();
-            preferences.push(self.preference(
+            preferences.push(Self::preference(
                 name,
                 detected(raw),
                 format!("{effective:?}"),
@@ -1164,7 +1164,7 @@ impl Render for Lab {
             )
         })
         .collect();
-        preferences.push(self.preference(
+        preferences.push(Self::preference(
             "Frame typography",
             detected(desktop.font.clone()),
             format!(
@@ -1198,7 +1198,7 @@ impl Render for Lab {
             )
         })
         .collect();
-        preferences.push(self.preference(
+        preferences.push(Self::preference(
             "Reduced motion policy (frame has no animation)",
             detected(desktop.reduced_motion),
             resolved.reduced_motion.to_string(),
@@ -1410,7 +1410,7 @@ impl Render for Lab {
                             .child(operations)
                             .child(section(
                                 "Detected preferences and per-window overrides",
-                                preferences,
+                                preferences.into_iter().map(IntoElement::into_any_element),
                             ))
                             .child(self.button(
                                 "reset",
@@ -1708,6 +1708,25 @@ mod tests {
         });
         assert!(!visual.simulate_close());
         assert!(visual.simulate_close());
+    }
+
+    #[test]
+    fn preference_groups_expose_the_setting_and_resolved_value() {
+        for name in [
+            "Title-bar double-click",
+            "Title-bar middle-click",
+            "Title-bar right-click",
+        ] {
+            let group = Lab::preference(name, "Menu".into(), "Minimize".into(), vec![]);
+            assert_eq!(group.a11y_role(), Some(Role::Group));
+            let mut node = accesskit::Node::new(Role::Group);
+            group.write_a11y_info(&mut node);
+            assert_eq!(node.label(), Some(name));
+            assert_eq!(
+                node.description(),
+                Some("Detected: Menu. Resolved client frame: Minimize")
+            );
+        }
     }
 
     #[gpui::test]
