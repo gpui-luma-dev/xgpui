@@ -1802,7 +1802,7 @@ impl PlatformWindow for X11Window {
             .renderer
             .as_mut()
             .ok_or_else(|| anyhow::anyhow!("window renderer is unavailable"))?
-            .render_to_image(scene)
+            .render_to_image(scene, false)
     }
 
     fn draw(&self, scene: &Scene) {

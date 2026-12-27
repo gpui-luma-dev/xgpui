@@ -3154,10 +3154,20 @@ impl WgpuRenderer {
     /// Replays the window scene into a private RGBA8 target using the window's
     /// device and atlas. Returns a clipped sRGB preview with the surface alpha
     /// convention. Does not acquire or present a surface.
-    pub fn render_to_image(&mut self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
+    /// Pass the negotiated wide SDR mode even before the first presentation.
+    pub fn render_to_image(
+        &mut self,
+        scene: &Scene,
+        wide: bool,
+    ) -> anyhow::Result<image::RgbaImage> {
         anyhow::ensure!(!self.device_lost(), "cannot capture a lost device");
         let RendererState::Ready { core, .. } = &mut self.state else {
             anyhow::bail!("cannot capture an unconfigured window");
+        };
+        core.encoding = match (wide, self.display_p3) {
+            (true, true) => SdrEncoding::DisplayP3,
+            (true, false) => SdrEncoding::P3Gamma22,
+            _ => SdrEncoding::Srgb,
         };
         let (width, height) = (self.surface_config.width, self.surface_config.height);
         anyhow::ensure!(width > 0 && height > 0, "empty window capture");
@@ -3880,6 +3890,41 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
+    #[test]
+    fn wide_sdr_transparent_quads_use_associated_alpha() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let size = device_size(16, 16);
+        renderer.ensure_render_target(size)?;
+        let core = &mut renderer.core;
+        let resources = &mut core.resources;
+        resources.pipelines = WgpuRendererCore::create_pipelines(
+            &resources.device,
+            &resources.bind_group_layouts,
+            core.target_format,
+            wgpu::CompositeAlphaMode::PreMultiplied,
+            core.rendering_params.path_sample_count,
+            core.dual_source_blending,
+            core.uses_texture_instance_data,
+        );
+        let mut scene = Scene::default();
+        scene.insert_primitive(solid_quad(0., 0., 8., 16., gpui::rgba(0xff000080).into()));
+        scene.finish();
+        for (encoding, expected) in [
+            (SdrEncoding::P3Gamma22, [117, 27, 20, 128]),
+            (SdrEncoding::DisplayP3, [117, 26, 18, 128]),
+        ] {
+            renderer.core.encoding = encoding;
+            let view = &renderer.render_target.as_ref().unwrap().view;
+            renderer
+                .core
+                .render_frame(&scene, view, size, true, wgpu::Color::TRANSPARENT)?;
+            let image = renderer.read_image()?;
+            assert_pixel(&image, 4, 8, expected);
+            assert_pixel(&image, 12, 8, [0; 4]);
+        }
+        Ok(())
+    }
+
     #[test]
     fn p3_gamma22_preserves_native_red_and_converts_srgb_controls() -> anyhow::Result<()> {
         #[derive(Debug)]

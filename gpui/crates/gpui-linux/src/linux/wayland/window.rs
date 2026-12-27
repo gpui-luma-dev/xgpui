@@ -2199,13 +2199,13 @@ impl PlatformWindow for WaylandWindow {
 
     #[cfg(feature = "test-support")]
     fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
-        self.0
-            .state
-            .try_borrow_mut()?
+        let mut state = self.0.state.try_borrow_mut()?;
+        let wide = state.color.as_ref().is_some_and(|color| color.wide);
+        state
             .renderer
             .as_mut()
             .ok_or_else(|| anyhow::anyhow!("window renderer is unavailable"))?
-            .render_to_image(scene)
+            .render_to_image(scene, wide)
     }
 
     fn draw(&self, scene: &Scene) {
