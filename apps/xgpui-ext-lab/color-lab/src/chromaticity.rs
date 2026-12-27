@@ -16,6 +16,8 @@ use xgpui_media::{
 /// The offscreen renderer behind the composition tests.
 #[cfg(all(test, target_os = "macos"))]
 use gpui_apple::metal_renderer::MetalHeadlessRenderer as HeadlessRenderer;
+#[cfg(all(test, target_os = "linux"))]
+use gpui_wgpu::WgpuHeadlessRenderer as HeadlessRenderer;
 #[cfg(all(test, target_os = "windows"))]
 use gpui_windows::Dx11HeadlessRenderer as HeadlessRenderer;
 

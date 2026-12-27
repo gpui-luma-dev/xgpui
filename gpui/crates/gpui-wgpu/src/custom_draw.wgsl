@@ -53,6 +53,12 @@ fn rec2020_to_p3(c: vec3<f32>) -> vec3<f32> {
     if p.viewport.w > 1.5 && color.a > 0. { color = vec4(color.rgb / color.a, color.a); }
     let wide = p.linear.w > 0.5;
     let native_wide = wide && (p.linear.y == 2. || p.linear.y == 4.);
+    // Native float samples already have linear P3 primaries. Avoid a lossy
+    // round trip through linear sRGB when no adjustment was requested.
+    if native_wide && p.linear.x == 0. {
+        if color.a <= 0. { return vec4(0.); }
+        return vec4(encode_p3(color.rgb / color.a), color.a * coverage * p.viewport.z);
+    }
     let processing = p.linear.x > 0.5 || p.linear.y > 0.5;
     var rgb = color.rgb;
     if p.linear.y > 0.5 {

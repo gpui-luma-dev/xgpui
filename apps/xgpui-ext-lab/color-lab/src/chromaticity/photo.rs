@@ -254,10 +254,10 @@ impl Lab {
                 )
                 .child(
                     self.button(
-                        if cfg!(any(target_os = "macos", target_os = "windows")) {
+                        if cfg!(any(target_os = "macos", target_os = "windows", target_os = "linux")) {
                             "Check displayed comparison (FP16)"
                         } else {
-                            "Displayed comparison (macOS, Windows only)"
+                            "Displayed comparison (native wide SDR required)"
                         }
                         .into(),
                         28,
@@ -286,7 +286,7 @@ mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
     use std::prelude::v1::test;
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     #[test]
     fn photo_native_and_preview_produce_different_composition_pixels() -> anyhow::Result<()> {
         use std::time::{Duration, Instant};
@@ -350,6 +350,7 @@ mod tests {
         }
         scene.finish();
         let mut renderer = crate::chromaticity::HeadlessRenderer::new()?;
+        #[cfg(not(target_os = "linux"))]
         renderer.set_color_mode(WindowColorMode::WideGamutSdr)?;
         let frame = loop {
             let frame = renderer.render_scene_to_linear_p3(
