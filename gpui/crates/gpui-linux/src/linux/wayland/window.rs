@@ -1218,7 +1218,8 @@ impl WaylandWindowStatePtr {
                 let mut state = self.state.borrow_mut();
 
                 if let Some(mut configure) = state.in_progress_configure.take() {
-                    let got_unmaximized = state.maximized && !configure.maximized;
+                    let restoring = state.maximized
+                        || (state.tiling.is_tiled() && !configure.tiling.is_tiled());
                     let fullscreen_changed = state.fullscreen != configure.fullscreen;
                     let mode_changed = fullscreen_changed || state.maximized != configure.maximized;
                     state.fullscreen = configure.fullscreen;
@@ -1235,18 +1236,13 @@ impl WaylandWindowStatePtr {
                             state.resize_throttle = true;
                         }
                         if !configure.fullscreen && !configure.maximized {
-                            configure.size = compute_outer_size(
+                            configure.size = windowed_size(
                                 state.inset(),
                                 configure.size,
                                 state.tiling,
-                                got_unmaximized.then_some(state.window_bounds.size),
+                                restoring,
+                                &mut state.window_bounds,
                             );
-                            if let Some(size) = configure.size {
-                                state.window_bounds = Bounds {
-                                    origin: Point::default(),
-                                    size,
-                                };
-                            }
                         }
                     }
                     let resized = configure.size.is_some_and(|size| size != state.bounds.size);
@@ -2789,18 +2785,27 @@ impl ResizeEdgeWaylandExt for ResizeEdge {
     }
 }
 
-/// A configure supplies inner geometry, excluding exposed client insets.
-/// Saved outer bounds are only a fallback for a sizeless unmaximize:
-/// the last saved size may belong to a different tile or floating state.
-fn compute_outer_size(
+/// Keep the last floating bounds across tile changes. Mutter can leave the
+/// size unspecified when restoring after switching between tiles.
+fn windowed_size(
     inset: Pixels,
-    new_size: Option<Size<Pixels>>,
+    requested: Option<Size<Pixels>>,
     tiling: Tiling,
-    restore_size: Option<Size<Pixels>>,
+    restoring: bool,
+    floating: &mut Bounds<Pixels>,
 ) -> Option<Size<Pixels>> {
-    let Some(mut new_size) = new_size else {
-        return restore_size;
+    let Some(requested) = requested else {
+        return restoring.then_some(floating.size);
     };
+    let outer = compute_outer_size(inset, requested, tiling);
+    if !tiling.is_tiled() {
+        *floating = Bounds::new(Point::default(), outer);
+    }
+    Some(outer)
+}
+
+/// A configure supplies inner geometry, excluding exposed client insets.
+fn compute_outer_size(inset: Pixels, mut new_size: Size<Pixels>, tiling: Tiling) -> Size<Pixels> {
     if !tiling.top {
         new_size.height += inset;
     }
@@ -2814,7 +2819,7 @@ fn compute_outer_size(
         new_size.width += inset;
     }
 
-    Some(new_size)
+    new_size
 }
 
 fn inset_by_tiling(mut bounds: Bounds<Pixels>, inset: Pixels, tiling: Tiling) -> Bounds<Pixels> {
@@ -2852,19 +2857,37 @@ mod configure_tests {
             left: false,
             ..Tiling::tiled()
         };
-        for (tiling, requested, expected) in [
-            (Tiling::default(), Some(tile), size(px(810.), px(1106.))),
-            (Tiling::default(), None, saved),
-            (left, None, saved),
-            (left, Some(tile), size(px(805.), px(1096.))),
-            (right, Some(tile), size(px(805.), px(1096.))),
-            (Tiling::tiled(), Some(tile), tile),
+        let mut floating = Bounds::new(Point::default(), saved);
+        assert_eq!(
+            windowed_size(px(5.), None, left, true, &mut floating),
+            Some(saved)
+        );
+        let mut previous = Tiling::tiled();
+        for (tiling, requested, expected, x) in [
+            (left, Some(tile), size(px(805.), px(1096.)), 0.),
+            (right, Some(tile), size(px(805.), px(1096.)), 5.),
+            (Tiling::default(), None, saved, 5.),
+            (Tiling::tiled(), Some(tile), tile, 0.),
+            (Tiling::default(), Some(tile), size(px(810.), px(1106.)), 5.),
         ] {
-            assert_eq!(
-                compute_outer_size(px(5.), requested, tiling, Some(saved)),
-                Some(expected),
-                "{tiling:?}"
+            let outer = windowed_size(
+                px(5.),
+                requested,
+                tiling,
+                previous.is_tiled() && !tiling.is_tiled(),
+                &mut floating,
             );
+            assert_eq!(outer, Some(expected), "{tiling:?}");
+            let inner = inset_by_tiling(Bounds::new(Point::default(), expected), px(5.), tiling);
+            assert_eq!(inner.origin.x, px(x));
+            assert_eq!(inner.origin.y, if tiling.top { px(0.) } else { px(5.) });
+            assert_eq!(inner.size, requested.unwrap_or(size(px(1050.), px(810.))));
+            previous = tiling;
         }
+        assert_eq!(floating.size, size(px(810.), px(1106.)));
+        assert_eq!(
+            windowed_size(px(5.), None, Tiling::default(), false, &mut floating),
+            None
+        );
     }
 }
