@@ -48,6 +48,15 @@ fn main() {
                                 window.client_inset().is_some_and(|inset| inset > px(0.)),
                                 "client-decorated window must have the shared resize frame"
                             );
+                            if cx.compositor_name() == "X11" {
+                                window.request_decorations(WindowDecorations::Server);
+                                assert_eq!(window.window_decorations(), Decorations::Server);
+                                assert_eq!(
+                                    window.inner_window_bounds(),
+                                    window.window_bounds(),
+                                    "server decoration requests must clear client insets immediately"
+                                );
+                            }
                         }
                         Decorations::Server => assert_eq!(window.client_inset(), Some(px(0.))),
                     }

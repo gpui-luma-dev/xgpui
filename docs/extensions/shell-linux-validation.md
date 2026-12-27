@@ -93,3 +93,38 @@ Shell Lab with `--client-decorations`. Orca announced the toolbar buttons
 and Close on both desktops, plus Minimize and Maximize on KDE. These checks
 used Orca speech output logs and virtual input. Audio playback, physical
 keyboard layouts and other IME engines remain unverified.
+
+## XWayland decorations, scaling and input
+
+Tested Xwayland 24.1.15 on the Fedora 45 stack above with GNOME Shell
+51.2 and KWin 6.8.4 on separate 1920 × 1200 virtual outputs. Unset
+`WAYLAND_DISPLAY` for the labs and verified the X11 client IDs, frame
+properties, window geometry and input focus on each private display.
+
+- Start Shell Lab with `--client-decorations --standard-titlebar` at 125%.
+  A floating client frame reported 6 device pixels on each edge. Double-click
+  the header to maximize it. All four insets become zero and return on restore.
+- Alternate **Request Server** and **Request Client** while floating and
+  maximized. KWin restored its 28-pixel server title bar only after GPUI
+  deleted `_GTK_FRAME_EXTENTS` before changing the Motif hints. Leaving the
+  property set to zero previously produced a window with no title bar.
+  Mutter added a 37-pixel server title bar and removed the parent frame in
+  client mode. Its old frame extents could remain readable after removal,
+  so verify the parent window as well as the property.
+- Press Tab after requesting server decorations. Both desktops focused
+  **Reset everything**. Previously Mutter moved focus off the application
+  when it reparented the window. With Text Lab in front, changing Shell Lab
+  decorations via AT-SPI left Text Lab focused on both desktops.
+- Set `Xft.dpi` to 120 and 144 in turn, relaunching Text Lab with
+  `--workload composition --backend native` and no GPUI scale override.
+  Entry heights measured 47 and 57 device pixels. Type `abc`, Left,
+  Backspace, Tab, `x`, Shift+Tab. The fields read `ac` and `x`. Click the
+  second field, select all, type `y`, select all, copy, Shift+Tab, End and
+  paste. Both desktops returned `acy` and `y`. Keep the virtual keyboard
+  connected on GNOME to avoid losing the first key during device setup.
+
+The X11 client case in `just window-probes linux` checks that switching to
+server decorations clears cached insets immediately. A live window manager
+is still needed to check the actual title bar and focus. These runs exercise
+startup DPI settings on one virtual output. They do not cover physical
+mixed-DPI moves, a standalone X11 session or a physical keyboard.
