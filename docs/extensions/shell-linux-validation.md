@@ -44,3 +44,27 @@ window geometry and KWin's frame and client rectangles.
   across mode changes. The headless test
   `negotiated_frame_owns_the_title_and_controls_but_keeps_lab_actions`
   checks that the toolbar omits its window title when the compositor owns it.
+
+## Text editing, shortcuts and focus
+
+Ran Text Lab with `--workload composition` on isolated GNOME Shell 51.2
+and KWin 6.8.4 Wayland sessions. The native and Parley backends both
+passed this regression check using compositor keyboard events and private
+clipboards.
+
+1. In the first field, type `abc`, press Left and Backspace, then press Tab.
+2. Type `x`, press Shift+Tab and use Ctrl+A, Ctrl+C. The clipboard should
+   contain `ac`. Before the fix both desktops returned `acx`.
+3. Press Tab and repeat Ctrl+A, Ctrl+C. The clipboard should contain `x`.
+
+With the native backend, also verified Shift+Right selection, replacement,
+cut, paste and pointer focus. Shift+Tab from the first field reached the
+GNOME client header. With KWin server decorations it wrapped to the second
+field. A temporary build requesting client decorations on both desktops
+counted one application action per Ctrl+K press, first in the editor and
+then on a title-bar control. Typing while the control had focus left the
+editor unchanged. The shortcut was only present in the test build.
+
+The headless check is `tab_routes_editing_between_fields_and_shell_controls`.
+Live input method composition and physical keyboard layouts were outside
+this run.
