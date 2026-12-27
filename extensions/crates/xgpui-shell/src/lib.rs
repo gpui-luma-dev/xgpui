@@ -26,6 +26,16 @@ thread_local! {
     // Platform title reads are macOS-only. Keep the shell chrome's title locally.
     static SHELL_TITLES: RefCell<HashMap<WindowId, String>> = RefCell::new(HashMap::new());
 }
+
+struct ShellTitleCleanup {
+    _subscription: Subscription,
+}
+impl Global for ShellTitleCleanup {}
+
+fn remove_shell_title(id: WindowId) {
+    let _ = SHELL_TITLES.try_with(|titles| titles.borrow_mut().remove(&id));
+}
+
 pub trait ShellWindowTitle {
     fn set_shell_title(&mut self, title: &str);
     fn shell_title(&self) -> String;
@@ -103,6 +113,13 @@ fn open_shell(
     shell: ShellOptions,
     build: impl FnOnce(&mut Window, &mut App) -> (Option<AnyView>, AnyView),
 ) -> anyhow::Result<WindowHandle<ShellWindow>> {
+    // The root view can outlive its window. Observe closure once per app.
+    if !app.has_global::<ShellTitleCleanup>() {
+        let subscription = app.on_window_closed(|_, id| remove_shell_title(id));
+        app.set_global(ShellTitleCleanup {
+            _subscription: subscription,
+        });
+    }
     let show_chrome = options.show;
     let initial_title = options
         .titlebar
@@ -214,7 +231,8 @@ impl ShellWindow {
 }
 impl Drop for ShellWindow {
     fn drop(&mut self) {
-        let _ = SHELL_TITLES.try_with(|titles| titles.borrow_mut().remove(&self.window_id));
+        // Also cover root replacement and shutdown without a close event.
+        remove_shell_title(self.window_id);
     }
 }
 impl Render for ShellWindow {
@@ -1716,16 +1734,20 @@ mod lifecycle_tests {
             assert_eq!(window.shell_title(), "Second")
         })
         .unwrap();
-        cx.update_window(*one, |_, window, _| {
-            assert_eq!(window.shell_title(), "Updated");
-            window.remove_window();
-        })
-        .unwrap();
+        // A caller can retain the root view beyond the native window's lifetime.
+        let retained_root = cx
+            .update_window(*one, |root, window, _| {
+                assert_eq!(window.shell_title(), "Updated");
+                window.remove_window();
+                root
+            })
+            .unwrap();
         cx.run_until_parked();
         SHELL_TITLES.with(|titles| {
             assert!(!titles.borrow().contains_key(&one_id));
             assert!(titles.borrow().contains_key(&two_id));
         });
+        drop(retained_root);
         cx.update_window(*two, |_, window, _| window.remove_window())
             .unwrap();
         cx.run_until_parked();
