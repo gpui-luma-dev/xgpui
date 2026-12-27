@@ -695,9 +695,6 @@ fn render_titlebar(
                 .flex()
                 .items_center()
                 .justify_center()
-                .when(interactive && titlebar.is_none(), |title| {
-                    app_titlebar::bind_drag_region(title, preferences, false, window, cx)
-                })
                 .child(titlebar.unwrap_or_else(|| {
                     div()
                         .w_full()
@@ -707,7 +704,12 @@ fn render_titlebar(
                         .into_any_element()
                 })),
         )
-        .child(right);
+        .child(right)
+        // The balancing space beside the buttons is also native drag space.
+        // App-composed headers provide their own explicit drag regions.
+        .when(interactive && !custom_header, |title| {
+            app_titlebar::bind_drag_region(title, preferences, false, window, cx)
+        });
     title.into_any_element()
 }
 
@@ -869,16 +871,18 @@ fn presented_control(
                     cx.notify();
                 })
             })
-            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                // Never let a control press start a window drag. On Windows the
+            .on_any_mouse_down(move |event, _, cx| {
+                // Keep title-bar actions off the controls. On Windows the
                 // press must reach the platform's caption-button handling.
                 if !NATIVE_CAPTION_CLICKS {
                     cx.stop_propagation();
                 }
-                down_state.update(cx, |state, cx| {
-                    state.pressed = true;
-                    cx.notify();
-                })
+                if event.button == MouseButton::Left {
+                    down_state.update(cx, |state, cx| {
+                        state.pressed = true;
+                        cx.notify();
+                    });
+                }
             })
             .on_mouse_up(MouseButton::Left, move |_, _, cx| {
                 up_state.update(cx, |state, cx| {
@@ -1385,7 +1389,7 @@ mod frame {
                     !(cfg!(target_os = "windows") && id == WindowButton::Maximize.id()),
                     |s| s.tooltip(move |_, cx| cx.new(|_| ControlTooltip(label)).into()),
                 )
-                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                .on_any_mouse_down(|_, _, cx| {
                     if !NATIVE_CAPTION_CLICKS {
                         cx.stop_propagation()
                     }
@@ -1831,6 +1835,47 @@ mod preview_tests {
             state.tiling = self.0;
             state.resizable = true;
             render_client_frame(state, div().into_any_element(), None, true, window, cx)
+        }
+    }
+
+    #[gpui::test]
+    fn titlebar_blank_margins_handle_presses_but_controls_do_not_drag(cx: &mut TestAppContext) {
+        cx.set_platform_info(PlatformInfo {
+            os: OperatingSystem::Linux,
+            target: PlatformTarget::Native,
+        });
+        let host = cx.open_window(size(px(600.), px(240.)), |_, _| {
+            TiledFrameHost(Tiling::default())
+        });
+        let mut visual = VisualTestContext::from_window(host.into(), cx);
+        visual.update(|window, app| window.draw(app).clear(app));
+        let header = visual.debug_bounds("shell-titlebar-bounds").unwrap();
+        let close = visual.debug_bounds("shell-control-close").unwrap();
+        let y = header.center().y;
+        for x in [header.left() + px(2.), header.right() - px(2.)] {
+            let position = point(x, y);
+            let result = visual.update(|window, app| {
+                window.dispatch_event(
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        position,
+                        button: MouseButton::Left,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                    app,
+                )
+            });
+            assert!(
+                !result.propagate,
+                "unhandled title bar press at {position:?}"
+            );
+            visual.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+        }
+        // A native move or window menu request panics on the test platform.
+        for button in [MouseButton::Right, MouseButton::Middle, MouseButton::Left] {
+            visual.simulate_mouse_down(close.center(), button, Modifiers::default());
+            visual.simulate_mouse_move(header.center(), button, Modifiers::default());
+            visual.simulate_mouse_up(header.center(), button, Modifiers::default());
         }
     }
 
