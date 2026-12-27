@@ -496,29 +496,30 @@ fn render_client_frame(
             CursorStyle::ResizeUpLeftDownRight,
         ),
     ];
-    frame = frame
-        .when(!maximized && !tiling.top, |s| s.pt(inset))
-        .when(!maximized && !tiling.bottom, |s| s.pb(inset))
-        .when(!maximized && !tiling.left, |s| s.pl(inset))
-        .when(!maximized && !tiling.right, |s| s.pr(inset))
-        .child(
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .when(!maximized && !tiling.is_tiled(), |s| {
-                    s.rounded(px(10.)).overflow_hidden()
-                })
-                .child(title)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .child(content),
-                ),
-        );
+    // Reserve corner space only where both adjacent edges can resize.
+    let edge_inset = |tiled: bool| if tiled { px(0.) } else { inset };
+    let top = edge_inset(tiling.top);
+    let bottom = edge_inset(tiling.bottom);
+    let left = edge_inset(tiling.left);
+    let right = edge_inset(tiling.right);
+    frame = frame.pt(top).pb(bottom).pl(left).pr(right).child(
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .when(!maximized && !tiling.is_tiled(), |s| {
+                s.rounded(px(10.)).overflow_hidden()
+            })
+            .child(title)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(content),
+            ),
+    );
     if interactive && !maximized && state.resizable {
         for (index, (edge, enabled, cursor)) in edges.into_iter().enumerate() {
             if !enabled {
@@ -526,6 +527,7 @@ fn render_client_frame(
             }
             let region = div()
                 .id(("shell-resize", index))
+                .debug_selector(move || format!("shell-resize-{edge:?}"))
                 .absolute()
                 .cursor(cursor)
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -533,10 +535,10 @@ fn render_client_frame(
                     window.start_window_resize(edge);
                 });
             let region = match edge {
-                ResizeEdge::Top => region.top_0().left(inset).right(inset).h(inset),
-                ResizeEdge::Bottom => region.bottom_0().left(inset).right(inset).h(inset),
-                ResizeEdge::Left => region.left_0().top(inset).bottom(inset).w(inset),
-                ResizeEdge::Right => region.right_0().top(inset).bottom(inset).w(inset),
+                ResizeEdge::Top => region.top_0().left(left).right(right).h(inset),
+                ResizeEdge::Bottom => region.bottom_0().left(left).right(right).h(inset),
+                ResizeEdge::Left => region.left_0().top(top).bottom(bottom).w(inset),
+                ResizeEdge::Right => region.right_0().top(top).bottom(bottom).w(inset),
                 ResizeEdge::TopLeft => region.top_0().left_0().size(inset),
                 ResizeEdge::TopRight => region.top_0().right_0().size(inset),
                 ResizeEdge::BottomLeft => region.bottom_0().left_0().size(inset),
@@ -1777,6 +1779,57 @@ mod preview_tests {
                 ShellOptions::default(),
                 div().size_full().child("Content"),
             ))
+        }
+    }
+
+    struct TiledFrameHost(Tiling);
+
+    impl Render for TiledFrameHost {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let mut state = ClientFrameState::for_window(&ShellOptions::default(), window, cx);
+            state.tiling = self.0;
+            state.resizable = true;
+            render_client_frame(state, div().into_any_element(), None, true, window, cx)
+        }
+    }
+
+    #[gpui::test]
+    fn resize_edges_reach_tiled_neighbors(cx: &mut TestAppContext) {
+        for (tiling, horizontal, vertical, corner, start, end) in [
+            (
+                Tiling {
+                    top: true,
+                    left: true,
+                    ..Default::default()
+                },
+                "shell-resize-Bottom",
+                "shell-resize-Right",
+                "shell-resize-BottomRight",
+                0.,
+                195.,
+            ),
+            (
+                Tiling {
+                    bottom: true,
+                    right: true,
+                    ..Default::default()
+                },
+                "shell-resize-Top",
+                "shell-resize-Left",
+                "shell-resize-TopLeft",
+                5.,
+                200.,
+            ),
+        ] {
+            let host = cx.open_window(size(px(200.), px(200.)), move |_, _| TiledFrameHost(tiling));
+            let mut visual = VisualTestContext::from_window(host.into(), cx);
+            visual.update(|window, app| window.draw(app).clear(app));
+            let row = visual.debug_bounds(horizontal).unwrap();
+            let column = visual.debug_bounds(vertical).unwrap();
+            assert_eq!((row.left(), row.right()), (px(start), px(end)));
+            assert_eq!((column.top(), column.bottom()), (px(start), px(end)));
+            assert!(visual.debug_bounds(corner).is_some());
+            assert!(visual.debug_bounds("shell-resize-TopRight").is_none());
         }
     }
 
