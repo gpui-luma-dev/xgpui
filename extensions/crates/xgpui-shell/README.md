@@ -115,7 +115,9 @@ On GNOME, the client frame follows the window manager’s button layout. An empt
 
 On KDE Plasma, the Linux backend reads KWin’s left and right button settings with `kreadconfig6` or `kreadconfig5`. If the KWin reader is unavailable, the portal’s GNOME layout is used when present. The frame follows the configured order of minimize, maximize and close, including empty sides. It skips spacers and KWin-specific actions. For double-click and active title-bar middle and right clicks, each supported KWin action (Nothing, Maximize, Minimize or Operations menu) takes precedence over the GNOME portal value. Missing or unsupported actions fall back individually to the portal and then to shell defaults. Per-window overrides take precedence over both sources.
 
-Native settings refresh every 15 seconds with the portal connected and every five seconds during a portal outage.
+The Linux backend watches the Settings portal’s D-Bus name. When the service disappears, the backend reads native settings and clears optional preferences that have no fallback. When the service returns, the backend subscribes again and reads a fresh snapshot, even if the new service sends no change signal.
+
+The backend also refreshes native settings every 15 seconds while connected and retries after five seconds on failure. These timers cover sessions that restrict D-Bus notifications. Each portal request has a five-second timeout.
 
 Desktop font descriptions style the shell title. Use `ShellOptions::resolved_preferences_for_app(cx)` for live title bars and previews. It uses GPUI’s additional text scale, so X11 windows whose DPI already includes the desktop setting apply it only once. Explicit `text_scale` overrides still set the logical multiplier (0.5–4). Use `resolved_preferences(&desktop)` for standalone snapshots with the raw desktop value. Reduced motion is exposed as policy; the static frame has no animations. Application content retains its own styling.
 

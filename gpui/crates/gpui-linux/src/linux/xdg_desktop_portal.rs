@@ -3,6 +3,7 @@
 //! This module uses the [ashpd] crate
 
 use ashpd::desktop::settings::{Namespace, Settings};
+use ashpd::zbus;
 use calloop::channel::{Channel, Sender};
 use calloop::{EventSource, Poll, PostAction, Readiness, Token, TokenFactory};
 use futures::future::{Either, select};
@@ -65,15 +66,80 @@ async fn listen(sender: Sender<Event>) -> anyhow::Result<()> {
     let session = desktop_settings::current();
     let mut previous = None;
     loop {
-        if let Err(error) = listen_session(&sender, &mut previous, session).await {
-            log::debug!("desktop settings unavailable; retrying: {error:#}");
-            let snapshot = desktop_settings::read(session)
-                .await
-                .with_last_known_window_settings(previous.as_ref());
-            snapshot.emit_changes(previous.as_ref(), &sender)?;
-            previous = Some(snapshot);
+        let result = async {
+            let connection = bounded(zbus::Connection::session()).await??;
+            listen_on_bus(&sender, session, &mut previous, connection).await
         }
-        smol::Timer::after(Duration::from_secs(5)).await;
+        .await;
+        if let Err(error) = result {
+            log::debug!("desktop settings bus unavailable; retrying: {error:#}");
+            emit_fallback(&sender, session, &mut previous).await?;
+            smol::Timer::after(Duration::from_secs(5)).await;
+        }
+    }
+}
+
+const PORTAL: &str = "org.freedesktop.portal.Desktop";
+
+async fn emit_fallback(
+    sender: &Sender<Event>,
+    session: Desktop,
+    previous: &mut Option<Snapshot>,
+) -> anyhow::Result<()> {
+    let snapshot = desktop_settings::read(session)
+        .await
+        .with_last_known_window_settings(previous.as_ref());
+    snapshot.emit_changes(previous.as_ref(), sender)?;
+    *previous = Some(snapshot);
+    Ok(())
+}
+
+async fn listen_on_bus(
+    sender: &Sender<Event>,
+    session: Desktop,
+    previous: &mut Option<Snapshot>,
+    connection: zbus::Connection,
+) -> anyhow::Result<()> {
+    // Subscribe before the first read, including when the portal hasn't started.
+    // A restricted bus may allow Settings calls without allowing owner watches.
+    let watch = bounded(async {
+        zbus::fdo::DBusProxy::new(&connection)
+            .await?
+            .receive_name_owner_changed_with_args(&[(0, PORTAL)])
+            .await
+    })
+    .await;
+    let mut owners = match watch {
+        Ok(Ok(stream)) => Either::Left(stream),
+        _ => Either::Right(futures::stream::pending()),
+    };
+    loop {
+        {
+            let read = listen_session(sender, previous, session, &connection);
+            pin_mut!(read);
+            match select(owners.next(), read).await {
+                Either::Left((Some(change), _)) => {
+                    // A replacement owner needs a fresh Settings proxy and snapshot.
+                    if change.args()?.new_owner().is_some() {
+                        continue;
+                    }
+                }
+                Either::Left((None, _)) => anyhow::bail!("desktop portal owner stream closed"),
+                Either::Right((result, _)) => {
+                    if let Err(error) = result {
+                        log::debug!("desktop settings unavailable; retrying: {error:#}");
+                    }
+                }
+            }
+        }
+        emit_fallback(sender, session, previous).await?;
+        // Keep the retry for absent interfaces and unresponsive providers, but
+        // wake immediately when a portal appears without sending SettingChanged.
+        if let Either::Left((None, _)) =
+            select(owners.next(), smol::Timer::after(Duration::from_secs(5))).await
+        {
+            anyhow::bail!("desktop portal owner stream closed");
+        }
     }
 }
 
@@ -81,8 +147,9 @@ async fn listen_session(
     sender: &Sender<Event>,
     previous: &mut Option<Snapshot>,
     session: Desktop,
+    connection: &zbus::Connection,
 ) -> anyhow::Result<()> {
-    let settings = bounded(Settings::new()).await??;
+    let settings = bounded(Settings::with_connection(connection.clone())).await??;
     // Subscribe before reading so an intervening preference change is not lost.
     let changes = bounded(settings.receive_setting_changed()).await??;
     pin_mut!(changes);
@@ -97,7 +164,7 @@ async fn listen_session(
         let snapshot = Snapshot::from_settings(&values, &fallback, session);
         snapshot.emit_changes(previous.as_ref(), sender)?;
         *previous = Some(snapshot);
-        // Periodic refresh detects portal owner restarts and removed settings even when
+        // Periodic refresh detects native changes and removed settings even when
         // no SettingChanged signal is delivered. Unrelated namespaces do not redraw.
         let refresh = smol::Timer::after(Duration::from_secs(15));
         pin_mut!(refresh);
@@ -380,6 +447,67 @@ mod tests {
 
     fn owned(value: impl Into<Value<'static>>) -> OwnedValue {
         value.into().try_into().unwrap()
+    }
+
+    struct MockSettings;
+
+    #[ashpd::zbus::interface(name = "org.freedesktop.portal.Settings", crate = "ashpd::zbus")]
+    impl MockSettings {
+        #[zbus(property)]
+        fn version(&self) -> u32 {
+            2
+        }
+
+        fn read_all(&self, _namespaces: Vec<String>) -> HashMap<String, Namespace> {
+            HashMap::from([(
+                NAMESPACES[0].into(),
+                HashMap::from([("contrast".into(), owned(1u32))]),
+            )])
+        }
+    }
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "private D-Bus integration test uses real I/O and a wall-clock deadline"
+    )]
+    fn portal_loss_and_return_interrupt_the_refresh_and_retry_timers() -> anyhow::Result<()> {
+        smol::block_on(async {
+            let (_bus, address) = super::super::test_bus::TestBus::start()?;
+            let server = zbus::connection::Builder::address(address.as_str())?
+                .serve_at("/org/freedesktop/portal/desktop", MockSettings)?
+                .name(PORTAL)?
+                .build()
+                .await?;
+            let client = zbus::connection::Builder::address(address.as_str())?
+                .build()
+                .await?;
+            let (sender, receiver) = calloop::channel::channel();
+            let _listener = smol::spawn(async move {
+                listen_on_bus(&sender, Desktop::Other, &mut None, client).await
+            });
+            for (step, expected) in [Some(true), None, Some(true)].into_iter().enumerate() {
+                if step == 1 {
+                    server.release_name(PORTAL).await?;
+                }
+                if step == 2 {
+                    server.request_name(PORTAL).await?;
+                }
+                let start = Instant::now();
+                loop {
+                    if let Ok(Event::DesktopPreferences(p)) = receiver.try_recv() {
+                        assert_eq!(p.high_contrast, expected);
+                        break;
+                    }
+                    anyhow::ensure!(
+                        start.elapsed() < Duration::from_secs(3),
+                        "no preference update at step {step}"
+                    );
+                    smol::Timer::after(Duration::from_millis(10)).await;
+                }
+            }
+            Ok(())
+        })
     }
 
     #[test]
