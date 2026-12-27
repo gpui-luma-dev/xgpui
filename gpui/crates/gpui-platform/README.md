@@ -8,8 +8,8 @@ backend for WebAssembly.
 
 ```toml
 [dependencies]
-gpui = { package = "xgpui", version = "9.0.0" }
-gpui_platform = { package = "xgpui-platform", version = "8.0.0" }
+gpui = { package = "xgpui", version = "10.0.0" }
+gpui_platform = { package = "xgpui-platform", version = "9.0.0" }
 ```
 
 The registry package is `xgpui-platform`; Rust code imports `gpui_platform`.
@@ -48,7 +48,7 @@ Platform behavior and native prerequisites remain backend-specific.
 
 ## Versioning and provenance
 
-xgpui framework packages use `1.0.0`; this is independent of the upstream
+XGPUI packages are versioned independently of the upstream
 `release/1.25.3` baseline. Derived from Zed's `gpui_platform` through
 [gpui-unofficial](https://github.com/gpui-archipelago/gpui-unofficial), captured at
 `39d276b1500d503ec6d37efcaaa0dc0c00730576` from Zed `v1.25.3`

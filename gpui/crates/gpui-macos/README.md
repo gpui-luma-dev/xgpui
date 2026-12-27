@@ -13,8 +13,8 @@ For application setup, use the matching framework packages:
 
 ```toml
 [dependencies]
-gpui = { package = "xgpui", version = "9.0.0" }
-gpui_platform = { package = "xgpui-platform", version = "8.0.0" }
+gpui = { package = "xgpui", version = "10.0.0" }
+gpui_platform = { package = "xgpui-platform", version = "9.0.0" }
 ```
 
 The registry package is `xgpui-macos`; its Rust library name is
@@ -45,7 +45,7 @@ in `just labs`, or run `just shell macos-cursors`.
 
 ## Versioning and provenance
 
-The xgpui framework version is `1.0.0`, independent of the upstream release.
+XGPUI packages are versioned independently of the upstream release.
 This maintained downstream package derives from Zed's `gpui_macos` crate via
 [gpui-unofficial](https://github.com/gpui-archipelago/gpui-unofficial).
 The accepted capture is `release/1.25.3` at commit

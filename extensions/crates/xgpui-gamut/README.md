@@ -8,8 +8,8 @@ of existing UI paints.
 
 ```toml
 [dependencies]
-gpui = { package = "xgpui", version = "9.0.0" }
-xgpui-gamut = "0.11.0"
+gpui = { package = "xgpui", version = "10.0.0" }
+xgpui-gamut = "0.12.0"
 ```
 
 ## Enable wide content
@@ -32,7 +32,7 @@ painted()
     .child("Normal sRGB controls")
 ```
 
-Add `xgpui-shader = "0.10.1"` for that container example. The default producer can
+Add `xgpui-shader = "0.11.0"` for that container example. The default producer can
 also be used without the shader extension. Inspect the window's reported color
 status; requesting wide output is not proof that the display is presenting it.
 
@@ -90,5 +90,4 @@ for additions, affected public types and migration requirements.
 [Repository](https://github.com/gpui-luma-dev/xgpui) · [Release preparation](https://xgpui.dev/releasing.html) ·
 [Website](https://xgpui.dev/). Licensed under Apache-2.0.
 
-This extension uses its own `0.2.0` version, separate from xgpui framework
-`1.0.0` and the upstream GPUI baseline.
+This extension is versioned independently of xgpui and the upstream GPUI baseline.
