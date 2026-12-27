@@ -8,8 +8,8 @@ effects.
 
 ```toml
 [dependencies]
-gpui = { package = "xgpui", version = "9.0.0" }
-xgpui-svg = "0.9.0"
+gpui = { package = "xgpui", version = "10.0.0" }
+xgpui-svg = "0.10.0"
 ```
 
 ## Display a document
@@ -84,5 +84,4 @@ for additions, affected public types and migration requirements.
 [Repository](https://github.com/gpui-luma-dev/xgpui) · [Release preparation](https://xgpui.dev/releasing.html) ·
 [Website](https://xgpui.dev/). Licensed under Apache-2.0.
 
-This extension uses its own `0.2.0` version, separate from xgpui framework
-`1.0.0` and the upstream GPUI baseline.
+This extension is versioned independently of xgpui and the upstream GPUI baseline.

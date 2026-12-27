@@ -8,8 +8,8 @@ layout, input, text and scene primitives.
 
 ```toml
 [dependencies]
-gpui = { package = "xgpui", version = "9.0.1" }
-gpui_platform = { package = "xgpui-platform", version = "8.0.0" }
+gpui = { package = "xgpui", version = "10.0.0" }
+gpui_platform = { package = "xgpui-platform", version = "9.0.0" }
 ```
 
 The registry package is `xgpui`; its Rust library name remains `gpui`.
@@ -50,7 +50,7 @@ for font loading, window configuration and browser entry points.
 | `xgpui-parley` | Parley/HarfRust text shaping and rasterization. |
 | `xgpui-svg` | Progressive SVG elements and path effects. |
 
-Extensions use independent `0.2.0` versions and opt-in APIs. Rendering extensions
+Extensions use independent versions and opt-in APIs. Rendering extensions
 require xgpui's downstream integration changes; do not substitute an unrelated
 GPUI package with the same Rust import name. `xgpui-color` also works independently.
 
@@ -69,7 +69,7 @@ have their own platform limits.
 
 ## Versioning and provenance
 
-The xgpui framework version is `1.0.0`; it does not mirror Zed's version.
+XGPUI is versioned independently of Zed.
 The accepted baseline is `release/1.25.3` from
 [gpui-unofficial](https://github.com/gpui-archipelago/gpui-unofficial), commit
 `39d276b1500d503ec6d37efcaaa0dc0c00730576`. Its original source is

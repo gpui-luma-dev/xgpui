@@ -8,8 +8,8 @@ Add both crates:
 
 ```toml
 [dependencies]
-xgpui = "9.0.0"
-xgpui-shell = "0.9.0"
+xgpui = "10.0.0"
+xgpui-shell = "0.10.0"
 ```
 
 
@@ -149,7 +149,7 @@ Compared with the earlier local-only shell, scalar preference options are now op
 
 ## GPUI public API changes: additions and compatibility
 
-The shell uses additive core desktop-preference types, defaulted platform hooks and scoped App subscriptions. Existing platform implementers remain valid; no serialized representation changes. Its rendering and styling remain in this extension. The core 3.1.0 additions were approved and published in the previous release.
+The shell uses additive core desktop-preference types, defaulted platform hooks and scoped App subscriptions. Existing platform implementers remain valid; no serialized representation changes. Its rendering and styling remain in this extension. These additions shipped in xgpui 3.1.0.
 
 See [the core API ledger](https://xgpui.dev/gpui-public-api.html#desktop-preferences-for-shells) for the individual additions and why the backend seam belongs in core.
 
