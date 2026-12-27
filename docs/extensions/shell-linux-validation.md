@@ -128,3 +128,39 @@ server decorations clears cached insets immediately. A live window manager
 is still needed to check the actual title bar and focus. These runs exercise
 startup DPI settings on one virtual output. They do not cover physical
 mixed-DPI moves, a standalone X11 session or a physical keyboard.
+
+## Final nested desktop acceptance
+
+On Fedora 45 with GNOME Shell 51.2 and KWin 6.8.4, ran the updated
+`linux_windows` probe on each private 1920 × 1200 desktop. All 12 runs
+passed. Each desktop ran native Wayland three times and Xwayland 24.1.15
+at GPUI scales 1, 1.25 and 1.5. All six native traces passed
+`.github/linux/wayland-protocol-check.sh` with `--require-activation`.
+
+The previous probe failed on KWin because the Wayland shell keeps a
+5-pixel client inset ready for a later decoration switch. The new probe
+checks equal inner and outer bounds in server mode and smaller inner bounds
+on floating client frames. Each window vetoes one close, updates its title,
+renders again and accepts the next close. The probe checks both closures.
+
+Also exercised Shell Lab with `--client-decorations --standard-titlebar`
+on both native Wayland desktops using virtual pointer input, compositor
+shortcuts, AT-SPI actions and Wayland traces.
+
+- Changed the first window to compact size and a long title. Opened a
+  second window, blocked its first close and closed it on the second try.
+  The first window kept its own title.
+- Resized the right edge and bottom-right corner, dragged the header and
+  right-clicked it. Both compositors received the window menu request
+  with the pointer press serial. Also verified the minimize request.
+- Tiled left, maximized and restored. Each desktop returned to the resized
+  1060 × 770 geometry with 5-pixel insets. Fullscreen and exit restored
+  the same geometry.
+- Activated **Preview Fullscreen** through AT-SPI. It sent no fullscreen
+  request. **Fullscreen** and **Exit fullscreen** sent the real requests.
+  The preview and window command previously shared an accessible name.
+
+These are virtual desktop results. Physical monitor moves, Ubuntu GNOME,
+standalone X11, minimal compositors, Windows and macOS were outside this
+run. The local machine lacked Weston, Xvfb and Openbox, so the CI wrapper
+was not run locally.

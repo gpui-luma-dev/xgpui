@@ -567,7 +567,10 @@ impl Lab {
             .id(id)
             .debug_selector(|| label.to_owned())
             .role(Role::Button)
-            .aria_label(label.to_owned())
+            .aria_label(match action {
+                Action::PreviewMode(_) | Action::PreviewAppearance(_) => format!("Preview {label}"),
+                _ => label.to_owned(),
+            })
             .when_some(pressed, |button, value| button.aria_toggled(value.into()))
             .px_3()
             .py_1()
@@ -1739,16 +1742,31 @@ mod tests {
     fn button_accessibility_distinguishes_choices_from_commands(cx: &mut TestAppContext) {
         let (_, lab) = cx.update(|app| open_lab(app, WindowDecorations::Client, false).unwrap());
         lab.update(cx, |lab, cx| {
-            for (pressed, enabled) in [
-                (None, true),
-                (Some(false), true),
-                (Some(true), true),
-                (Some(true), false),
+            for (action, pressed, enabled, name) in [
+                (Action::Fullscreen, None, true, "Fullscreen"),
+                (
+                    Action::PreviewMode(PreviewMode::Fullscreen),
+                    Some(false),
+                    true,
+                    "Preview Fullscreen",
+                ),
+                (
+                    Action::PreviewMode(PreviewMode::Floating),
+                    Some(true),
+                    true,
+                    "Preview Fullscreen",
+                ),
+                (
+                    Action::PreviewMode(PreviewMode::Floating),
+                    Some(true),
+                    false,
+                    "Preview Fullscreen",
+                ),
             ] {
-                let button = lab.button("test", "Test", pressed, enabled, Action::Reset, cx);
+                let button = lab.button("test", "Fullscreen", pressed, enabled, action, cx);
                 let mut node = accesskit::Node::new(Role::Button);
                 button.write_a11y_info(&mut node);
-                assert_eq!(node.label(), Some("Test"));
+                assert_eq!(node.label(), Some(name));
                 assert_eq!(node.toggled(), pressed.map(Toggled::from));
                 assert_eq!(node.supports_action(AccessibleAction::Click), enabled);
                 assert_eq!(node.supports_action(AccessibleAction::Focus), enabled);
