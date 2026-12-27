@@ -626,7 +626,7 @@ cargo = ["test", "--features", "windows-window-tests", "--test", "windows_presen
 [[lab.task]]
 name = "shader"
 about = "xgpui-shader custom paint read back from a live window"
-platforms = ["windows", "macos"]
+platforms = ["windows", "macos", "linux"]
 profile = "dev"
 cargo = ["test", "--features", "shader-window-tests", "--test", "shader_window"]
 

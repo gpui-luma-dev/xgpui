@@ -479,8 +479,8 @@ pub trait Platform: 'static {
     /// Implemented on macOS and Windows, so the native window chrome (the window border
     /// and titlebar) of every window matches a dark app theme even when the system is in
     /// light mode (or vice versa). Windows applies it to open windows from the message
-    /// loop, so [`PlatformWindow::appearance`] follows shortly after. A no-op on other
-    /// platforms.
+    /// loop, so [`PlatformWindow::appearance`] follows shortly after. Linux updates GPUI-drawn
+    /// chrome without changing compositor decorations.
     fn set_window_appearance(&self, _appearance: Option<WindowAppearance>) {}
 
     /// Returns the window button layout configuration when supported.

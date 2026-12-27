@@ -87,6 +87,11 @@ impl SurfaceSlot {
 }
 
 impl EngineSurface {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn owns(&self, slot: &SurfaceSlot) -> bool {
+        self.0.ring.owns(&slot.writing)
+    }
+
     pub(crate) fn from_slots(desc: SurfaceDesc, slots: Vec<Arc<SlotResources>>) -> Result<Self> {
         desc.validate()?;
         ensure!(slots.len() == desc.slots, "slot count mismatch");

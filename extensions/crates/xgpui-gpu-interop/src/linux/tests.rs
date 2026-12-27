@@ -693,3 +693,99 @@ fn linux_colour_matches_reference() {
         "PASS colour: {checked} patches match the CPU reference (worst 8-bit distance {worst:.2})"
     ));
 }
+
+#[test]
+fn raw_vulkan_slot_composites_after_release() -> Result<()> {
+    let (Some((device, _queue)), Some(mut renderer)) = (engine_device(), host()) else {
+        return Ok(());
+    };
+    // Borrow only the test fixture's Vulkan handles. No wgpu producer work
+    // is submitted on this queue while the raw producer owns it.
+    let hal = unsafe { device.as_hal::<Vulkan>() }.unwrap();
+    let raw = hal.raw_device();
+    let family = hal.queue_family_index();
+    unsafe {
+        let create = || {
+            VulkanSurfaceTarget::new(
+                desc(SurfaceFormat::Bgra8Srgb, 2),
+                hal.shared_instance().raw_instance(),
+                hal.raw_physical_device(),
+                raw,
+            )
+        };
+        let target = create()?;
+        let slot = target.surface().acquire()?;
+        assert!(create()?.image(&slot).is_err());
+        let image = target.image(&slot)?;
+        let pool = raw.create_command_pool(
+            &vk::CommandPoolCreateInfo::default().queue_family_index(family),
+            None,
+        )?;
+        let cmd = raw.allocate_command_buffers(
+            &vk::CommandBufferAllocateInfo::default()
+                .command_pool(pool)
+                .command_buffer_count(1),
+        )?[0];
+        raw.begin_command_buffer(cmd, &vk::CommandBufferBeginInfo::default())?;
+        let barrier = vk::ImageMemoryBarrier::default()
+            .image(image)
+            .subresource_range(color_range())
+            .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED);
+        let transfer = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
+        let read = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
+        let transition = |b| {
+            raw.cmd_pipeline_barrier(
+                cmd,
+                vk::PipelineStageFlags::ALL_COMMANDS,
+                vk::PipelineStageFlags::ALL_COMMANDS,
+                vk::DependencyFlags::empty(),
+                &[],
+                &[],
+                &[b],
+            )
+        };
+        transition(
+            barrier
+                .new_layout(transfer)
+                .dst_access_mask(vk::AccessFlags::TRANSFER_WRITE),
+        );
+        raw.cmd_clear_color_image(
+            cmd,
+            image,
+            transfer,
+            &vk::ClearColorValue {
+                float32: [1., 0., 0., 1.],
+            },
+            &[color_range()],
+        );
+        transition(
+            barrier
+                .old_layout(transfer)
+                .new_layout(read)
+                .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+                .dst_access_mask(vk::AccessFlags::MEMORY_READ),
+        );
+        transition(
+            barrier
+                .old_layout(read)
+                .new_layout(read)
+                .src_access_mask(vk::AccessFlags::MEMORY_WRITE)
+                .src_queue_family_index(family)
+                .dst_queue_family_index(vk::QUEUE_FAMILY_EXTERNAL),
+        );
+        raw.end_command_buffer(cmd)?;
+        raw.queue_submit(
+            hal.raw_queue(),
+            &[vk::SubmitInfo::default().command_buffers(&[cmd])],
+            vk::Fence::null(),
+        )?;
+        raw.queue_wait_idle(hal.raw_queue())?;
+        raw.destroy_command_pool(pool, None);
+        target.present_completed(slot)?;
+        let pixels = renderer
+            .render_scene_to_image(&scene(target.surface().content().unwrap()), viewport())?;
+        assert!(near(pixels.get_pixel(16, 8).0, [255, 0, 0, 255]));
+    }
+    Ok(())
+}

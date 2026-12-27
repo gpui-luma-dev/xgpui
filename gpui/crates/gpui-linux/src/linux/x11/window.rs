@@ -1409,6 +1409,9 @@ impl X11WindowStatePtr {
     }
 
     pub fn set_appearance(&mut self, appearance: WindowAppearance) {
+        if self.state.borrow().appearance == appearance {
+            return;
+        }
         let mut state = self.state.borrow_mut();
         state.appearance = appearance;
         state.update_transparency();
@@ -1789,6 +1792,17 @@ impl PlatformWindow for X11Window {
 
     fn on_button_layout_changed(&self, callback: Box<dyn FnMut()>) {
         self.0.callbacks.borrow_mut().button_layout_changed = Some(callback);
+    }
+
+    #[cfg(feature = "test-support")]
+    fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
+        self.0
+            .state
+            .try_borrow_mut()?
+            .renderer
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("window renderer is unavailable"))?
+            .render_to_image(scene, false)
     }
 
     fn draw(&self, scene: &Scene) {

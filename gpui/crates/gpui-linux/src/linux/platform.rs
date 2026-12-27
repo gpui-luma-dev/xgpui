@@ -95,6 +95,7 @@ pub(crate) struct LinuxCommon {
     pub(crate) foreground_executor: ForegroundExecutor,
     pub(crate) text_system: Arc<dyn PlatformTextSystem>,
     pub(crate) appearance: WindowAppearance,
+    pub(crate) appearance_override: Option<WindowAppearance>,
     desktop_preferences: gpui::DesktopPreferences,
     pub(crate) auto_hide_scrollbars: bool,
     pub(crate) button_layout: WindowButtonLayout,
@@ -150,6 +151,7 @@ impl LinuxCommon {
             foreground_executor,
             text_system,
             appearance: WindowAppearance::Light,
+            appearance_override: None,
             desktop_preferences: gpui::DesktopPreferences::default(),
             auto_hide_scrollbars: false,
             button_layout: WindowButtonLayout::linux_default(),
@@ -168,6 +170,10 @@ impl LinuxCommon {
         };
 
         (common, main_receiver, power_receiver)
+    }
+
+    pub(crate) fn effective_appearance(&self) -> WindowAppearance {
+        self.appearance_override.unwrap_or(self.appearance)
     }
 
     /// Notify only after dropping state borrows so observers can read the new snapshot.
@@ -1199,7 +1205,18 @@ impl Platform for LinuxPlatform {
     }
 
     fn window_appearance(&self) -> WindowAppearance {
-        self.with_common(|common| common.appearance)
+        self.with_common(|common| common.effective_appearance())
+    }
+
+    fn set_window_appearance(&self, appearance: Option<WindowAppearance>) {
+        let changed = self.with_common(|common| {
+            let previous = common.effective_appearance();
+            common.appearance_override = appearance;
+            previous != common.effective_appearance()
+        });
+        if changed {
+            self.connection.borrow().schedule_appearance_update();
+        }
     }
 
     fn button_layout(&self) -> Option<WindowButtonLayout> {

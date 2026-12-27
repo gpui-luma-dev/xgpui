@@ -376,8 +376,7 @@ pub(crate) struct WaylandClientState {
     primary_selection: Option<zwp_primary_selection_device_v1::ZwpPrimarySelectionDeviceV1>,
     text_input: Option<zwp_text_input_v3::ZwpTextInputV3>,
     pre_edit_text: Option<String>,
-    ime_pre_edit: Option<String>,
-    composing: bool,
+    preedit: Preedit,
     last_ime_cursor_rectangle: Option<ImeCursorRectangle>,
     // Surface to Window mapping
     windows: FxHashMap<ObjectId, WaylandWindowStatePtr>,
@@ -767,7 +766,7 @@ impl WaylandClientStatePtr {
         let client = self.get_client();
         let mut state = client.borrow_mut();
         state.ime_enabled = Some(false);
-        state.composing = false;
+        state.preedit = Preedit::default();
         if let Some(text_input) = &state.text_input {
             text_input.disable();
             text_input.commit();
@@ -1147,8 +1146,7 @@ impl WaylandConnection {
             primary_selection,
             text_input: None,
             pre_edit_text: None,
-            ime_pre_edit: None,
-            composing: false,
+            preedit: Preedit::default(),
             last_ime_cursor_rectangle: None,
             outputs: FxHashMap::default(),
             in_progress_outputs,
@@ -1236,6 +1234,9 @@ impl WaylandConnection {
                             let mut client = client.borrow_mut();
 
                             client.common.borrow_mut().appearance = appearance;
+                            if client.common.borrow().appearance_override.is_some() {
+                                return;
+                            }
 
                             for window in client.windows.values_mut() {
                                 window.set_appearance(appearance);
@@ -1320,6 +1321,26 @@ impl WaylandConnection {
 }
 
 impl WaylandConnection {
+    // Let the caller release the App borrow before firing appearance callbacks.
+    pub(crate) fn schedule_appearance_update(&self) {
+        let client = Rc::downgrade(&self.0);
+        let executor = self.0.borrow().common.borrow().foreground_executor.clone();
+        executor
+            .spawn(async move {
+                let Some(client) = client.upgrade() else {
+                    return;
+                };
+                let state = client.borrow();
+                let appearance = state.common.borrow().effective_appearance();
+                let windows = state.windows.values().cloned().collect::<Vec<_>>();
+                drop(state);
+                for mut window in windows {
+                    window.set_appearance(appearance);
+                }
+            })
+            .detach();
+    }
+
     pub(crate) fn keyboard_layout(&self) -> Box<dyn PlatformKeyboardLayout> {
         Box::new(self.0.borrow().keyboard_layout.clone())
     }
@@ -1408,7 +1429,7 @@ impl WaylandConnection {
                 .map(|(_, output)| output.clone())
         });
 
-        let appearance = state.common.borrow().appearance;
+        let appearance = state.common.borrow().effective_appearance();
         let compositor_gpu = state.compositor_gpu.take();
 
         let (window, surface_id) = WaylandWindow::new(
@@ -2098,8 +2119,7 @@ impl Dispatch<wl_seat::WlSeat, ()> for WaylandClientStatePtr {
 
                 if let Some(text_input) = state.text_input.take() {
                     text_input.destroy();
-                    state.ime_pre_edit = None;
-                    state.composing = false;
+                    state.preedit = Preedit::default();
                 }
 
                 state.text_input = state
@@ -2392,6 +2412,23 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
     }
 }
 
+#[derive(Default)]
+struct Preedit {
+    pending: Option<String>,
+    marked: bool,
+}
+
+impl Preedit {
+    fn finish_click(&mut self) -> Option<ImeInput> {
+        let old = std::mem::take(self);
+        match old.pending {
+            Some(text) if !text.is_empty() => Some(ImeInput::InsertText(text)),
+            _ if old.marked => Some(ImeInput::UnmarkText),
+            _ => None,
+        }
+    }
+}
+
 impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WaylandClientStatePtr {
     fn event(
         this: &mut Self,
@@ -2403,6 +2440,10 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WaylandClientStatePtr {
     ) {
         let client = this.get_client();
         let mut state = client.borrow_mut();
+        // A click can retire an input while its commit/done events are queued.
+        if state.text_input.as_ref() != Some(text_input) {
+            return;
+        }
         match event {
             zwp_text_input_v3::Event::Enter { .. } => {
                 drop(state);
@@ -2413,7 +2454,7 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WaylandClientStatePtr {
                 this.disable_ime();
             }
             zwp_text_input_v3::Event::CommitString { text } => {
-                state.composing = false;
+                state.preedit.marked = false;
                 let Some(window) = state.keyboard_focused_window.clone() else {
                     return;
                 };
@@ -2438,8 +2479,7 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WaylandClientStatePtr {
                 }
             }
             zwp_text_input_v3::Event::PreeditString { text, .. } => {
-                state.composing = true;
-                state.ime_pre_edit = text;
+                state.preedit.pending = text;
             }
             zwp_text_input_v3::Event::Done { serial } => {
                 let last_serial = state.serial_tracker.get(SerialKind::InputMethod);
@@ -2448,7 +2488,8 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WaylandClientStatePtr {
                     return;
                 };
 
-                if let Some(text) = state.ime_pre_edit.take() {
+                if let Some(text) = state.preedit.pending.take() {
+                    state.preedit.marked = !text.is_empty();
                     drop(state);
                     window.handle_ime(ImeInput::SetMarkedText(text));
                     if let Some(area) = window.get_ime_area() {
@@ -2461,7 +2502,7 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WaylandClientStatePtr {
                         );
                     }
                 } else {
-                    state.composing = false;
+                    state.preedit.marked = false;
                     drop(state);
                     window.handle_ime(ImeInput::DeleteText);
                 }
@@ -2615,12 +2656,26 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 match button_state {
                     wl_pointer::ButtonState::Pressed => {
                         if let Some(window) = state.keyboard_focused_window.clone() {
-                            if state.composing && state.text_input.is_some() {
+                            if let Some(action) = state.preedit.finish_click() {
+                                // Finish on the original handler before MouseDown changes focus.
+                                // A fresh proxy separates late events from the next field's input.
+                                if let Some(input) = state.text_input.take() {
+                                    input.disable();
+                                    input.commit();
+                                    input.destroy();
+                                    state.ime_enabled = None;
+                                    state.last_ime_cursor_rectangle = None;
+                                    state.text_input =
+                                        state.globals.text_input_manager.as_ref().map(|manager| {
+                                            manager.get_text_input(
+                                                &state.wl_seat,
+                                                &state.globals.qh,
+                                                (),
+                                            )
+                                        });
+                                }
                                 drop(state);
-                                // text_input_v3 don't have something like a reset function
-                                this.disable_ime();
-                                this.enable_ime();
-                                window.handle_ime(ImeInput::UnmarkText);
+                                window.handle_ime(action);
                                 state = client.borrow_mut();
                             } else if let (Some(text), Some(compose)) =
                                 (state.pre_edit_text.take(), state.compose_state.as_mut())
@@ -3284,6 +3339,24 @@ impl Dispatch<XdgDialogV1, ()> for WaylandClientStatePtr {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn click_finishes_only_the_original_preedit() {
+        let mut ime = super::Preedit::default();
+        assert!(ime.finish_click().is_none());
+        ime.marked = true;
+        assert!(matches!(
+            ime.finish_click(),
+            Some(super::ImeInput::UnmarkText)
+        ));
+        ime.marked = true;
+        ime.pending = Some("入力".into());
+        assert!(
+            matches!(ime.finish_click(), Some(super::ImeInput::InsertText(text)) if text == "入力")
+        );
+        assert!(ime.pending.is_none());
+        assert!(ime.finish_click().is_none());
+    }
+
     use std::cell::Cell;
 
     use super::*;

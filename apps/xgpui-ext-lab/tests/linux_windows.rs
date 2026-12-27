@@ -10,6 +10,7 @@ fn main() {
 
     struct Probe {
         frames: usize,
+        closing: bool,
         completed: Rc<Cell<usize>>,
         title: &'static str,
     }
@@ -23,11 +24,17 @@ fn main() {
                 // Ask the compositor to activate this window. On Wayland this runs an
                 // xdg_activation token round trip that wayland-protocol-check.sh verifies.
                 window.activate_window();
+                window.request_attention();
             }
-            if self.frames == 3 {
+            // Both platform delivery and the GPUI observer run asynchronously.
+            // Some compositors can finish three frames before dispatching them.
+            assert!(self.frames < 300, "appearance change was not delivered");
+            if !self.closing && self.frames >= 3 && window.appearance() == WindowAppearance::Light {
+                self.closing = true;
                 let completed = self.completed.clone();
                 let expected_title = format!("{} (updated)", self.title);
                 window.on_next_frame(move |window, cx| {
+                    assert_eq!(window.appearance(), WindowAppearance::Light);
                     assert!(window.viewport_size().width > px(0.));
                     assert!(window.viewport_size().height > px(0.));
                     assert_eq!(window.lab_title(), expected_title);
@@ -51,7 +58,7 @@ fn main() {
                         cx.quit();
                     }
                 });
-            } else if self.frames < 3 {
+            } else if !self.closing {
                 // Repaint the shell as well as the content, independent of element caching.
                 window.on_next_frame(|window, _| window.refresh());
             }
@@ -78,6 +85,8 @@ fn main() {
             cursor_access.backend(),
             LinuxCursorBackend::WaylandShape | LinuxCursorBackend::WaylandTheme
         );
+        cx.set_window_appearance(Some(WindowAppearance::Dark));
+        assert_eq!(cx.window_appearance(), WindowAppearance::Dark);
         for (decorations, title) in [
             (None, "Linux default window"),
             (Some(WindowDecorations::Client), "Linux client window"),
@@ -108,6 +117,7 @@ fn main() {
                             .set_for_window(window, Some(cursor))
                             .expect("set a native cursor before closing the Wayland window");
                     }
+                    assert_eq!(window.appearance(), WindowAppearance::Dark);
                     window.set_lab_title(title);
                     let notice = xgpui_ext_lab::negotiate_wide(window);
                     let status = window.color_status();
@@ -117,6 +127,7 @@ fn main() {
                     );
                     cx.new(|_| Probe {
                         frames: 0,
+                        closing: false,
                         completed,
                         title,
                     })
@@ -124,6 +135,8 @@ fn main() {
             )
             .expect("open real Linux lab window");
         }
+        cx.set_window_appearance(Some(WindowAppearance::Light));
+        assert_eq!(cx.window_appearance(), WindowAppearance::Light);
         cx.activate(true);
     });
     assert_eq!(

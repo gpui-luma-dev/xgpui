@@ -154,16 +154,16 @@ license, and SHA-256 are recorded beside the fixture in the Parley fonts README.
 <table><thead><tr><th>Owner</th><th>What is limited</th><th>At the limit</th></tr></thead><tbody>
 <tr><td>One <code>VariationPreview</code> controller</td><td>Distinct snapped descriptors, up to the capacity passed to <code>new</code></td><td>Previously admitted settings still work. A new combination returns an error, so the inspector can hold its last preview.</td></tr>
 <tr><td>One GPUI text system with Parley or Apple font-kit / CoreText</td><td>32 preview descriptors, 32 metrics entries, 32 wrapper keys, 32 idle wrappers and 12,288 raster-bounds entries. The backend retains up to 64 resident preview faces.</td><td>The caches reclaim entries across controllers. A retained layout’s <code>FontId</code> can restore its original face on demand.</td></tr>
-<tr><td>One Metal window atlas</td><td>56 MiB of resident preview textures, shared by monochrome and color glyphs</td><td>Cached scenes hold the pages they can replay. GPU commands hold sampled pages until completion. Metal reclaims whole idle pages and rasterizes missing glyphs on a later paint.</td></tr>
+<tr><td>One Metal or wgpu window atlas</td><td>56 MiB of resident preview textures, shared by monochrome and color glyphs</td><td>Cached scenes hold the pages they can replay. GPU commands hold sampled pages until completion. Each backend reclaims whole idle pages and rasterizes missing glyphs on a later paint.</td></tr>
 </tbody></table>
 <p>Every distinct preview font ID retains reconstruction data for the text system’s
-lifetime. Ordinary document fonts have their own cache lifetime. The Metal budget
-includes pages awaiting GPU completion. A new page shape can briefly allocate
+lifetime. Ordinary document fonts have their own cache lifetime. Both budgets
+include pages awaiting GPU completion. The wgpu limit measures texture texel bytes, excluding driver overhead. A new page shape can briefly allocate
 above the limit while Metal reports its actual size. If visible glyphs alone fill
 the budget, additional preview glyphs can be omitted until room becomes available.</p>
 <p>DirectWrite, Cosmic and web renderers have their own font and atlas behavior.
 The CPU limits here apply when using Parley or Apple font-kit. The texture budget
-applies to Metal. The Wasm inspector uses Parley with WebGPU or WebGL2.</p>
+applies to Metal and wgpu. The Wasm inspector uses Parley with WebGPU or WebGL2.</p>
 <h3 id="preview-sweep-results">Memory and draw time across three sweeps</h3>
 <p>The native diagnostic exercised 256 weight, width and slant combinations per
 sweep. Its 48 workloads covered two specimens, three sizes, two scale factors,

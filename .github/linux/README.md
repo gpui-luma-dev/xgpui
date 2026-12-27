@@ -24,8 +24,8 @@ headless `lab-test`. Build it before a bounded display-server run:
 ```sh
 cargo test --locked --config .cargo/validation.toml \
   --manifest-path apps/xgpui-ext-lab/Cargo.toml \
-  --features linux-window-tests,runtime-shaders,portable-shaders,wgpu \
-  --test linux_windows --test color_mode_window --no-run
+  --features linux-window-tests,shader-window-tests,runtime-shaders,portable-shaders,wgpu \
+  --test linux_windows --test color_mode_window --test shader_window --no-run
 ```
 
 With Weston, Xvfb, Openbox and X11 utilities installed, run the same orchestration:

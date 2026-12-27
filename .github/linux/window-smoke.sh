@@ -14,7 +14,7 @@ cleanup() {
     done
 }
 trap cleanup EXIT
-common=(test --locked --config .cargo/validation.toml --manifest-path apps/xgpui-ext-lab/Cargo.toml --features linux-window-tests,runtime-shaders,portable-shaders,wgpu --test linux_windows)
+common=(test --locked --config .cargo/validation.toml --manifest-path apps/xgpui-ext-lab/Cargo.toml --features linux-window-tests,shader-window-tests,runtime-shaders,portable-shaders,wgpu --test linux_windows)
 Xvfb :99 -screen 0 1280x800x24 -nolisten tcp > "$LINUX_CI_RESULTS/xvfb.log" 2>&1 &
 xvfb_pid=$!
 for ((attempt=0; attempt<100; attempt++)); do

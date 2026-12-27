@@ -18,7 +18,7 @@ name = "gpui_linux"
 
 [features]
 default = ["wayland", "x11"]
-test-support = ["gpui/test-support"]
+test-support = ["gpui/test-support", "gpui_wgpu?/test-support", "dep:image"]
 wayland = [
     "dep:accesskit_unix",
     "gpui_wgpu",
@@ -66,6 +66,7 @@ gpui = { package = "xgpui", version = "9.0.0" }
 gpui_util = { package = "gpui-util-gpui-unofficial", version = "=1.32.0" }
 gpui_wgpu = { package = "xgpui-wgpu", version = "8.0.0", features = ["font-kit"], optional = true }
 http_client = { package = "http-client-gpui-unofficial", version = "=1.32.0" }
+image = { version = "0.25.1", default-features = false, optional = true }
 libc = { version = "0.2" }
 log = { version = "0.4", default-features = false, features = ["std"] }
 parking_lot = { version = "0.12.1" }

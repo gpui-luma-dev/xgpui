@@ -57,7 +57,11 @@ impl Render for PlatformFeatures {
             .gap_3()
             .bg(rgb(if dark { 0x1f2328 } else { 0xf6f8fa }))
             .text_color(rgb(if dark { 0xe6edf3 } else { 0x17212b }))
-            .child("Appearance override (title bar and border)")
+            .child(if cfg!(target_os = "linux") {
+                "Appearance override (GPUI chrome)"
+            } else {
+                "Appearance override (title bar and border)"
+            })
             .child(
                 div()
                     .flex()

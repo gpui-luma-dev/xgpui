@@ -549,6 +549,131 @@ pub(crate) fn prepare_frame(
     Ok(Box::new(unsafe { context.adopt_texture(texture) }?))
 }
 
+struct OwnedImage {
+    raw: ash::Device,
+    image: vk::Image,
+    memory: vk::DeviceMemory,
+}
+
+impl Drop for OwnedImage {
+    fn drop(&mut self) {
+        // Vulkan permits null handles, including during partial allocation.
+        unsafe {
+            self.raw.destroy_image(self.image, None);
+            self.raw.free_memory(self.memory, None);
+        }
+    }
+}
+
+/// Raw Vulkan producer for the Linux opaque-fd compositor transport.
+/// Acquire a slot from [Self::surface], draw to [Self::image], then call
+/// [Self::present_completed] on the producer thread after fence completion.
+pub struct VulkanSurfaceTarget {
+    surface: EngineSurface,
+    images: Vec<OwnedImage>,
+}
+
+impl VulkanSurfaceTarget {
+    /// Allocate dedicated exportable images on an existing Vulkan device.
+    ///
+    /// # Safety
+    /// The handles must belong to the same live Vulkan 1.1+ instance and GPU
+    /// as one another. Use the compositor's physical GPU, enable
+    /// VK_KHR_external_memory_fd and support opaque-fd export for this format.
+    /// Keep the device alive until this target drops and finish all producer
+    /// work before releasing its slots or dropping the target.
+    pub unsafe fn new(
+        desc: SurfaceDesc,
+        instance: &ash::Instance,
+        physical: vk::PhysicalDevice,
+        raw: &ash::Device,
+    ) -> Result<Self> {
+        desc.validate()?;
+        let exporter = ash::khr::external_memory_fd::Device::new(instance, raw);
+        let properties = unsafe { instance.get_physical_device_memory_properties(physical) };
+        let mut slots = Vec::new();
+        let mut images = Vec::new();
+        for _ in 0..desc.slots {
+            unsafe {
+                let image = create_image(raw, &desc)?;
+                let mut owned = OwnedImage {
+                    raw: raw.clone(),
+                    image,
+                    memory: vk::DeviceMemory::null(),
+                };
+                let requirements = raw.get_image_memory_requirements(image);
+                let Some(memory_type) = (0..properties.memory_type_count).find(|&index| {
+                    requirements.memory_type_bits & (1 << index) != 0
+                        && properties.memory_types[index as usize]
+                            .property_flags
+                            .contains(vk::MemoryPropertyFlags::DEVICE_LOCAL)
+                }) else {
+                    bail!("no device-local memory type for engine surface slots");
+                };
+                let mut export = vk::ExportMemoryAllocateInfo::default().handle_types(HANDLE);
+                let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(image);
+                let memory = match raw.allocate_memory(
+                    &vk::MemoryAllocateInfo::default()
+                        .allocation_size(requirements.size)
+                        .memory_type_index(memory_type)
+                        .push_next(&mut export)
+                        .push_next(&mut dedicated),
+                    None,
+                ) {
+                    Ok(memory) => memory,
+                    Err(error) => {
+                        bail!("exportable slot memory allocation failed: {error:?}");
+                    }
+                };
+                owned.memory = memory;
+                raw.bind_image_memory(image, memory, 0)
+                    .context("slot image bind failed")?;
+                let fd = exporter
+                    .get_memory_fd(
+                        &vk::MemoryGetFdInfoKHR::default()
+                            .memory(memory)
+                            .handle_type(HANDLE),
+                    )
+                    .context("slot memory fd export failed")?;
+
+                images.push(owned);
+                slots.push(Arc::new(SlotResources {
+                    fd: OwnedFd::from_raw_fd(fd),
+                    allocation_size: requirements.size,
+                    memory_type,
+                    host: Mutex::new(None),
+                }));
+            }
+        }
+        Ok(Self {
+            surface: EngineSurface::from_slots(desc, slots)?,
+            images,
+        })
+    }
+
+    /// Shared ring for acquisition and GPUI composition.
+    pub fn surface(&self) -> &EngineSurface {
+        &self.surface
+    }
+
+    /// Borrow the slot image for this write only. Discard previous contents
+    /// with UNDEFINED, then overwrite the entire image. Never free the handle.
+    pub fn image(&self, slot: &SurfaceSlot) -> Result<vk::Image> {
+        ensure!(self.surface.owns(slot), "slot belongs to another surface");
+        Ok(self.images[slot.index()].image)
+    }
+
+    /// Publish without scheduling any GPU waits.
+    ///
+    /// # Safety
+    /// Transition to SHADER_READ_ONLY_OPTIMAL, then release ownership to
+    /// QUEUE_FAMILY_EXTERNAL in that layout. Wait for the submission fence
+    /// before calling this method. Do not modify the image until reacquired.
+    pub unsafe fn present_completed(&self, slot: SurfaceSlot) -> Result<()> {
+        self.surface.present(slot, SyncPoint::completed())
+    }
+}
+
 /// A wgpu engine (Vulkan) on its own device rendering into surface slots.
 ///
 /// The engine device must enable [`WgpuSurfaceTarget::required_features`] and
@@ -758,8 +883,7 @@ impl WgpuSurfaceTarget {
         let family = hal_device.queue_family_index();
         let instance = hal_device.shared_instance().raw_instance().clone();
         let physical = hal_device.raw_physical_device();
-        let exporter = ash::khr::external_memory_fd::Device::new(&instance, &raw);
-        let properties = unsafe { instance.get_physical_device_memory_properties(physical) };
+        let target = unsafe { VulkanSurfaceTarget::new(desc, &instance, physical, &raw)? };
         let timeline = if hal_device
             .enabled_device_extensions()
             .contains(&ash::khr::external_semaphore_fd::NAME)
@@ -790,61 +914,22 @@ impl WgpuSurfaceTarget {
         } else {
             None
         };
-        let mut slots = Vec::new();
         let mut hal_textures = Vec::new();
         let mut images = Vec::new();
-        for _ in 0..desc.slots {
+        for mut owned in target.images {
+            let image = owned.image;
             unsafe {
-                let image = create_image(&raw, &desc)?;
-                let requirements = raw.get_image_memory_requirements(image);
-                let Some(memory_type) = (0..properties.memory_type_count).find(|&index| {
-                    requirements.memory_type_bits & (1 << index) != 0
-                        && properties.memory_types[index as usize]
-                            .property_flags
-                            .contains(vk::MemoryPropertyFlags::DEVICE_LOCAL)
-                }) else {
-                    raw.destroy_image(image, None);
-                    bail!("no device-local memory type for engine surface slots");
-                };
-                let mut export = vk::ExportMemoryAllocateInfo::default().handle_types(HANDLE);
-                let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(image);
-                let memory = match raw.allocate_memory(
-                    &vk::MemoryAllocateInfo::default()
-                        .allocation_size(requirements.size)
-                        .memory_type_index(memory_type)
-                        .push_next(&mut export)
-                        .push_next(&mut dedicated),
-                    None,
-                ) {
-                    Ok(memory) => memory,
-                    Err(error) => {
-                        raw.destroy_image(image, None);
-                        bail!("exportable slot memory allocation failed: {error:?}");
-                    }
-                };
-                raw.bind_image_memory(image, memory, 0)
-                    .context("slot image bind failed")?;
-                let fd = exporter
-                    .get_memory_fd(
-                        &vk::MemoryGetFdInfoKHR::default()
-                            .memory(memory)
-                            .handle_type(HANDLE),
-                    )
-                    .context("slot memory fd export failed")?;
                 hal_textures.push(hal_device.texture_from_raw(
                     image,
                     &hal_desc(&desc),
                     None,
-                    wgpu::hal::vulkan::TextureMemory::Dedicated(memory),
+                    wgpu::hal::vulkan::TextureMemory::Dedicated(owned.memory),
                 ));
-                images.push(image);
-                slots.push(Arc::new(SlotResources {
-                    fd: OwnedFd::from_raw_fd(fd),
-                    allocation_size: requirements.size,
-                    memory_type,
-                    host: Mutex::new(None),
-                }));
             }
+            // The HAL texture now owns both handles.
+            owned.image = vk::Image::null();
+            owned.memory = vk::DeviceMemory::null();
+            images.push(image);
         }
         drop(hal_device);
         let textures = hal_textures
@@ -858,7 +943,7 @@ impl WgpuSurfaceTarget {
             })
             .collect();
         Ok(Self {
-            surface: EngineSurface::from_slots(desc, slots)?,
+            surface: target.surface,
             device: device.clone(),
             queue: queue.clone(),
             raw,

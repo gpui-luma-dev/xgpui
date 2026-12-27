@@ -847,6 +847,29 @@ impl Drop for WaylandWindow {
 }
 
 impl WaylandWindow {
+    fn request_activation(&self, allow_focus: bool) {
+        let state = self.borrow();
+        if let Some(activation) = &state.globals.activation {
+            let token = activation.get_activation_token(
+                &state.globals.qh,
+                PendingActivation::Window(state.surface.id()),
+            );
+            if let Some(app_id) = state.app_id.clone() {
+                token.set_app_id(app_id);
+            }
+            // Without a recent press the compositor won't grant focus, but still request a
+            // token: KWin and Mutter mark the window as demanding attention and end their
+            // launch feedback once the token is passed to `activate`.
+            if allow_focus && let Some(context) = state.client.activation_context() {
+                token.set_serial(context.serial.as_raw(), &state.globals.seat);
+                token.set_surface(&context.requesting_surface);
+            } else {
+                token.set_surface(&state.surface);
+            }
+            token.commit();
+        }
+    }
+
     fn borrow(&self) -> Ref<'_, WaylandWindowState> {
         self.0.state.borrow()
     }
@@ -1787,6 +1810,9 @@ impl WaylandWindowStatePtr {
     }
 
     pub fn set_appearance(&mut self, appearance: WindowAppearance) {
+        if self.state.borrow().appearance == appearance {
+            return;
+        }
         self.state.borrow_mut().appearance = appearance;
 
         let callback = self.callbacks.borrow_mut().appearance_changed.take();
@@ -2030,28 +2056,13 @@ impl PlatformWindow for WaylandWindow {
     }
 
     fn activate(&self) {
-        let state = self.borrow();
-        if let (Some(activation), Some(app_id)) = (&state.globals.activation, state.app_id.clone())
-        {
-            let token = activation.get_activation_token(
-                &state.globals.qh,
-                PendingActivation::Window(state.surface.id()),
-            );
-            token.set_app_id(app_id);
-            // Without a recent press the compositor won't grant focus, but still request a
-            // token: KWin and Mutter mark the window as demanding attention and end their
-            // launch feedback once the token is passed to `activate`.
-            if let Some(context) = state.client.activation_context() {
-                token.set_serial(context.serial.as_raw(), &state.globals.seat);
-                token.set_surface(&context.requesting_surface);
-            } else {
-                token.set_surface(&state.surface);
-            }
-            token.commit();
-        }
+        self.request_activation(true);
     }
 
-    fn request_attention(&self) {}
+    fn request_attention(&self) {
+        // Ask for attention without offering the compositor a focus-granting press.
+        self.request_activation(false);
+    }
 
     fn is_active(&self) -> bool {
         self.borrow().active
@@ -2184,6 +2195,17 @@ impl PlatformWindow for WaylandWindow {
 
     fn on_button_layout_changed(&self, callback: Box<dyn FnMut()>) {
         self.0.callbacks.borrow_mut().button_layout_changed = Some(callback);
+    }
+
+    #[cfg(feature = "test-support")]
+    fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
+        let mut state = self.0.state.try_borrow_mut()?;
+        let wide = state.color.as_ref().is_some_and(|color| color.wide);
+        state
+            .renderer
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("window renderer is unavailable"))?
+            .render_to_image(scene, wide)
     }
 
     fn draw(&self, scene: &Scene) {

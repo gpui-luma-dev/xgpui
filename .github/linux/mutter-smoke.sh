@@ -30,9 +30,11 @@ done
 [[ -S "$XDG_RUNTIME_DIR/$socket" ]] || { echo 'Mutter socket did not become ready'; cat "$results/mutter.log"; exit 1; }
 
 common=(test --locked --config .cargo/validation.toml --manifest-path apps/xgpui-ext-lab/Cargo.toml
-    --features linux-window-tests,runtime-shaders,portable-shaders,wgpu)
+    --features linux-window-tests,shader-window-tests,runtime-shaders,portable-shaders,wgpu)
 env -u DISPLAY WAYLAND_DISPLAY="$socket" WAYLAND_DEBUG=client timeout 90s cargo "${common[@]}" --test linux_windows 2>&1 |
     tee "$results/wayland-smoke.log"
 # Keep color negotiation separate from the activation protocol trace.
 env -u DISPLAY WAYLAND_DISPLAY="$socket" timeout 90s cargo "${common[@]}" --test color_mode_window 2>&1 |
     tee "$results/color-mode.log"
+env -u DISPLAY WAYLAND_DISPLAY="$socket" timeout 90s cargo "${common[@]}" --test shader_window 2>&1 |
+    tee "$results/shader-window.log"

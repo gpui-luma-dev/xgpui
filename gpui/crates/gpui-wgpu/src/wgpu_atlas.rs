@@ -60,7 +60,22 @@ struct PendingUpload {
     data: Vec<u8>,
 }
 
+const PREVIEW_BUDGET: usize = 56 * 1024 * 1024;
+
+#[derive(Default)]
+struct PreviewCache {
+    tiles: FxHashMap<AtlasKey, AtlasTile>,
+    pages: Vec<PreviewPage>,
+}
+
+struct PreviewPage {
+    id: AtlasTextureId,
+    scene: Arc<()>,
+    gpu: Arc<()>,
+}
+
 struct WgpuAtlasTextures {
+    preview: PreviewCache,
     device: Arc<wgpu::Device>,
     queue: Arc<wgpu::Queue>,
     max_texture_size: u32,
@@ -92,6 +107,7 @@ impl WgpuAtlas {
             queue,
             max_texture_size,
             color_texture_format,
+            preview: PreviewCache::default(),
             storage: WgpuAtlasStorage::default(),
             pending_uploads: FxHashMap::default(),
             next_texture_generation: 0,
@@ -239,6 +255,7 @@ impl WgpuAtlas {
     pub fn clear(&self) {
         self.0.lock().clear(|textures| {
             textures.dropped_textures |= textures.storage.has_live_textures();
+            textures.preview = PreviewCache::default();
             textures.storage = WgpuAtlasStorage::default();
             textures.pending_uploads.clear();
         });
@@ -251,6 +268,7 @@ impl WgpuAtlas {
             textures.device = context.device.clone();
             textures.queue = context.queue.clone();
             textures.color_texture_format = context.color_texture_format();
+            textures.preview = PreviewCache::default();
             textures.storage = WgpuAtlasStorage::default();
             textures.pending_uploads.clear();
             textures.dropped_textures = false;
@@ -263,7 +281,60 @@ impl WgpuAtlas {
     }
 }
 
+impl WgpuAtlas {
+    // Called while the submitting scene still owns its page leases.
+    pub(crate) fn sampled_preview_pages(&self, scene: &gpui::Scene) -> Vec<Arc<()>> {
+        let state = self.0.lock();
+        let pages = &state.backend.preview.pages;
+        if pages.is_empty() {
+            return Vec::new();
+        }
+        let sampled: std::collections::HashSet<_> = scene
+            .monochrome_sprites
+            .iter()
+            .map(|s| s.tile.texture_id)
+            .chain(scene.subpixel_sprites.iter().map(|s| s.tile.texture_id))
+            .chain(scene.polychrome_sprites.iter().map(|s| s.tile.texture_id))
+            .chain(
+                scene
+                    .shader_draws
+                    .iter()
+                    .filter_map(|s| s.glyph_mask.map(|t| t.texture_id)),
+            )
+            .collect();
+        pages
+            .iter()
+            .filter(|p| sampled.contains(&p.id))
+            .map(|p| p.gpu.clone())
+            .collect()
+    }
+}
+
 impl PlatformAtlas for WgpuAtlas {
+    fn preview_glyph(
+        &self,
+        params: &gpui::RenderGlyphParams,
+        build: &mut dyn FnMut() -> Result<(Size<DevicePixels>, Vec<u8>)>,
+    ) -> Result<gpui::PreviewAtlasTile> {
+        let mut state = self.0.lock();
+        let backend = &mut state.backend;
+        let key = AtlasKey::Glyph(params.clone());
+        if let Some(&tile) = backend.preview.tiles.get(&key) {
+            let page = backend
+                .preview
+                .pages
+                .iter()
+                .find(|p| p.id == tile.texture_id)
+                .context("missing preview page")?;
+            return Ok(gpui::PreviewAtlasTile::Resident(
+                tile,
+                Some(page.scene.clone()),
+            ));
+        }
+        let (size, data) = build()?;
+        backend.insert_preview(key, size, &data, PREVIEW_BUDGET)
+    }
+
     fn get_or_insert_with<'a>(
         &self,
         key: AtlasKey,
@@ -273,6 +344,7 @@ impl PlatformAtlas for WgpuAtlas {
     }
 
     fn remove(&self, key: &AtlasKey) {
+        self.0.lock().backend.preview.tiles.remove(key);
         #[cfg(not(target_family = "wasm"))]
         let reclaim_targets = {
             let mut lock = self.0.lock();
@@ -299,6 +371,12 @@ impl PlatformAtlas for WgpuAtlas {
     }
 
     fn remove_where(&self, predicate: &mut dyn FnMut(&AtlasKey) -> bool) {
+        self.0
+            .lock()
+            .backend
+            .preview
+            .tiles
+            .retain(|key, _| !predicate(key));
         #[cfg(not(target_family = "wasm"))]
         let reclaim_targets = {
             let mut lock = self.0.lock();
@@ -374,6 +452,101 @@ impl AtlasBackend for WgpuAtlasTextures {
 }
 
 impl WgpuAtlasTextures {
+    fn insert_preview(
+        &mut self,
+        key: AtlasKey,
+        size: Size<DevicePixels>,
+        data: &[u8],
+        budget: usize,
+    ) -> Result<gpui::PreviewAtlasTile> {
+        use gpui::PreviewAtlasTile::*;
+        let kind = key.texture_kind();
+        let max = self.max_texture_size as i32;
+        let (w, h) = (size.width.0, size.height.0);
+        anyhow::ensure!(
+            (1..=max).contains(&w) && (1..=max).contains(&h),
+            "invalid preview glyph size"
+        );
+        let bpp = if kind == AtlasTextureKind::Monochrome {
+            1
+        } else {
+            4
+        };
+        let page_size = Size {
+            width: DevicePixels(w.max(DEFAULT_ATLAS_SIZE.width.0.min(max))),
+            height: DevicePixels(h.max(DEFAULT_ATLAS_SIZE.height.0.min(max))),
+        };
+        let bytes = page_size.width.0 as u64 * page_size.height.0 as u64 * bpp;
+        if bytes > budget as u64 {
+            return Ok(Deferred(Vec::new()));
+        }
+        anyhow::ensure!(
+            data.len() as u64 == w as u64 * h as u64 * bpp,
+            "invalid preview glyph byte count"
+        );
+        // Queue writes touch only fresh rectangles. Never recycle individual
+        // coordinates, even after a font key is invalidated.
+        let packed = self
+            .preview
+            .pages
+            .iter()
+            .rev()
+            .filter(|p| p.id.kind == kind)
+            .find_map(|p| {
+                let texture = self.storage[kind].textures[p.id.index as usize].as_mut()?;
+                texture.allocate(size).map(|tile| (tile, p.scene.clone()))
+            });
+        let (tile, lease) = if let Some(pair) = packed {
+            pair
+        } else {
+            let mut resident: usize = self
+                .preview
+                .pages
+                .iter()
+                .map(|p| self.texture_bytes(p.id))
+                .sum();
+            while resident + bytes as usize > budget {
+                let idle = |p: &PreviewPage| Arc::strong_count(&p.scene) == 1;
+                let Some(index) = self
+                    .preview
+                    .pages
+                    .iter()
+                    .position(|p| idle(p) && Arc::strong_count(&p.gpu) == 1)
+                else {
+                    if self.preview.pages.iter().any(idle) {
+                        return Ok(RetryAfterGpuRead);
+                    }
+                    return Ok(Deferred(self.preview.pages.iter().map(|p| p.id).collect()));
+                };
+                let id = self.preview.pages.remove(index).id;
+                resident -= self.texture_bytes(id);
+                self.preview.tiles.retain(|_, tile| tile.texture_id != id);
+                self.pending_uploads
+                    .retain(|(texture, _), _| *texture != id);
+                let list = &mut self.storage[id.kind];
+                list.textures[id.index as usize] = None;
+                list.free_list.push(id.index as usize);
+                self.dropped_textures = true;
+                self.dropped_texture_count = self.dropped_texture_count.wrapping_add(1);
+            }
+            // Dedicated pages stay out of the ordinary glyph allocator.
+            let tile = self
+                .push_texture(page_size, kind, true, false)
+                .allocate(size)
+                .context("preview allocation failed")?;
+            let scene = Arc::new(());
+            self.preview.pages.push(PreviewPage {
+                id: tile.texture_id,
+                scene: scene.clone(),
+                gpu: Arc::new(()),
+            });
+            (tile, scene)
+        };
+        self.upload_texture(tile.texture_id, tile.tile_id, tile.bounds, data);
+        self.preview.tiles.insert(key, tile);
+        Ok(Resident(tile, Some(lease)))
+    }
+
     fn allocate(
         &mut self,
         size: Size<DevicePixels>,
@@ -694,6 +867,35 @@ mod tests {
                 .map_err(|error| anyhow::anyhow!("failed to request device: {error}"))?;
             Ok((Arc::new(device), Arc::new(queue)))
         })
+    }
+
+    #[test]
+    fn preview_pages_wait_for_scene_and_gpu_before_reuse() -> Result<()> {
+        use gpui::PreviewAtlasTile::*;
+        let (device, queue) = test_device_and_queue()?;
+        let atlas = WgpuAtlas::new(device, queue, wgpu::TextureFormat::Rgba8Unorm);
+        let size = gpui::size(DevicePixels(1024), DevicePixels(1024));
+        let bytes = vec![0; 4 * 1024 * 1024];
+        let insert = |n| {
+            atlas
+                .0
+                .lock()
+                .backend
+                .insert_preview(glyph_keeper_key(n), size, &bytes, bytes.len())
+        };
+        let Resident(first, Some(lease)) = insert(1)? else {
+            panic!()
+        };
+        let gpu = atlas.0.lock().backend.preview.pages[0].gpu.clone();
+        assert!(matches!(insert(2)?,Deferred(ids) if ids == [first.texture_id]));
+        drop(lease);
+        assert!(matches!(insert(2)?, RetryAfterGpuRead));
+        drop(gpu);
+        assert!(matches!(insert(2)?,Resident(tile,_) if tile.texture_id == first.texture_id));
+        assert_eq!(atlas.0.lock().backend.preview.tiles.len(), 1);
+        atlas.clear();
+        assert!(atlas.0.lock().backend.preview.pages.is_empty());
+        Ok(())
     }
 
     fn glyph_keeper_key(glyph: u32) -> AtlasKey {

@@ -405,6 +405,19 @@ callers can still force negotiation. These additive queries
 preserve existing reports and serialization and require no migration.
 An extension could implement this policy, but the window status is shared by
 all renderers and labs without requiring a particular extension.</p>
+<h3 id="linux-window-parity">Linux window parity (#661, proposed)</h3>
+<p>With <code>test-support</code>, native <code>xgpui-wgpu</code> adds
+<code>WgpuRenderer::render_to_image(&amp;mut self, scene: &amp;Scene, wide: bool) -&gt; anyhow::Result&lt;image::RgbaImage&gt;</code>.
+The Linux backend passes the negotiated window mode so a hidden window can
+capture its first scene. Replay needs the renderer’s private pipelines, device
+and live atlas, which an extension cannot access. Capture blocks for GPU
+readback and converts wide output to a clipped sRGB preview.</p>
+<p>Applications keep using <code>Window::render_to_image()</code>.
+Linux now implements the existing appearance override on Wayland and X11
+and requests attention on Wayland. These operations need platform-owned
+window registries and protocol handles. No source migration, new trait
+requirements or serialization changes are needed. Clear an appearance
+override with <code>None</code> to follow desktop changes again.</p>
 <h3>Wayland SDR presentation (proposed)</h3>
 <p><code>WgpuRenderer::supports_display_p3()</code> checks the selected
 swapchain format for native P3 support.
