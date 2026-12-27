@@ -583,15 +583,19 @@ impl Lab {
         &self,
         id: impl Into<ElementId>,
         label: &str,
-        selected: bool,
+        pressed: Option<bool>,
         enabled: bool,
         action: Action,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Stateful<Div> {
+        // Commands have no pressed state. Choices expose both on and off.
+        let selected = pressed == Some(true);
         let button = div()
             .id(id)
             .debug_selector(|| label.to_owned())
             .role(Role::Button)
+            .aria_label(label.to_owned())
+            .when_some(pressed, |button, value| button.aria_toggled(value.into()))
             .px_3()
             .py_1()
             .rounded_md()
@@ -600,13 +604,9 @@ impl Lab {
             .bg(rgb(if selected { 0x1e40af } else { 0x1e293b }))
             .child(label.to_owned());
         if !enabled {
-            // AccessKit's AT-SPI bridge still reports disabled push buttons as
-            // enabled. Keep the spoken hint as well as the semantic state.
             return button
-                .aria_label(format!("{label} (unavailable)"))
                 .opacity(0.45)
-                .a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
-                .into_any_element();
+                .a11y_synthetic_children(|tree| tree.parent_node().set_disabled());
         }
         let entity = cx.entity();
         let handler = Rc::new(move |position, window: &mut Window, app: &mut App| {
@@ -614,7 +614,6 @@ impl Lab {
         });
         let click = handler.clone();
         button
-            .aria_label(label.to_owned())
             .focusable()
             .tab_stop(true)
             .cursor_pointer()
@@ -624,7 +623,6 @@ impl Lab {
             .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
                 handler(point(px(20.), px(20.)), window, cx);
             })
-            .into_any_element()
     }
 
     fn preference(
@@ -632,7 +630,7 @@ impl Lab {
         name: &str,
         detected: String,
         effective: String,
-        choices: Vec<AnyElement>,
+        choices: Vec<Stateful<Div>>,
     ) -> AnyElement {
         div()
             .flex()
@@ -815,7 +813,7 @@ impl Lab {
             controls.push(self.button(
                 ("preview-mode", i),
                 &format!("{mode:?}"),
-                self.preview_mode == mode,
+                Some(self.preview_mode == mode),
                 true,
                 Action::PreviewMode(if self.preview_mode == mode {
                     PreviewMode::default()
@@ -836,7 +834,7 @@ impl Lab {
             controls.push(self.button(
                 ("preview-appearance", i),
                 name,
-                self.preview_appearance == appearance,
+                Some(self.preview_appearance == appearance),
                 true,
                 Action::PreviewAppearance(if self.preview_appearance == appearance {
                     None
@@ -853,7 +851,7 @@ impl Lab {
             } else {
                 "Inactive preview"
             },
-            self.preview_active,
+            Some(self.preview_active),
             true,
             Action::PreviewActive(!self.preview_active),
             cx,
@@ -862,7 +860,7 @@ impl Lab {
             controls.push(self.button(
                 "preview-narrow",
                 "Narrow preview (320 px)",
-                self.preview_narrow,
+                Some(self.preview_narrow),
                 true,
                 Action::PreviewNarrow(!self.preview_narrow),
                 cx,
@@ -871,7 +869,7 @@ impl Lab {
         controls.push(self.button(
             "preview-focus",
             "Simulate Close focus",
-            self.preview_focus,
+            Some(self.preview_focus),
             self.preview_mode != PreviewMode::Fullscreen,
             Action::PreviewFocus(!self.preview_focus),
             cx,
@@ -879,7 +877,7 @@ impl Lab {
         controls.push(self.button(
             "preview-hover",
             "Simulate Close hover",
-            self.preview_hover,
+            Some(self.preview_hover),
             self.preview_mode != PreviewMode::Fullscreen,
             Action::PreviewHover(!self.preview_hover),
             cx,
@@ -895,7 +893,7 @@ impl Lab {
             controls.push(self.button(
                 ("preview-layout", i),
                 name,
-                self.preview_layout == layout,
+                Some(self.preview_layout == layout),
                 true,
                 Action::PreviewLayout(if self.preview_layout == layout {
                     PreviewLayout::default()
@@ -916,7 +914,7 @@ impl Lab {
             controls.push(self.button(
                 ("control-artwork", i),
                 name,
-                self.artwork == artwork,
+                Some(self.artwork == artwork),
                 true,
                 Action::ControlArtwork(if self.artwork == artwork {
                     ControlArtwork::default()
@@ -1014,7 +1012,7 @@ impl Render for Lab {
             self.button(
                 ("contrast", i),
                 label,
-                self.overrides.contrast == value,
+                Some(self.overrides.contrast == value),
                 true,
                 Action::Contrast(if self.overrides.contrast == value {
                     None
@@ -1043,7 +1041,7 @@ impl Render for Lab {
             self.button(
                 ("accent", i),
                 label,
-                self.overrides.accent == value,
+                Some(self.overrides.accent == value),
                 true,
                 Action::Accent(if self.overrides.accent == value {
                     None
@@ -1073,7 +1071,7 @@ impl Render for Lab {
             self.button(
                 ("scale", i),
                 label,
-                self.overrides.scale == value,
+                Some(self.overrides.scale == value),
                 true,
                 Action::Scale(if self.overrides.scale == value {
                     None
@@ -1129,7 +1127,7 @@ impl Render for Lab {
                 self.button(
                     ("titlebar", i * 10 + j),
                     label,
-                    current == value,
+                    Some(current == value),
                     true,
                     Action::Titlebar(kind, if current == value { None } else { value }),
                     cx,
@@ -1155,7 +1153,7 @@ impl Render for Lab {
             self.button(
                 ("typography", i),
                 name,
-                self.overrides.typography == value,
+                Some(self.overrides.typography == value),
                 true,
                 Action::Typography(if self.overrides.typography == value {
                     None
@@ -1189,7 +1187,7 @@ impl Render for Lab {
             self.button(
                 ("motion", i),
                 name,
-                self.overrides.reduced_motion == value,
+                Some(self.overrides.reduced_motion == value),
                 true,
                 Action::ReducedMotion(if self.overrides.reduced_motion == value {
                     None
@@ -1314,7 +1312,7 @@ impl Render for Lab {
         .into_iter()
         .enumerate()
         .map(|(i, (name, action, enabled))| {
-            self.button(("action", i), name, false, enabled, action, cx)
+            self.button(("action", i), name, None, enabled, action, cx)
         })
         .collect::<Vec<_>>();
         let decoration_buttons = [WindowDecorations::Server, WindowDecorations::Client]
@@ -1324,7 +1322,7 @@ impl Render for Lab {
                 self.button(
                     ("decoration", i),
                     &format!("Request {mode:?}"),
-                    self.requested == mode,
+                    Some(self.requested == mode),
                     !native,
                     Action::RequestDecorations(mode),
                     cx,
@@ -1362,7 +1360,7 @@ impl Render for Lab {
                     .child(self.button(
                         "reset-top",
                         "Reset everything",
-                        false,
+                        None,
                         true,
                         Action::Reset,
                         cx,
@@ -1417,7 +1415,7 @@ impl Render for Lab {
                             .child(self.button(
                                 "reset",
                                 "Reset everything (overrides, preview and artwork)",
-                                false,
+                                None,
                                 true,
                                 Action::Reset,
                                 cx,
@@ -1710,6 +1708,27 @@ mod tests {
         });
         assert!(!visual.simulate_close());
         assert!(visual.simulate_close());
+    }
+
+    #[gpui::test]
+    fn button_accessibility_distinguishes_choices_from_commands(cx: &mut TestAppContext) {
+        let (_, lab) = cx.update(|app| open_lab(app, WindowDecorations::Client, false).unwrap());
+        lab.update(cx, |lab, cx| {
+            for (pressed, enabled) in [
+                (None, true),
+                (Some(false), true),
+                (Some(true), true),
+                (Some(true), false),
+            ] {
+                let button = lab.button("test", "Test", pressed, enabled, Action::Reset, cx);
+                let mut node = accesskit::Node::new(Role::Button);
+                button.write_a11y_info(&mut node);
+                assert_eq!(node.label(), Some("Test"));
+                assert_eq!(node.toggled(), pressed.map(Toggled::from));
+                assert_eq!(node.supports_action(AccessibleAction::Click), enabled);
+                assert_eq!(node.supports_action(AccessibleAction::Focus), enabled);
+            }
+        });
     }
 
     #[gpui::test]
