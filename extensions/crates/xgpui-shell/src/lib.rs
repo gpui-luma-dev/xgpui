@@ -114,7 +114,7 @@ impl ShellApp for App {
         shell: ShellOptions,
         build: impl FnOnce(&mut Window, &mut App) -> (Entity<H>, Entity<V>),
     ) -> anyhow::Result<WindowHandle<ShellWindow>> {
-        app_titlebar::configure_window(&mut options);
+        app_titlebar::configure_for_platform(&mut options, self.platform_info().os);
         open_shell(self, options, shell, |window, cx| {
             let (titlebar, content) = build(window, cx);
             (Some(titlebar.into()), content.into())
@@ -253,7 +253,6 @@ impl Drop for ShellWindow {
 impl Render for ShellWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = self.content.clone();
-        #[cfg(any(test, target_os = "linux", target_os = "freebsd"))]
         if self.show_chrome
             && matches!(
                 cx.platform_info().os,
@@ -743,10 +742,11 @@ fn with_control_behavior(
     element: Stateful<Div>,
     button: WindowButton,
     interactive: bool,
+    windows: bool,
 ) -> Stateful<Div> {
     element
         .debug_selector(move || format!("shell-control-{}", button.id()))
-        .when(interactive && cfg!(target_os = "windows"), |element| {
+        .when(interactive && windows, |element| {
             element.window_control_area(match button {
                 WindowButton::Close => WindowControlArea::Close,
                 WindowButton::Minimize => WindowControlArea::Min,
@@ -758,7 +758,7 @@ fn with_control_behavior(
                 // GPUI emits a single keyboard click on release. Windows handles
                 // pointer activation through its native caption hit testing.
                 .on_click(move |event, window, cx| {
-                    if !NATIVE_CAPTION_CLICKS || matches!(event, ClickEvent::Keyboard(_)) {
+                    if !windows || matches!(event, ClickEvent::Keyboard(_)) {
                         cx.stop_propagation();
                         activate_control(button, window, cx);
                     }
@@ -769,14 +769,10 @@ fn with_control_behavior(
         })
 }
 
-/// Windows routes pointer presses on caption areas to its own caption-button
-/// handling, and its caption buttons are not keyboard tab stops.
-const NATIVE_CAPTION_CLICKS: bool = cfg!(target_os = "windows");
-
 /// Windows 11 shows its Snap Layouts flyout over a hovered Maximize control; a
 /// tooltip there would cover it.
-fn shows_tooltip(button: WindowButton) -> bool {
-    !(cfg!(target_os = "windows") && button == WindowButton::Maximize)
+fn shows_tooltip(button: WindowButton, windows: bool) -> bool {
+    !(windows && button == WindowButton::Maximize)
 }
 
 fn shell_control(button: WindowButton, maximized: bool) -> ShellControl {
@@ -817,7 +813,7 @@ fn presented_control(
             |_, cx| ControlInteraction {
                 hovered: false,
                 pressed: false,
-                focus: cx.focus_handle().tab_stop(!NATIVE_CAPTION_CLICKS),
+                focus: cx.focus_handle().tab_stop(!windows),
             },
         )
     });
@@ -883,7 +879,7 @@ fn presented_control(
         element = element
             .track_focus(&focus)
             .cursor_pointer()
-            .when(shows_tooltip(button), |s| {
+            .when(shows_tooltip(button, windows), |s| {
                 s.tooltip(move |_, cx| cx.new(|_| ControlTooltip(label)).into())
             })
             .on_hover(move |hovered, _, cx| {
@@ -898,7 +894,7 @@ fn presented_control(
             .on_any_mouse_down(move |event, _, cx| {
                 // Keep title-bar actions off the controls. On Windows the
                 // press must reach the platform's caption-button handling.
-                if !NATIVE_CAPTION_CLICKS {
+                if !windows {
                     cx.stop_propagation();
                 }
                 if event.button == MouseButton::Left {
@@ -921,7 +917,7 @@ fn presented_control(
                 })
             });
     }
-    with_control_behavior(element, button, interactive).into_any_element()
+    with_control_behavior(element, button, interactive, windows).into_any_element()
 }
 
 fn builtin_control(
@@ -975,7 +971,7 @@ fn builtin_control(
     } else {
         element = element.child(builtin_symbol(control, scale, palette.text));
     }
-    with_control_behavior(element, button, interactive).into_any_element()
+    with_control_behavior(element, button, interactive, windows).into_any_element()
 }
 
 fn windows_caption_colors(
@@ -1432,9 +1428,7 @@ mod frame {
             } else {
                 format!("Preview: {label}")
             })
-            .when(interactive, |s| {
-                s.focusable().tab_stop(!NATIVE_CAPTION_CLICKS)
-            })
+            .when(interactive, |s| s.focusable().tab_stop(!windows))
             .flex_none()
             .flex()
             .items_center()
@@ -1449,12 +1443,11 @@ mod frame {
             .focus_visible(move |s| s.border_color(rgb(accent)))
             .when(interactive, |s| {
                 // No tooltip over the Windows Snap Layouts flyout (see `shows_tooltip`).
-                s.when(
-                    !(cfg!(target_os = "windows") && id == WindowButton::Maximize.id()),
-                    |s| s.tooltip(move |_, cx| cx.new(|_| ControlTooltip(label)).into()),
-                )
-                .on_any_mouse_down(|_, _, cx| {
-                    if !NATIVE_CAPTION_CLICKS {
+                s.when(!(windows && id == WindowButton::Maximize.id()), |s| {
+                    s.tooltip(move |_, cx| cx.new(|_| ControlTooltip(label)).into())
+                })
+                .on_any_mouse_down(move |_, _, cx| {
+                    if !windows {
                         cx.stop_propagation()
                     }
                 })
@@ -2496,7 +2489,6 @@ mod presenter_tests {
         assert!(last_frame(&seen, 3)[2].pressed);
     }
 
-    #[cfg(not(target_os = "windows"))]
     #[gpui::test]
     fn focused_close_ignores_modified_keys_and_accepts_plain_activation(cx: &mut TestAppContext) {
         cx.set_platform_info(PlatformInfo {
@@ -2583,7 +2575,9 @@ mod presenter_tests {
     }
 
     #[gpui::test]
-    fn presented_close_activates_once_without_starting_a_window_move(cx: &mut TestAppContext) {
+    fn windows_presented_close_leaves_pointer_activation_to_native_caption(
+        cx: &mut TestAppContext,
+    ) {
         let seen = Seen::default();
         let handle = open_windows_shell(cx, &seen);
         let mut visual = VisualTestContext::from_window(handle.into(), cx);
@@ -2592,13 +2586,9 @@ mod presenter_tests {
         // The test window panics on start_window_move, so a drag would fail here.
         visual.simulate_click(close.center(), Modifiers::default());
         cx.run_until_parked();
-        // On Windows the press is left to the platform's caption-button handling,
-        // which the test platform doesn't have, so the shell must not close it.
-        assert_eq!(
-            handle.update(cx, |_, _, _| ()).is_err(),
-            !NATIVE_CAPTION_CLICKS,
-            "the shell closes on click everywhere except Windows"
-        );
+        // The simulated Windows platform has no native caption handler.
+        // GPUI must leave the window open on every test host.
+        assert!(handle.update(cx, |_, _, _| ()).is_ok());
     }
 
     #[gpui::test]

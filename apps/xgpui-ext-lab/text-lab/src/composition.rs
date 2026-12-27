@@ -90,16 +90,13 @@ mod tests {
                 Some("ac")
             );
         });
-        // Windows caption buttons are native and outside the GPUI tab order.
-        #[cfg(not(target_os = "windows"))]
-        {
-            visual.simulate_keystrokes("shift-tab");
-            visual.update(|window, app| {
-                assert!(window.focused(app).is_some());
-                assert!(!first.is_focused(window) && !second.is_focused(window));
-            });
-            visual.simulate_keystrokes("tab");
-        }
+        // The simulated Linux frame participates in the tab order on every host.
+        visual.simulate_keystrokes("shift-tab");
+        visual.update(|window, app| {
+            assert!(window.focused(app).is_some());
+            assert!(!first.is_focused(window) && !second.is_focused(window));
+        });
+        visual.simulate_keystrokes("tab");
         visual.simulate_keystrokes("tab ctrl-a ctrl-c");
         visual.update(|window, app| {
             assert!(second.is_focused(window));

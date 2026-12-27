@@ -1,20 +1,7 @@
 use super::ShellOptions;
 use gpui::{prelude::*, *};
 
-pub(super) fn configure_window(options: &mut WindowOptions) {
-    configure_for_platform(
-        options,
-        if cfg!(target_os = "macos") {
-            OperatingSystem::Mac
-        } else if cfg!(target_os = "windows") {
-            OperatingSystem::Windows
-        } else {
-            OperatingSystem::Linux
-        },
-    );
-}
-
-fn configure_for_platform(options: &mut WindowOptions, os: OperatingSystem) {
+pub(super) fn configure_for_platform(options: &mut WindowOptions, os: OperatingSystem) {
     if matches!(os, OperatingSystem::Mac | OperatingSystem::Windows) {
         let titlebar = options
             .titlebar
