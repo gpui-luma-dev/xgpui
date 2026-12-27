@@ -1874,9 +1874,11 @@ impl WgpuRendererCore {
             anyhow::ensure!(
                 matches!(
                     self.target_format,
-                    wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
+                    wgpu::TextureFormat::Bgra8Unorm
+                        | wgpu::TextureFormat::Rgba8Unorm
+                        | wgpu::TextureFormat::Rgba16Float
                 ),
-                "backdrops require an SDR unorm target"
+                "unsupported backdrop target"
             );
             anyhow::ensure!(
                 target_view

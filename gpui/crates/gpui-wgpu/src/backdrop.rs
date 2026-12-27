@@ -162,6 +162,14 @@ impl Backdrops {
                 d.plan(size)
             })
             .collect::<Result<_>>()?;
+        if self.format == TextureFormat::Rgba16Float {
+            // Match the extended linear P3 domain of Metal effect captures.
+            for plan in &mut self.plans {
+                for params in &mut plan.parameters {
+                    params[0][3] = 2.;
+                }
+            }
+        }
         for (i, plan) in self.plans.iter().enumerate() {
             if self.slots.get(i).is_none_or(|s| s.size != plan.size) {
                 self.cache.invalidate(i);

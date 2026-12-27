@@ -36,7 +36,15 @@ impl Groups {
         self.slots
             .iter()
             .flat_map(|slot| &slot.textures)
-            .map(|texture| u64::from(texture.width()) * u64::from(texture.height()) * 4)
+            .map(|texture| {
+                u64::from(texture.width())
+                    * u64::from(texture.height())
+                    * if texture.format() == TextureFormat::Rgba16Float {
+                        8
+                    } else {
+                        4
+                    }
+            })
             .sum()
     }
     pub fn prepare(
@@ -52,6 +60,14 @@ impl Groups {
     ) -> Result<()> {
         self.plans = scene.layer_plans(size)?;
         self.hits.clear();
+        if format == TextureFormat::Rgba16Float {
+            // Match the extended linear P3 domain of Metal effect captures.
+            for plan in &mut self.plans {
+                for params in &mut plan.parameters {
+                    params[0][3] = 2.;
+                }
+            }
+        }
         for (i, plan) in self.plans.iter().enumerate() {
             if self.slots.get(i).is_none_or(|s| s.size != plan.size) {
                 let slot = Slot {

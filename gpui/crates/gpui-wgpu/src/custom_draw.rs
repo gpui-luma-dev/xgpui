@@ -748,7 +748,14 @@ pub(crate) fn new_texture(
             && extent.height.0 > 0
             && extent.width.0 as u32 <= device.limits().max_texture_dimension_2d
             && extent.height.0 as u32 <= device.limits().max_texture_dimension_2d
-            && extent.width.0 as u64 * extent.height.0 as u64 * 4 <= 64 * 1024 * 1024,
+            && extent.width.0 as u64
+                * extent.height.0 as u64
+                * if format == wgpu::TextureFormat::Rgba16Float {
+                    8
+                } else {
+                    4
+                }
+                <= 64 * 1024 * 1024,
         "invalid custom texture extent"
     );
     Ok(device.create_texture(&wgpu::TextureDescriptor {
