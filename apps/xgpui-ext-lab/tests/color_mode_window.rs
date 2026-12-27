@@ -55,6 +55,20 @@ fn main() {
             {
                 self.pending = true;
                 cx.defer_in(window, move |this, window, cx| {
+                    #[cfg(target_os = "linux")]
+                    if target == WindowColorMode::Default {
+                        let frame = window.render_to_linear_p3().expect("wide Wayland capture");
+                        let width = frame.size.width.0 as usize;
+                        let center =
+                            frame.pixels[(frame.size.height.0 as usize / 2) * width + width / 2];
+                        // Linear sRGB blue maps to approximately 0.9105 in the P3 blue channel.
+                        assert!(
+                            matches!(center, [_, _, 0x3b40..=0x3b55, 0x3c00]),
+                            "{center:x?}"
+                        );
+                    } else {
+                        assert!(window.render_to_linear_p3().is_err());
+                    }
                     let result = window.set_color_mode(target);
                     eprintln!("set_color_mode({target:?}): {result:?}");
                     this.log

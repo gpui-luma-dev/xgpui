@@ -4,11 +4,20 @@ use wgpu::*;
 
 pub(super) struct SurfaceFrame {
     pub view: TextureView,
+    output: SdrEncoding,
+    associated: bool,
     pipeline: RenderPipeline,
     binding: BindGroup,
 }
 impl SurfaceFrame {
-    pub fn new(device: &Device, format: TextureFormat, width: u32, height: u32) -> Self {
+    pub fn new(
+        device: &Device,
+        format: TextureFormat,
+        width: u32,
+        height: u32,
+        output: SdrEncoding,
+        associated: bool,
+    ) -> Self {
         let texture = device.create_texture(&TextureDescriptor {
             label: Some("copyable effect frame"),
             size: Extent3d {
@@ -19,7 +28,11 @@ impl SurfaceFrame {
             mip_level_count: 1,
             sample_count: 1,
             dimension: TextureDimension::D2,
-            format,
+            format: if output == SdrEncoding::Srgb {
+                format
+            } else {
+                TextureFormat::Rgba16Float
+            },
             usage: TextureUsages::RENDER_ATTACHMENT
                 | TextureUsages::COPY_SRC
                 | TextureUsages::TEXTURE_BINDING,
@@ -51,13 +64,32 @@ impl SurfaceFrame {
             label: Some("effect frame presentation"),
             source: ShaderSource::Wgsl(
                 r#"
+override transfer: u32 = 0u;
+override associated: bool = false;
 @group(0) @binding(0) var frame: texture_2d<f32>;
 @vertex fn vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
     let uv = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u));
     return vec4<f32>(uv * vec2<f32>(2., -2.) + vec2<f32>(-1., 1.), 0., 1.);
 }
 @fragment fn fragment(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
-    return textureLoad(frame, vec2<i32>(p.xy), 0);
+    let pixel = textureLoad(frame, vec2<i32>(p.xy), 0);
+    if transfer == 0u { return pixel; }
+    if pixel.a <= 0. { return vec4(0.); }
+    // The working target stores associated extended linear Display P3.
+    let linear = pixel.rgb / pixel.a;
+    var c = saturate(linear);
+    // For test captures, convert the extended working values directly.
+    // Clipping to the monitor gamut first would destroy recoverable colors.
+    if transfer == 4u {
+        c = saturate(vec3(dot(linear,vec3(1.22494018,-0.22494018,0.)),
+            dot(linear,vec3(-0.04205695,1.04205695,0.)),
+            dot(linear,vec3(-0.01963755,-0.07863605,1.09827360))));
+    }
+    var rgb = pow(c, vec3(1. / 2.2));
+    if transfer == 2u || transfer == 4u {
+        rgb = select(1.055 * pow(c, vec3(1. / 2.4)) - 0.055, 12.92*c, c <= vec3(0.0031308));
+    }
+    return vec4(select(rgb, rgb * pixel.a, associated), pixel.a);
 }
 "#
                 .into(),
@@ -85,7 +117,13 @@ impl SurfaceFrame {
                     blend: None,
                     write_mask: ColorWrites::ALL,
                 })],
-                compilation_options: Default::default(),
+                compilation_options: PipelineCompilationOptions {
+                    constants: &[
+                        ("transfer", output as u32 as f64),
+                        ("associated", u8::from(associated) as f64),
+                    ],
+                    ..Default::default()
+                },
             }),
             primitive: Default::default(),
             depth_stencil: None,
@@ -94,6 +132,8 @@ impl SurfaceFrame {
             cache: None,
         });
         Self {
+            output,
+            associated,
             view,
             pipeline,
             binding,
@@ -129,6 +169,72 @@ impl SurfaceFrame {
 }
 
 impl WgpuRendererCore {
+    pub(super) fn render_output(
+        &mut self,
+        scene: &Scene,
+        target: &TextureView,
+        size: Size<DevicePixels>,
+        associated: bool,
+        output: SdrEncoding,
+    ) -> Result<SubmissionIndex> {
+        if output == SdrEncoding::Srgb {
+            let format = target.texture().format();
+            if self.target_format != format {
+                self.rebuild_pipelines(
+                    format,
+                    if associated {
+                        CompositeAlphaMode::PreMultiplied
+                    } else {
+                        CompositeAlphaMode::Opaque
+                    },
+                );
+            }
+            self.encoding = SdrEncoding::Srgb;
+            return self.render_surface_frame(scene, target, size, associated);
+        }
+        self.compose_wide(scene, size, target.texture().format(), associated, output)?;
+        Ok(self.surface_frame.as_ref().unwrap().present(
+            &self.resources.device,
+            &self.resources.queue,
+            target,
+        ))
+    }
+
+    pub(super) fn compose_wide(
+        &mut self,
+        scene: &Scene,
+        size: Size<DevicePixels>,
+        format: TextureFormat,
+        associated: bool,
+        output: SdrEncoding,
+    ) -> Result<()> {
+        if self.target_format != TextureFormat::Rgba16Float {
+            // Straight fragment output + SrcAlpha blending stores associated
+            // linear RGB, including on transparent windows.
+            self.rebuild_pipelines(TextureFormat::Rgba16Float, CompositeAlphaMode::Opaque);
+        }
+        self.encoding = SdrEncoding::LinearP3;
+        let (width, height) = (size.width.0 as u32, size.height.0 as u32);
+        if self.surface_frame.as_ref().is_none_or(|f| {
+            f.output != output
+                || f.associated != associated
+                || f.view.texture().width() != width
+                || f.view.texture().height() != height
+        }) {
+            self.surface_frame = Some(SurfaceFrame::new(
+                &self.resources.device,
+                format,
+                width,
+                height,
+                output,
+                associated,
+            ));
+        }
+        let view = self.surface_frame.as_ref().unwrap().view.clone();
+        self.render_frame(scene, &view, size, false, Color::TRANSPARENT)?;
+        Ok(())
+    }
+
     pub(super) fn render_surface_frame(
         &mut self,
         scene: &Scene,
@@ -151,6 +257,8 @@ impl WgpuRendererCore {
                 self.target_format,
                 size.width.0 as u32,
                 size.height.0 as u32,
+                SdrEncoding::Srgb,
+                false,
             ));
         }
         let frame = frame.unwrap();
@@ -201,6 +309,8 @@ mod tests {
                 renderer.core.target_format,
                 width as u32,
                 height as u32,
+                SdrEncoding::Srgb,
+                false,
             );
             renderer
                 .core

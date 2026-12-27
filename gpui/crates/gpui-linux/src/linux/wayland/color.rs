@@ -136,7 +136,7 @@ impl ColorManager {
                 presented_wide: false,
             })
         };
-        Some(ColorSurface { tag, wide: false })
+        Some(ColorSurface { tag })
     }
 }
 impl Drop for ColorManager {
@@ -148,9 +148,29 @@ impl Drop for ColorManager {
     }
 }
 
+// Keep the accepted intent across recovery. A new WSI surface can expose
+// different formats, even though the wl_surface and output profile survived.
+pub(super) fn status(
+    requested: bool,
+    available: bool,
+    display: Option<bool>,
+) -> gpui::WindowColorStatus {
+    use gpui::WindowColorMode::{Default, WideGamutSdr};
+    gpui::WindowColorStatus::new(
+        if requested { WideGamutSdr } else { Default },
+        if requested && available {
+            WideGamutSdr
+        } else {
+            Default
+        },
+        available,
+        display,
+        (requested && !available).then_some(gpui::WindowColorFallback::PlatformPolicy),
+    )
+}
+
 pub(super) struct ColorSurface {
     tag: Option<SurfaceTag>,
-    pub(super) wide: bool,
 }
 
 struct SurfaceTag {
@@ -159,20 +179,20 @@ struct SurfaceTag {
     presented_wide: bool,
 }
 impl ColorSurface {
-    pub(super) fn before_present(&mut self) {
+    pub(super) fn before_present(&mut self, wide: bool) {
         let Some(tag) = &mut self.tag else {
             return;
         };
-        if self.wide == tag.presented_wide {
+        if wide == tag.presented_wide {
             return;
         }
-        if self.wide {
+        if wide {
             tag.surface
                 .set_image_description(&tag.description, manager::RenderIntent::Perceptual);
         } else {
             tag.surface.unset_image_description();
         }
-        tag.presented_wide = self.wide;
+        tag.presented_wide = wide;
     }
 }
 impl Drop for SurfaceTag {
@@ -360,6 +380,24 @@ mod tests {
         assert!(wider_than_srgb([
             677734, 313477, 255859, 693359, 146484, 52734
         ]));
+    }
+
+    #[test]
+    fn wide_intent_survives_output_and_device_changes() {
+        use gpui::WindowColorMode::{Default, WideGamutSdr};
+        for (available, display, effective, present) in [
+            (true, Some(true), WideGamutSdr, true),
+            (true, Some(false), WideGamutSdr, false),
+            (false, Some(true), Default, false),
+            (true, None, WideGamutSdr, true),
+        ] {
+            let report = status(true, available, display);
+            assert_eq!(report.requested(), WideGamutSdr);
+            assert_eq!(report.effective(), effective);
+            assert_eq!(report.is_presenting_wide_gamut_sdr(), present);
+            assert_eq!(report.fallback().is_some(), !available);
+            assert_eq!(status(false, available, display).effective(), Default);
+        }
     }
 
     #[test]

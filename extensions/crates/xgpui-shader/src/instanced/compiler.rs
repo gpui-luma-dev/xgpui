@@ -209,6 +209,7 @@ struct HostVarying {{
     let encoding = host.pad >> 30u;
     if encoding != 0u {{
         {presentation}
+        if encoding == 3u {{ return vec4(select(p3, p3 * alpha, host.premultiplied != 0u), alpha); }}
         let bounded = saturate(p3);
         var encoded = pow(bounded, vec3(1. / 2.2));
         if encoding == 2u {{

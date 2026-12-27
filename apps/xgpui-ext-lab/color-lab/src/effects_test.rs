@@ -20,8 +20,10 @@ const ROWS: [&str; 4] = [
 enum Ink {
     /// Linear Display P3 primaries, which only a wide window can paint.
     Wide(WidePainter),
-    /// sRGB primaries, for the headless test.
-    #[cfg_attr(not(all(test, target_os = "windows")), allow(dead_code))]
+    // Headless windows cannot negotiate a mode for the instanced painter.
+    #[cfg(all(test, target_os = "linux"))]
+    WideTexture,
+    /// sRGB primaries for fallback and headless checks.
     Srgb,
 }
 
@@ -29,6 +31,14 @@ impl Ink {
     fn fill(&self, window: &mut Window, bounds: Bounds<Pixels>, red: bool) -> Result<()> {
         let [r, g] = if red { [1., 0.] } else { [0., 1.] };
         match self {
+            #[cfg(all(test, target_os = "linux"))]
+            Ink::WideTexture => window.paint_custom(
+                CustomGeometry::RoundedRect {
+                    bounds,
+                    corner_radii: Default::default(),
+                },
+                std::sync::Arc::new(WideColor::linear_p3([r, g, 0., 1.])?),
+            ),
             Ink::Wide(painter) => {
                 let color = WideColor::linear_p3([r, g, 0., 1.])?;
                 painter.paint_color(window, bounds, px(0.), &color)?;
@@ -41,8 +51,8 @@ impl Ink {
     /// The red and green inks in linear Display P3.
     fn linear_p3(&self) -> [[f64; 3]; 2] {
         match self {
-            Ink::Wide(_) => [[1., 0., 0.], [0., 1., 0.]],
             Ink::Srgb => [[0.8225, 0.0332, 0.0171], [0.1775, 0.9668, 0.0724]],
+            _ => [[1., 0., 0.], [0., 1., 0.]],
         }
     }
 }
@@ -201,14 +211,14 @@ impl EffectsTest {
             .cells
             .borrow()
             .map(|row| row.map(|cell| cell.scale(scale)));
-        let result = if window.color_status().effective() != WindowColorMode::WideGamutSdr {
-            Err("the window isn't in WideGamutSdr".to_owned())
-        } else {
-            window
-                .render_to_linear_p3()
-                .map(|frame| verify(&frame, &cells, scale, self.ink.linear_p3()))
-                .map_err(|error| format!("{error:#}"))
-        };
+        if matches!(self.ink, Ink::Srgb) {
+            println!("SKIP: wide SDR unavailable, showing sRGB samples");
+            return;
+        }
+        let result = window
+            .render_to_linear_p3()
+            .map(|frame| verify(&frame, &cells, scale, self.ink.linear_p3()))
+            .map_err(|error| format!("{error:#}"));
         match &result {
             Ok(rows) => {
                 for (name, outcome) in ROWS.iter().zip(rows) {
@@ -241,6 +251,10 @@ impl EffectsTest {
 impl Render for EffectsTest {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let (verdict, color) = match &self.results {
+            None if matches!(self.ink, Ink::Srgb) => (
+                "Skipped — wide SDR unavailable, showing sRGB samples".to_owned(),
+                0xfbbf24,
+            ),
             None => ("Checking…".to_owned(), 0xe2e8f0),
             Some(Err(error)) => (format!("FAIL: {error}"), 0xf87171),
             Some(Ok(rows)) => {
@@ -311,29 +325,38 @@ pub(crate) fn open(cx: &mut App) {
                     .ok();
                 })
                 .detach();
-                EffectsTest::new(Ink::Wide(WidePainter::new().expect("wide painter")))
+                EffectsTest::new(
+                    if window.color_status().effective() == WindowColorMode::WideGamutSdr {
+                        Ink::Wide(WidePainter::new().expect("wide painter"))
+                    } else {
+                        Ink::Srgb
+                    },
+                )
             })
         },
     )
     .expect("open effects test");
 }
 
-/// The same scene and checks on D3D11 WARP with sRGB inks, without a window.
-#[cfg(all(test, target_os = "windows"))]
+/// Exercise the same effects on D3D11 and wgpu without a window.
+#[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
 pub(crate) mod tests {
     use super::*;
-    use gpui_windows::Dx11HeadlessRenderer;
+    #[cfg(target_os = "linux")]
+    use gpui_wgpu::WgpuHeadlessRenderer as Renderer;
+    #[cfg(target_os = "windows")]
+    use gpui_windows::Dx11HeadlessRenderer as Renderer;
     use std::sync::Arc;
 
     struct Capture {
-        renderer: Dx11HeadlessRenderer,
+        renderer: Renderer,
         frame: Frame,
     }
 
     /// The linear Display P3 frame of the last captured screenshot.
     pub(crate) type Frame = Rc<RefCell<Option<LinearP3Image>>>;
 
-    /// A headless app that composes in `WideGamutSdr` on D3D11 WARP.
+    /// A headless app that composes in linear Display P3.
     pub(crate) fn wide_context() -> (HeadlessAppContext, Frame) {
         let frame = Frame::default();
         let captured = frame.clone();
@@ -341,8 +364,13 @@ pub(crate) mod tests {
             Arc::new(NoopTextSystem::new()),
             Arc::new(()),
             move || {
-                let mut renderer = Dx11HeadlessRenderer::new()?;
-                renderer.set_color_mode(WindowColorMode::WideGamutSdr)?;
+                let renderer = Renderer::new()?;
+                #[cfg(target_os = "windows")]
+                let renderer = {
+                    let mut renderer = renderer;
+                    renderer.set_color_mode(WindowColorMode::WideGamutSdr)?;
+                    renderer
+                };
                 Ok(Some(Box::new(Capture {
                     renderer,
                     frame: captured.clone(),
@@ -372,28 +400,35 @@ pub(crate) mod tests {
 
     #[::core::prelude::v1::test]
     fn every_effect_row_passes_and_fails_without_its_effect() -> Result<()> {
-        let (mut cx, frame) = wide_context();
-        let window = cx.open_window(size(px(620.), px(640.)), |_, cx| {
-            cx.new(|_| EffectsTest::new(Ink::Srgb))
-        })?;
-        cx.simulate_window_scale_factor_change(window.into(), 1.);
-        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))?;
-        cx.capture_screenshot(window.into())?;
-        let cells = window.update(&mut cx, |view, _, _| {
-            view.cells
-                .borrow()
-                .map(|row| row.map(|cell| cell.scale(1.)))
-        })?;
-        let frame = frame.borrow_mut().take().context("no frame")?;
-        let inks = Ink::Srgb.linear_p3();
-        assert_eq!(
-            verify(&frame, &cells, 1., inks),
-            ["PASS"; 4].map(String::from)
-        );
-        // Comparing each reference against itself must fail every row.
-        let without = cells.map(|[off, _]| [off, off]);
-        for outcome in verify(&frame, &without, 1., inks) {
-            assert!(outcome.starts_with("FAIL"), "{outcome}");
+        for ink in [
+            Ink::Srgb,
+            #[cfg(target_os = "linux")]
+            Ink::WideTexture,
+        ] {
+            let inks = ink.linear_p3();
+            let (mut cx, frame) = wide_context();
+            let window = cx.open_window(size(px(620.), px(640.)), |_, cx| {
+                cx.new(|_| EffectsTest::new(ink))
+            })?;
+            cx.simulate_window_scale_factor_change(window.into(), 1.);
+            cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))?;
+            cx.capture_screenshot(window.into())?;
+            let cells = window.update(&mut cx, |view, _, _| {
+                view.cells
+                    .borrow()
+                    .map(|row| row.map(|cell| cell.scale(1.)))
+            })?;
+            let frame = frame.borrow_mut().take().context("no frame")?;
+
+            assert_eq!(
+                verify(&frame, &cells, 1., inks),
+                ["PASS"; 4].map(String::from)
+            );
+            // Comparing each reference against itself must fail every row.
+            let without = cells.map(|[off, _]| [off, off]);
+            for outcome in verify(&frame, &without, 1., inks) {
+                assert!(outcome.starts_with("FAIL"), "{outcome}");
+            }
         }
         Ok(())
     }

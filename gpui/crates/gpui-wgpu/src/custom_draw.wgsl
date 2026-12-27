@@ -17,6 +17,7 @@ fn encode_srgb(c: f32) -> f32 {
     return select(12.92 * c, 1.055 * pow(c, 1.0 / 2.4) - 0.055, c > 0.0031308);
 }
 fn encode_p3(rgb: vec3<f32>) -> vec3<f32> {
+    if p.linear.w == 3. { return rgb; }
     let c = saturate(rgb);
     if p.linear.w > 1.5 { return vec3(encode_srgb(c.r), encode_srgb(c.g), encode_srgb(c.b)); }
     return pow(c, vec3(1. / 2.2));
@@ -52,6 +53,12 @@ fn rec2020_to_p3(c: vec3<f32>) -> vec3<f32> {
     if p.viewport.w > 1.5 && color.a > 0. { color = vec4(color.rgb / color.a, color.a); }
     let wide = p.linear.w > 0.5;
     let native_wide = wide && (p.linear.y == 2. || p.linear.y == 4.);
+    // Native float samples already have linear P3 primaries. Avoid a lossy
+    // round trip through linear sRGB when no adjustment was requested.
+    if native_wide && p.linear.x == 0. {
+        if color.a <= 0. { return vec4(0.); }
+        return vec4(encode_p3(color.rgb / color.a), color.a * coverage * p.viewport.z);
+    }
     let processing = p.linear.x > 0.5 || p.linear.y > 0.5;
     var rgb = color.rgb;
     if p.linear.y > 0.5 {

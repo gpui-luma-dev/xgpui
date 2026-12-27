@@ -674,8 +674,12 @@ impl Flowers {
     fn check(&mut self, window: &mut Window) {
         let result = (|| -> anyhow::Result<String> {
             anyhow::ensure!(
-                cfg!(any(target_os = "macos", target_os = "windows")),
-                "available on macOS and Windows only; this host cannot read back the extended frame"
+                cfg!(any(
+                    target_os = "macos",
+                    target_os = "windows",
+                    target_os = "linux"
+                )),
+                "this host cannot read back the extended frame"
             );
             anyhow::ensure!(
                 window.color_status().is_presenting_wide_gamut_sdr() && !self.preview,
@@ -773,7 +777,7 @@ pub(super) fn presentation(status: WindowColorStatus, preview: bool) -> Presenta
     } else if cfg!(target_os = "windows") {
         "extended composition: FP16 scRGB handed to Windows, which maps it to the display"
     } else {
-        "extended composition handed to the OS"
+        "extended linear P3 composition encoded for Wayland SDR"
     };
     let display = match evidence {
         DisplayEvidence::Wide => {
@@ -879,7 +883,7 @@ impl Lab {
                 .child(self.flowers_button(format!("Zoom: {}×", ZOOM[f.zoom]), "flowers-zoom", cx, |f, _| f.zoom = (f.zoom + 1) % ZOOM.len()))
                 .child(self.flowers_button(format!("Wipe: {:.0}%", f.wipe * 100.), "flowers-wipe", cx, |f, _| f.wipe = if f.wipe >= 1. { 0. } else { f.wipe + 0.25 }))
                 .child(self.flowers_button(format!("Patch blur (sRGB preview): {}", if f.blur { "2 px" } else { "off" }), "flowers-blur", cx, |f, _| f.blur = !f.blur))
-                .child(self.flowers_button(if cfg!(any(target_os = "macos", target_os = "windows")) { "Check composition readback (FP16)" } else { "Composition readback (macOS, Windows only)" }.into(), "flowers-check", cx, |f, window| f.check(window))))
+                .child(self.flowers_button(if cfg!(any(target_os = "macos", target_os = "windows", target_os = "linux")) { "Check composition readback (FP16)" } else { "Composition readback (native wide SDR required)" }.into(), "flowers-check", cx, |f, window| f.check(window))))
             .child(format!("Source: ProPhoto RGB / ROMM RGB, named xgpui interpretation of raw 8-bit JPEG channels • Storage: {storage} • Mapping: {mapping} • Window mode: requested {:?}, effective {:?}, OS display evidence {:?}", status.requested(), status.effective(), status.display_wide_gamut()))
             .child(f.status.clone());
         if let Some(a) = &f.analysis {
@@ -1189,7 +1193,7 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     #[test]
     fn prophoto_native_composition_matches_cpu_storage() -> anyhow::Result<()> {
         // Saturated ProPhoto colors through each storage/mapping, composed by the
@@ -1278,6 +1282,7 @@ mod tests {
         }
         scene.finish();
         let mut renderer = crate::chromaticity::HeadlessRenderer::new()?;
+        #[cfg(not(target_os = "linux"))]
         renderer.set_color_mode(WindowColorMode::WideGamutSdr)?;
         loop {
             renderer.render_scene_to_linear_p3(

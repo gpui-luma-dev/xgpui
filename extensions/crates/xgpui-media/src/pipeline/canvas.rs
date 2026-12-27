@@ -1550,6 +1550,96 @@ mod tests {
         gpu_canvas(&mut renderer, 1.)?;
         gpu_canvas(&mut renderer, 64.)
     }
+    #[cfg(all(target_os = "linux", feature = "wgpu"))]
+    #[test]
+    fn wide_tiles_preserve_associated_p3_across_page_seams() -> Result<()> {
+        use gpui::{ContentMask, CustomDraw, DevicePixels, ScaledPixels, Scene, point, px, size};
+        #[derive(Debug)]
+        struct HalfRed;
+        impl TileProvider for HalfRed {
+            fn source(&self) -> SourceId {
+                SourceId {
+                    asset: 3,
+                    generation: 0,
+                }
+            }
+            fn image(&self) -> ImageDescriptor {
+                ImageDescriptor::new(
+                    513,
+                    257,
+                    PixelFormat::Rgba16Float,
+                    ImageColor {
+                        alpha: AlphaMode::Premultiplied,
+                        ..ImageColor::LINEAR_P3
+                    },
+                )
+                .unwrap()
+            }
+            fn tile(&self, tile: TileDescriptor, _: &AtomicBool) -> Result<ImageTextureData> {
+                let r = tile.upload();
+                ImageTextureData::page(
+                    r.width,
+                    r.height,
+                    [0, 56, 0, 0, 0, 0, 0, 56].repeat((r.width * r.height) as usize),
+                    ImageTextureFormat::LinearP3Rgba16Float,
+                )
+            }
+        }
+        let mut renderer = gpui_wgpu::WgpuHeadlessRenderer::new()?;
+        let mut canvas = TileCanvas::new(Arc::new(HalfRed), CanvasOptions::default())?;
+        let snapshot = settled(
+            &mut canvas,
+            CanvasView {
+                center: [256., 128.],
+                scale: 1.,
+                viewport: [500., 240.],
+                device_scale: 1.,
+            },
+        )?;
+        assert!(snapshot.pages.len() > 1);
+        let bounds = gpui::Bounds::new(point(px(0.), px(0.)), size(px(500.), px(240.)));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let ready = snapshot.pages.iter().all(|p| p.ready());
+            let mut scene = Scene::default();
+            for (destination, clip, content) in snapshot.placements(
+                bounds,
+                CanvasPaint {
+                    wide: true,
+                    ..Default::default()
+                },
+            ) {
+                scene.insert_primitive(CustomDraw {
+                    bounds: destination.map(|v| ScaledPixels(f32::from(v))),
+                    content_mask: ContentMask {
+                        bounds: clip.map(|v| ScaledPixels(f32::from(v))),
+                    },
+                    content,
+                    opacity: 1.,
+                    order: Default::default(),
+                    corner_radii: Default::default(),
+                    coverage: None,
+                });
+            }
+            scene.finish();
+            let frame = renderer
+                .render_scene_to_linear_p3(&scene, size(DevicePixels(500), DevicePixels(240)))?;
+            if ready {
+                for (x, pixel) in frame.pixels[120 * 500..121 * 500].iter().enumerate() {
+                    assert!(
+                        pixel[0].abs_diff(0x3800) <= 1
+                            && pixel[1] <= 1
+                            && pixel[2] <= 1
+                            && pixel[3] == 0x3800,
+                        "x={x} {pixel:x?}"
+                    );
+                }
+                return Ok(());
+            }
+            ensure!(Instant::now() < deadline, "wide tile upload timeout");
+        }
+    }
+
     #[cfg(feature = "wgpu")]
     #[test]
     fn wgpu_tiled_halos_clipping_and_transparency_match_reference() -> Result<()> {

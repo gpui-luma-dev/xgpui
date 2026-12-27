@@ -386,6 +386,7 @@ fn presentation_rgb(rgb: vec3<f32>) -> vec3<f32> {
     if encoding == 0u { return rgb; }
     let c = srgb_to_linear(saturate(rgb));
     let p3 = vec3(dot(c,vec3(0.82246197,0.17753803,0.)),dot(c,vec3(0.03319420,0.96680580,0.)),dot(c,vec3(0.01708263,0.07239744,0.91051993)));
+    if encoding == 3u { return p3; }
     if encoding == 2u { return linear_to_srgb(saturate(p3)); }
     return pow(saturate(p3), vec3(1. / 2.2));
 }

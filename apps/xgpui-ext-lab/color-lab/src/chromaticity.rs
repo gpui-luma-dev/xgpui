@@ -16,6 +16,8 @@ use xgpui_media::{
 /// The offscreen renderer behind the composition tests.
 #[cfg(all(test, target_os = "macos"))]
 use gpui_apple::metal_renderer::MetalHeadlessRenderer as HeadlessRenderer;
+#[cfg(all(test, target_os = "linux"))]
+use gpui_wgpu::WgpuHeadlessRenderer as HeadlessRenderer;
 #[cfg(all(test, target_os = "windows"))]
 use gpui_windows::Dx11HeadlessRenderer as HeadlessRenderer;
 
@@ -204,7 +206,11 @@ impl Lab {
             } else if options.photo {
                 s.set_photo();
             }
-            s.effects = cfg!(any(target_os = "macos", target_os = "windows")) && options.effects;
+            s.effects = cfg!(any(
+                target_os = "macos",
+                target_os = "windows",
+                target_os = "linux"
+            )) && options.effects;
             // The workspace negotiated the color mode when it opened the window
             // and shows any fallback notice. This view is created during
             // drawing, when the mode can't change, so it only reads the result.
@@ -416,11 +422,11 @@ impl Lab {
                     }
                     6 => s.uv = !s.uv,
                     7 => {
-                        if cfg!(any(target_os = "macos", target_os = "windows")) {
+                        if cfg!(any(target_os = "macos", target_os = "windows", target_os = "linux")) {
                             s.effects = !s.effects;
                         } else {
                             s.error = Some(
-                                "Nested wide captures need macOS Metal or Windows D3D11".into(),
+                                "Nested wide captures need a native wide-SDR renderer".into(),
                             );
                         }
                     }

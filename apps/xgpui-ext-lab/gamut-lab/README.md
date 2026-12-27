@@ -16,7 +16,9 @@ for direct main-pass solids, or add `--gradient` for mapped OkLab gradients.
 Without these flags the lab retains the existing offscreen P3 producer path.
 Both paths use the same overlays, opacity, backdrop, ordering and presentation
 controls. `--sdr` selects the existing solid sRGB baseline. On Linux, use the interactive views and
-`just window-probes color-mode` for presentation checks. Wayland window readback returns a clipped sRGB preview. The Metal and D3D11 capture paths measure encoding
+`just window-probes color-mode` for presentation checks. With test support, Wayland
+`render_to_image` returns a clipped sRGB preview and `render_to_linear_p3`
+returns the wide window’s premultiplied FP16 working pixels. The Metal and D3D11 capture paths measure encoding
 and readback time together.
 
 ## Window backgrounds

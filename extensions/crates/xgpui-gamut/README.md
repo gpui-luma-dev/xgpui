@@ -52,8 +52,12 @@ are not automatically valid upload parameters.
 Native targets include macOS Metal, Windows D3D11 and Linux Wayland.
 On Wayland the renderer uses an advertised Display P3 swapchain or a
 compositor-approved P3 description with a gamma 2.2 transfer function.
-Controls retain their sRGB appearance. The SDR target uses 8-bit channels
-and blends in encoded space. Rec.2020 content clips at the P3 boundary.
+The renderer decodes sRGB controls and blends them with wide content in
+premultiplied extended linear Display P3 (RGBA16Float). Blur and opacity
+operate before the final pass, which clips straight RGB to P3, encodes the
+negotiated transfer function and applies the surface alpha convention.
+The output remains 8-bit SDR. With test support, `render_to_linear_p3`
+captures the working values while `render_to_image` produces an sRGB preview.
 X11 and unsupported compositors keep the default presentation. HDR and
 physical display calibration are outside this contract.
 

@@ -79,7 +79,7 @@ impl CustomContent for AdjustedImage {
 }
 
 /// Explicit native wide-SDR placement. Requires a canonical RGBA16F source and
-/// an accepted WideGamutSdr window. wgpu/browser hosts reject this output policy.
+/// an accepted WideGamutSdr window, including Linux Wayland. Browser hosts reject this policy.
 /// Adjustment affine row absolute sums must not exceed 4, keeping four nested
 /// wide color filters finite in binary16.
 #[derive(Clone, Debug)]

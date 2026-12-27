@@ -191,7 +191,7 @@ mod tests {
 
 /// The app's sample painted on D3D11 WARP and read back through `verify`, so the
 /// tolerances are exercised against the real scRGB round trip.
-#[cfg(all(test, target_os = "windows"))]
+#[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
 mod composition_tests {
     use super::super::{Lab, SPACES};
     use super::verify;

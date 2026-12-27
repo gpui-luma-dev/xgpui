@@ -748,7 +748,14 @@ pub(crate) fn new_texture(
             && extent.height.0 > 0
             && extent.width.0 as u32 <= device.limits().max_texture_dimension_2d
             && extent.height.0 as u32 <= device.limits().max_texture_dimension_2d
-            && extent.width.0 as u64 * extent.height.0 as u64 * 4 <= 64 * 1024 * 1024,
+            && extent.width.0 as u64
+                * extent.height.0 as u64
+                * if format == wgpu::TextureFormat::Rgba16Float {
+                    8
+                } else {
+                    4
+                }
+                <= 64 * 1024 * 1024,
         "invalid custom texture extent"
     );
     Ok(device.create_texture(&wgpu::TextureDescriptor {
@@ -1026,7 +1033,14 @@ impl CustomCompositor {
             .map(|v| v.vignette())
             .unwrap_or([0., 0., 1., 1.]);
         let linear = [
-            if adjustments.is_some() { 1. } else { 0. },
+            if adjustments.is_some() {
+                1.
+            } else if transform == [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.]] {
+                0.
+            } else {
+                // Preserve legacy matrix processing without enabling linear adjustments.
+                -1.
+            },
             if kind == SourceKind::DisplayP3 {
                 5.
             } else {

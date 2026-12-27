@@ -33,8 +33,9 @@ output/fallback.
 
 `just color effects` (`--effects-test`) opens one screen with no controls: layer
 blur, backdrop blur, layer opacity and grayscale, each beside its reference. It
-reads the frame back and shows PASS or FAIL, which it also prints. macOS Metal
-and Windows D3D11 only; elsewhere it fails.
+reads the frame back and shows PASS or FAIL, which it also prints. Supported on
+macOS Metal, Windows D3D11 and Linux Wayland. With wide mode unavailable
+the lab labels the check as skipped and displays sRGB samples.
 
 ## What to inspect
 
@@ -69,7 +70,7 @@ narrow panel, so an ordinary SDR monitor there shows “no wide-gamut evidence,
 treat it as sRGB”. A display self-test paints the same stored ProPhoto red as an
 sRGB preview and in extended composition: on an sRGB monitor the two halves look
 the same, which is expected rather than a pipeline failure. The composition
-readback works on macOS (Metal) and Windows (D3D11) and says so on other hosts.
+readback works on macOS (Metal), Windows (D3D11) and wide Linux Wayland windows.
 
 The embedded profile is Kodak’s v2 “ProPhoto RGB”: ROMM colorants with a pure
 gamma of 461/256 and no linear toe. The named ROMM decode therefore differs from
@@ -104,5 +105,5 @@ Windows on 2026-11-04.
 Linux runtime and monitor color accuracy remain separate.
 
 `just color test` also runs the composition checks offscreen: the Flowers and
-Italy photo checks on macOS (Metal) and Windows (D3D11 WARP), and the
-chromaticity **Check GPU** tolerances on Windows.
+Italy photo checks on macOS (Metal), Windows (D3D11 WARP) and Linux (Vulkan),
+and the chromaticity **Check GPU** tolerances on Windows and Linux.

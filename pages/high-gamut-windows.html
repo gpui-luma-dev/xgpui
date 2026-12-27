@@ -30,9 +30,17 @@ see <a href="#wide-window-backgrounds">window backgrounds</a>.</p>
 <p>Use <code>just gamut</code> or <code>just gamut instanced-gradient</code>.
 The Wayland backend prefers a Display P3 swapchain. When the compositor
 advertises gamma 2.2 without the sRGB transfer function, the backend can
-tag P3 buffers directly. Both paths convert ordinary sRGB colors before
-blending into an encoded 8-bit target. The linear Float16 composition
-details below apply to Metal and D3D11. X11 keeps default presentation.</p>
+tag P3 buffers directly. Both paths require a blendable, filterable RGBA16Float
+working target. Ordinary controls decode from sRGB. Wide producers and controls
+blend in premultiplied extended linear Display P3, including layer opacity,
+blur and backdrop filtering. The final pass unpremultiplies, clips to P3,
+encodes the negotiated transfer function and restores the surface alpha
+convention for 8-bit SDR output. Use matching renderer and shader releases.</p>
+<p>X11, XWayland and unsupported Wayland configurations keep default SDR.
+With test support, <code>render_to_linear_p3</code> replays a wide scene before
+output conversion. <code>render_to_image</code> converts directly to a clipped
+sRGB preview. Neither reads the monitor. The backend renegotiates surface
+color management on GPU recovery.</p>
 <p>Use <code>window.ensure_color_mode(WindowColorMode::WideGamutSdr)</code>
 to request wide SDR. Check <code>window.color_status().is_presenting_wide_gamut_sdr()</code>
 each frame to choose P3 content or an sRGB preview. An unknown profile permits
@@ -40,6 +48,12 @@ P3. When a profile changes, the window keeps the previous result until the
 new description arrives, then redraws if the gamut classification changes.
 The display hint describes the compositor’s profile. Physical coverage
 requires measurement.</p>
+<p>Linux validation for #146 covered a real KDE Wayland session on AMD RADV
+with a wide profile, four effects and injected GPU loss. Headless Mutter
+accepted the P3 surface and reported a standard-gamut virtual display.
+XWayland refused the request and stayed in default SDR. Headless Vulkan
+pixel comparisons on AMD and Lavapipe check composition independently of
+the compositor. Physical multi-display moves and panel accuracy remain unverified.</p>
 <h2 id="gpui-public-api-changes-additions-and-compatibility">GPUI public API changes: additions and compatibility</h2>
 <p>This crate requires per-window color request/status APIs and typed wide-SDR
 backend outputs. <code>PlatformWindow</code> supplies default request/report methods, so

@@ -131,7 +131,7 @@ fn linux_bgra_frame_composites_scaled_without_copy() {
 }
 
 #[test]
-fn linux_p3_frame_composites_as_preview() {
+fn linux_p3_frame_composites_as_preview_and_linear_wide() {
     let (Some((device, queue)), Some(mut renderer)) = (engine_device(), host()) else {
         return;
     };
@@ -160,7 +160,11 @@ fn linux_p3_frame_composites_as_preview() {
         .unwrap();
     let pixel = image.get_pixel(16, 8).0;
     assert!(near(pixel, [188, 188, 188, 255]), "{pixel:?}");
-    report("PASS linear P3 RGBA16F frame composited as sRGB preview");
+    let linear = renderer
+        .render_scene_to_linear_p3(&scene(target.surface().content().unwrap()), viewport())
+        .unwrap();
+    assert_eq!(linear.pixels[8 * 32 + 16], [0x3800, 0x3800, 0x3800, 0x3c00]);
+    report("PASS linear P3 RGBA16F frame composited as sRGB preview and linear wide");
 }
 
 #[test]
