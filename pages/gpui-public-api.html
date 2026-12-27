@@ -38,6 +38,27 @@ existing APIs. That integration is awaiting final public API approval. Its
 links the original GPUI commits and pull requests.</p>
 <p>The maintained XGPUI feature changes below are compared with pre-feature main
 <code>9b64657</code>.</p>
+<h2 id="core-10-accesskit">Upgrading to XGPUI 10</h2>
+<p>AccessKit 0.25 lets the updated Unix adapter report disabled controls correctly. GPUI exposes AccessKit through <code>gpui::accesskit</code> and uses its types in accessibility trees, actions and platform callbacks. A node built with 0.24 cannot be passed to a function expecting 0.25, even if the two types look identical.</p>
+<h3>Keep one set of GPUI types</h3>
+<p>Update your direct dependencies in <code>Cargo.toml</code>. For example, a desktop application using the shell can start with these entries and keep its existing features.</p>
+<pre><code class="language-toml">[dependencies]
+gpui = { package = "xgpui", version = "10.0.0" }
+gpui_platform = { package = "xgpui-platform", version = "9.0.0" }
+xgpui-shell = "0.10.0"
+</code></pre>
+<p>Use the <a href="whats-new.html#xgpui-10-0-0">version table</a> for other backends and extensions. If a compiler error mentions two definitions of the same type, run <code>cargo tree -d</code> and check which dependency still pulls in XGPUI 9 or AccessKit 0.24.</p>
+<h3>Update accessibility code</h3>
+<ul>
+<li>Import types through <code>gpui::accesskit</code> or align a direct dependency with <code>accesskit = "0.25.2"</code>.</li>
+<li><code>CustomAction::description</code> now takes a <code>String</code>. Use <code>description: "Open".into()</code> for a literal, or call <code>into_string()</code> on a boxed string.</li>
+<li>For wrappers around affected setters, change <code>Into&lt;Box&lt;str&gt;&gt;</code> to <code>Into&lt;String&gt;</code> and <code>Into&lt;Box&lt;[T]&gt;&gt;</code> to <code>Into&lt;Vec&lt;T&gt;&gt;</code>. Replace deprecated <code>Tree</code> with <code>TreeInfo</code>.</li>
+<li>Action descriptions still serialize as strings. The node schema has changed. If you store raw accessibility trees, version your payloads and test loading older data.</li>
+</ul>
+<h3 id="core-10-close">Close requests and window appearance</h3>
+<p><code>Window::request_close</code> lets <a href="shell.html#close-requests">app-drawn controls</a> consult the callback registered with <code>on_window_should_close</code>. Core coordinates native and application requests, ignores nested requests and applies a replacement callback on the next request. Existing handlers need no changes. Qualify any conflicting extension trait method explicitly. The callback and guard have no serialized state.</p>
+<p><code>App::set_window_appearance</code> now also affects Windows chrome and GPUI-drawn Linux chrome. Windows applies the change through the message loop. Linux compositor decorations remain under desktop control. Pass <code>None</code> to resume following the system.</p>
+<p>For renderer changes, see <a href="#automatic-p3">choosing wide output</a>, <a href="#wayland-linear-p3">linear P3 capture</a>, <a href="#linux-window-parity">Linux preview readback</a> and <a href="#headless-wide-readback-642">Windows headless capture</a>.</p>
 <h2 id="core-9-svg-error">SVG errors in core 9 (#618)</h2>
 <p>Changed in <a href="https://github.com/gpui-luma-dev/xgpui/pull/618">#618</a> so that a dependency’s error type is no longer part of GPUI’s public API.</p>
 <table><thead><tr><th>Before</th><th>Now</th></tr></thead><tbody>
@@ -395,7 +416,7 @@ pub struct CustomDraw {
 impl From&lt;CustomDraw&gt; for Primitive { /* Custom(draw) */ }
 </code></pre>
 <h2 id="added-backend-crate-public-apis">ADDED backend-crate public APIs</h2>
-<h3>Automatic P3 output (proposed)</h3>
+<h3 id="automatic-p3">Automatic P3 output (proposed)</h3>
 <p><code>WindowColorStatus::can_present_wide_gamut_sdr()</code> combines backend support,
 display evidence and fallback policy. Unknown primaries allow P3.
 <code>is_presenting_wide_gamut_sdr()</code> also requires effective wide SDR for this frame.
@@ -712,7 +733,7 @@ the 8-byte pixel size. <code>CustomContent::image_color_mode</code> defaults to 
 encoded-sRGB interpretation; float preview/wide modes are explicit.
 <code>LinearImagePaint::with_p3</code> declares P3 working primaries.</p>
 <p>The native wide placement uses the existing wide-SDR compositor and requires
-window opt-in. wgpu rejects wide placement; it offers an explicit sRGB preview.
+window opt-in. Wayland supports wide placement after negotiation. Use an sRGB preview on X11 and in browsers.
 Core source metadata must match the GPU texture format. Existing producers keep
 their default hooks. See <a href="media-pipeline.html">media pipeline</a> for examples and limits.</p>
 <h3 id="phase-4-tiled-preparation-and-lifetime-support">Phase 4 tiled preparation and lifetime support</h3>
@@ -753,9 +774,9 @@ Everything else is standalone math on xgpui-owned types. See the <a href="curve.
 <h2 id="supplied-pixels-custom-rgb-and-native-color-checks">Supplied pixels, custom RGB and native color checks</h2>
 <p>Start with <a href="color-workflows.html">color tasks</a> for practical integration. <code>PixelColor</code> distinguishes named <code>ImageColor</code>, custom <code>RgbDefinition</code> and extended-linear source samples. <code>MediaLoader::load_pixel_buffer</code> accepts that resolved interpretation, an explicit storage space and a mapping policy. Storage can be bounded P3 or Rec.2020 RGBA16F; native-wide placement converts it into the compositor's extended coordinates.</p>
 <p><code>RgbDefinition</code> supports reference-white adaptation and independent channel curves. <code>from_relative_xyz_matrix</code> preserves relative colorants whose sum differs from the declared XYZ reference white. The optional <code>xgpui-color/icc</code> parser constructs definitions from a bounded RGB matrix/TRC subset; it does not add image-file decoding or a general ICC transform engine. See <a href="pixels-and-metadata.html">pixels + metadata</a> and <a href="icc-profiles.html">ICC scope</a>.</p>
-<p>The test-support API <code>Window::render_to_linear_p3</code> reads FP16 composition values before OS display mapping. It requires <code>WideGamutSdr</code> on macOS, or on Windows with <code>xgpui-windows</code> 8.0.1; Linux returns an unsupported error. The ordinary 8-bit screenshot remains an sRGB preview. <a href="color-labs.html">Color labs</a> separates CPU conversion, GPU composition, browser preview and physical display claims.</p>
+<p>The test-support API <code>Window::render_to_linear_p3</code> reads FP16 composition values before OS display mapping. It requires <code>WideGamutSdr</code> on macOS, Windows or a supported Linux Wayland compositor. The ordinary 8-bit screenshot remains an sRGB preview. <a href="color-labs.html">Color labs</a> separates CPU conversion, GPU composition, browser preview and physical display claims.</p>
 <h2 id="desktop-preferences-for-shells">Desktop preferences for shells</h2>
-<p>Proposed for core 3.1.0 and Linux 2.1.0; final release approval is pending. The shell's rendering, typography and window overrides live in <code>xgpui-shell</code>.</p>
+<p>See <a href="shell.html#follow-desktop-preferences">desktop preferences</a> for the Linux and Windows providers. The shell's rendering, typography and window overrides live in <code>xgpui-shell</code>.</p>
 <table><thead><tr><th>Core addition</th><th>Purpose</th><th>Compatibility and migration</th><th>Why core</th></tr></thead><tbody>
 <tr><td><code>DesktopPreferences</code></td><td>Optional accent, contrast, motion, scale, font and title-bar action snapshot</td><td>Additive type; unset fields preserve consumer defaults; no serialization implementation</td><td>Backend owns the preference provider</td></tr>
 <tr><td><code>TitlebarAction</code></td><td>Portable None, ToggleMaximize, Minimize and Menu actions</td><td>New enum; qualify imports if colliding with the shell enum</td><td>Backend/consumer protocol</td></tr>
@@ -766,7 +787,7 @@ Everything else is standalone math on xgpui-owned types. See the <a href="curve.
 </tbody></table>
 <p>Existing <code>WindowButtonLayout</code> Linux helpers also become available under <code>test-support</code> for host-independent frame tests. Their production platform availability is unchanged. None of these additions changes an existing serialized format or requires existing applications to migrate.</p>
 <h2 id="headless-wide-readback-642">Headless wide readback on Windows (#642)</h2>
-<p>Ships in the <code>xgpui-windows</code> release after 8.0.1. Approved in the #658 API review (2026-12-26).</p>
+<p>Part of <code>xgpui-windows</code> 9.0.0. Approved in the #658 API review (2026-12-26).</p>
 <table><thead><tr><th>Core addition</th><th>Purpose</th><th>Compatibility and migration</th><th>Why core</th></tr></thead><tbody>
 <tr><td><code>Dx11HeadlessRenderer::render_scene_to_linear_p3(&amp;Scene, Size&lt;DevicePixels&gt;) -&gt; Result&lt;LinearP3Image&gt;</code> (<code>test-support</code>)</td><td>Render offscreen and read the composition before display color management, so wide capture tests also run on D3D11. Requires <code>WideGamutSdr</code>. Matches the <code>gpui-apple</code> method of the same name.</td><td>Additive, test-support only; no serialized state and nothing to migrate.</td><td>The FP16 composition is private to the renderer, so an extension cannot read it.</td></tr>
 </tbody></table>
