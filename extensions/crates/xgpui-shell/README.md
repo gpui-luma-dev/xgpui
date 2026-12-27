@@ -109,7 +109,7 @@ On Windows the controls behave like native caption buttons, with or without a pr
 
 `ShellOptions::default()` follows available desktop values. Explicit optional fields override them per window, including `Some(false)`, a black accent and `Some(TitlebarAction::None)`. Resetting an override restores desktop/default resolution.
 
-The Linux backend reads accent, contrast, reduced motion, logical text scale, font descriptions and supported title-bar actions. Settings portal values take precedence over optional native fallbacks except for KWin’s button layout and title-bar actions on KDE Plasma. Missing tools or settings leave fields unset. Existing appearance and button-layout APIs remain separate.
+The Linux backend reads accent, contrast, reduced motion, logical text scale, font descriptions and supported title-bar actions. Standard Settings portal values take precedence, including an explicit reduced-motion setting. For fonts and animation preferences, the backend checks the current desktop’s portal keys and native settings before trying the other desktop’s portal keys. Missing tools or settings leave fields unset. Existing appearance and button-layout APIs remain separate.
 
 On GNOME, the client frame follows the window manager’s button layout. An empty layout or `:` hides all window buttons. If the Settings portal disconnects, the backend checks GSettings every five seconds and retains the last known layout when no value is available. With no layout from either source at startup, the frame defaults to minimize, maximize and close on the right, subject to window capabilities.
 

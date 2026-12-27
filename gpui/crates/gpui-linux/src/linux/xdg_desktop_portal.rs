@@ -94,7 +94,7 @@ async fn listen_session(
             refreshed = Instant::now();
         }
         let values = bounded(settings.read_all(&NAMESPACES)).await??;
-        let snapshot = Snapshot::from_values(&values).with_fallback(&fallback, session);
+        let snapshot = Snapshot::from_settings(&values, &fallback, session);
         snapshot.emit_changes(previous.as_ref(), sender)?;
         *previous = Some(snapshot);
         // Periodic refresh detects portal owner restarts and removed settings even when
@@ -137,7 +137,7 @@ struct Snapshot {
 }
 
 impl Snapshot {
-    fn from_values(values: &HashMap<String, Namespace>) -> Self {
+    fn from_settings(values: &HashMap<String, Namespace>, native: &Self, session: Desktop) -> Self {
         let appearance = "org.freedesktop.appearance";
         let interface = "org.gnome.desktop.interface";
         let wm = "org.gnome.desktop.wm.preferences";
@@ -149,23 +149,32 @@ impl Snapshot {
                     .then_some([r as f32, g as f32, b as f32])
             });
         let high_contrast = preference(value(values, appearance, "contrast"));
-        let reduced_motion = preference(value(values, appearance, "reduced-motion"))
-            .or_else(|| value::<bool>(values, interface, "enable-animations").map(|v| !v))
-            .or_else(|| {
-                value::<String>(values, "org.kde.kdeglobals.KDE", "AnimationDurationFactor")
-                    .and_then(|s| desktop_settings::reduced_motion(&s))
-            });
+        // Both desktop portals can be active. Try the current desktop's
+        // namespace and native reader before borrowing the other one's defaults.
+        let font = |namespace, key| {
+            value::<String>(values, namespace, key).filter(|s| !s.trim().is_empty())
+        };
+        let gnome_font = font(interface, "font-name");
+        let kde_font = font("org.kde.kdeglobals.General", "font");
+        let gnome_motion = value::<bool>(values, interface, "enable-animations").map(|v| !v);
+        let kde_motion =
+            value::<String>(values, "org.kde.kdeglobals.KDE", "AnimationDurationFactor")
+                .and_then(|s| desktop_settings::reduced_motion(&s));
+        let (font, other_font, motion, other_motion) = if session == Desktop::Kde {
+            (kde_font, gnome_font, kde_motion, gnome_motion)
+        } else {
+            (gnome_font, kde_font, gnome_motion, kde_motion)
+        };
+        let reduced_motion = preference(value(values, appearance, "reduced-motion")).or(motion);
         let text_scale =
             value::<f64>(values, interface, "text-scaling-factor").and_then(text_scale_factor);
-        Self {
+        let mut snapshot = Self {
             preferences: gpui::DesktopPreferences {
                 accent_color: accent,
                 high_contrast,
                 reduced_motion,
                 text_scale,
-                font: value::<String>(values, interface, "font-name")
-                    .or_else(|| value(values, "org.kde.kdeglobals.General", "font"))
-                    .filter(|s| !s.trim().is_empty()),
+                font,
                 titlebar_double_click: action(value(values, wm, "action-double-click-titlebar")),
                 titlebar_middle_click: action(value(values, wm, "action-middle-click-titlebar")),
                 titlebar_right_click: action(value(values, wm, "action-right-click-titlebar")),
@@ -181,6 +190,10 @@ impl Snapshot {
                 .map(|size| size as u32),
             button_layout: value(values, wm, "button-layout"),
         }
+        .with_fallback(native, session);
+        snapshot.preferences.font = snapshot.preferences.font.or(other_font);
+        snapshot.preferences.reduced_motion = snapshot.preferences.reduced_motion.or(other_motion);
+        snapshot
     }
 
     // During a portal outage preserve legacy appearance/layout/cursor state if
@@ -508,24 +521,54 @@ mod tests {
     }
 
     #[test]
-    fn kde_portal_extensions_are_strings_and_standard_values_win() {
-        let values = HashMap::from([
+    fn desktop_font_and_motion_follow_the_session_and_standard_motion_wins() {
+        let kde_font = "DejaVu Sans,24,-1,5,50,0,0,0,0,0";
+        let mut values = HashMap::from([
             (
-                NAMESPACES[0].into(),
-                HashMap::from([("reduced-motion".into(), owned(0_u32))]),
+                NAMESPACES[1].into(),
+                HashMap::from([
+                    ("font-name".into(), owned("Adwaita Sans 11")),
+                    ("enable-animations".into(), owned(true)),
+                ]),
             ),
             (
-                "org.kde.kdeglobals.General".into(),
-                HashMap::from([("font".into(), owned("Noto Sans,10,-1,5,50,0,0,0,0,0"))]),
+                NAMESPACES[3].into(),
+                HashMap::from([("font".into(), owned(kde_font))]),
             ),
             (
-                "org.kde.kdeglobals.KDE".into(),
+                NAMESPACES[4].into(),
                 HashMap::from([("AnimationDurationFactor".into(), owned("0"))]),
             ),
         ]);
-        let p = Snapshot::from_values(&values).preferences;
+        let native = Snapshot {
+            preferences: gpui::DesktopPreferences {
+                font: Some("Native font".into()),
+                reduced_motion: Some(true),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        for (session, font, reduced) in [
+            (Desktop::Kde, kde_font, true),
+            (Desktop::Gnome, "Adwaita Sans 11", false),
+        ] {
+            let p = Snapshot::from_settings(&values, &native, session).preferences;
+            assert_eq!(p.font.as_deref(), Some(font));
+            assert_eq!(p.reduced_motion, Some(reduced));
+        }
+        values.insert(
+            NAMESPACES[0].into(),
+            HashMap::from([("reduced-motion".into(), owned(0_u32))]),
+        );
+        let p = Snapshot::from_settings(&values, &native, Desktop::Kde).preferences;
         assert_eq!(p.reduced_motion, Some(false));
-        assert!(p.font.unwrap().starts_with("Noto Sans,"));
+        values.retain(|key, _| key == NAMESPACES[1]);
+        let p = Snapshot::from_settings(&values, &native, Desktop::Kde).preferences;
+        assert_eq!(p.font.as_deref(), Some("Native font"));
+        assert_eq!(p.reduced_motion, Some(true));
+        let p = Snapshot::from_settings(&values, &Snapshot::default(), Desktop::Kde).preferences;
+        assert_eq!(p.font.as_deref(), Some("Adwaita Sans 11"));
+        assert_eq!(p.reduced_motion, Some(false));
     }
 
     #[test]
@@ -551,7 +594,7 @@ mod tests {
                 HashMap::from([("action-double-click-titlebar".into(), owned("none"))]),
             ),
         ]);
-        let p = Snapshot::from_values(&values).preferences;
+        let p = Snapshot::from_settings(&values, &Snapshot::default(), Desktop::Other).preferences;
         assert_eq!(p.accent_color, Some([0.25, 0.5, 1.0]));
         assert_eq!(p.high_contrast, Some(false));
         assert_eq!(p.reduced_motion, Some(true));
@@ -560,7 +603,8 @@ mod tests {
         assert_eq!(p.titlebar_double_click, Some(gpui::TitlebarAction::None));
         assert_eq!(p.titlebar_middle_click, None);
         assert_eq!(
-            Snapshot::from_values(&HashMap::new()).preferences,
+            Snapshot::from_settings(&HashMap::new(), &Snapshot::default(), Desktop::Other)
+                .preferences,
             gpui::DesktopPreferences::default()
         );
     }
@@ -575,7 +619,8 @@ mod tests {
                     ("contrast".into(), owned(9_u32)),
                 ]),
             )]);
-            let p = Snapshot::from_values(&values).preferences;
+            let p =
+                Snapshot::from_settings(&values, &Snapshot::default(), Desktop::Other).preferences;
             assert_eq!(p.accent_color, None);
             assert_eq!(p.high_contrast, None);
         }
@@ -588,7 +633,7 @@ mod tests {
                     ("font-name".into(), owned(42_u32)),
                 ]),
             )]);
-            let s = Snapshot::from_values(&values);
+            let s = Snapshot::from_settings(&values, &Snapshot::default(), Desktop::Other);
             assert_eq!(s.preferences.text_scale, None);
             assert_eq!(s.preferences.font, None);
             assert_eq!(s.cursor_size, None);
@@ -619,7 +664,9 @@ mod tests {
                 NAMESPACES[1].into(),
                 HashMap::from([("text-scaling-factor".into(), owned(scale))]),
             )]);
-            Snapshot::from_values(&values).preferences.text_scale
+            Snapshot::from_settings(&values, &Snapshot::default(), Desktop::Other)
+                .preferences
+                .text_scale
         }
         assert_eq!(text_scale(1.25), Some(1.25));
         assert_eq!(text_scale(10.0), Some(3.0));
@@ -645,7 +692,7 @@ mod tests {
             NAMESPACES[1].into(),
             HashMap::from([("text-scaling-factor".into(), owned(f64::NAN))]),
         )]);
-        let snapshot = Snapshot::from_values(&values).with_fallback(&fallback, Desktop::Gnome);
+        let snapshot = Snapshot::from_settings(&values, &fallback, Desktop::Gnome);
         assert_eq!(snapshot.preferences.text_scale, Some(1.5));
     }
 
