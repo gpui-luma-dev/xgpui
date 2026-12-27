@@ -590,6 +590,26 @@ impl WaylandClientStatePtr {
             .expect("The pointer should always be valid when dispatching in wayland")
     }
 
+    // Color changes leave display geometry unchanged, so the generic display
+    // diff cannot wake a static window to repaint its P3 or sRGB content.
+    pub(super) fn finish_output_profile(&self, gamut: &std::sync::Arc<super::color::Gamut>) {
+        let client = self.get_client();
+        let state = client.borrow();
+        let Some(id) = state
+            .globals
+            .color
+            .as_ref()
+            .and_then(|manager| manager.finish_profile(gamut))
+        else {
+            return;
+        };
+        let windows = state.windows.values().cloned().collect::<Vec<_>>();
+        drop(state);
+        for window in windows {
+            window.handle_output_profile_changed(&id);
+        }
+    }
+
     /// Reports that the outputs may have changed. The client state and
     /// `LinuxCommon` must not be borrowed, since GPUI reads the displays while
     /// handling it.

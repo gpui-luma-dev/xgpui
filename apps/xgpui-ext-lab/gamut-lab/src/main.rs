@@ -311,13 +311,30 @@ impl Render for Lab {
             .flex()
             .flex_col()
             .gap_2()
-            .when(!solid, |header| header.p_3().rounded_lg().bg(rgba(0x202025e0)))
-            .child(div().text_xl().child(if self.wide { "Gamut Lab — wide SDR composition" } else { "Gamut Lab — standard SDR baseline" }))
+            .when(!solid, |header| {
+                header.p_3().rounded_lg().bg(rgba(0x202025e0))
+            })
+            .child(div().text_xl().child(if self.wide {
+                "Gamut Lab — wide SDR composition"
+            } else {
+                "Gamut Lab — standard SDR baseline"
+            }))
             .child(div().child(mode))
-            .child(div().text_sm().child(format!("Requested: {:?} · Effective: {:?} · Display wide gamut: {:?}", status.requested(), status.effective(), status.display_wide_gamut())))
-            .when(!self.wide, |body| body.child(div().text_color(rgb(0xfbbf24)).child(
-                self.notice.clone().unwrap_or_else(|| "Showing sRGB baseline colors.".into())
+            .child(div().text_sm().child(format!(
+                "Requested: {:?} · Effective: {:?} · Display wide gamut: {:?}",
+                status.requested(),
+                status.effective(),
+                status.display_wide_gamut()
             )))
+            .when(!self.wide, |body| {
+                body.child(
+                    div().text_color(rgb(0xfbbf24)).child(
+                        self.notice
+                            .clone()
+                            .unwrap_or_else(|| "Showing sRGB baseline colors.".into()),
+                    ),
+                )
+            })
             .child(controls);
         div().size_full().flex().flex_col().gap_4().p_6()
             .when(solid, |body| body.bg(rgb(0x202025)))

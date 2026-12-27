@@ -20,7 +20,7 @@
 </aside>
 <main id="content" tabindex="-1">
 <div class="eyebrow">Extensions</div><h1>xgpui-gamut</h1><p class="lead">Explicit wide SDR content alongside normal sRGB controls.</p><p class="muted"><a href="crates/xgpui-gamut.html">xgpui-gamut</a> · Backend owners: <a href="crates/gpui-apple.html">gpui-apple</a> / <a href="crates/gpui-windows.html">gpui-windows</a>.</p><nav class="tabs" aria-label="Wide-gamut sections"><a href="high-gamut-windows.html" aria-current="page">Use &amp; contract</a><a href="#typed-windows-output">Windows output</a><a href="gpui-public-api.html">GPUI API changes</a></nav><section class="demo-entry" aria-label="Wide-gamut demos"><div class="demo-entry-heading"><span>EXPLORE COLOR &amp; WIDE GAMUT</span><a href="examples/extensions/">All demos →</a></div><div class="demo-launch-grid"><article class="demo-launch gamut-native"><div class="demo-thumb gamut-thumb" aria-hidden="true"></div><strong>Native Display P3 lab</strong><span>Compare wide SDR content with ordinary sRGB controls on macOS, Windows or Linux Wayland. Run from the repository root:</span><pre><code class="language-sh">cargo run --locked --config .cargo/validation.toml --manifest-path apps/xgpui-ext-lab/Cargo.toml --bin gamut-lab</code></pre><span>Move the window to a wide-gamut display. Check <code>Effective: WideGamutSdr</code> and <code>Display wide gamut: Some(true)</code>. These report negotiated support, not display calibration.</span></article><a class="demo-launch" href="examples/extensions/?demo=color"><div class="demo-thumb gamut-preview-thumb" aria-hidden="true"></div><strong>Open color comparison ↗</strong><span>Interactive browser preview of interpolation and gamut mapping. Rendered as sRGB; use the native lab to compare actual Display P3 output.</span></a></div></section><article class="extension-document"><p><strong>Wide gamut is a capability; Display P3 is a specific RGB space.</strong> <code>WideGamutSdr</code> requests native wide presentation. It does not select an Adobe RGB monitor mode. Metal uses extended linear P3; Windows uses scRGB. Source Adobe RGB pixels can travel through either contract. Start with <a href="color-workflows.html">color tasks</a>, <a href="pixels-and-metadata.html">pixels + metadata</a> and <a href="color-labs.html">lab limits</a>.</p>
-<p>Opt-in <strong>macOS Metal / Windows D3D11</strong> presentation: wide <a target="_blank" rel="noopener noreferrer" href="https://en.wikipedia.org/wiki/Standard-dynamic-range_video">SDR ↗</a> surfaces and normal
+<p>Opt-in <strong>macOS Metal / Windows D3D11 / Linux Wayland</strong> presentation: wide <a target="_blank" rel="noopener noreferrer" href="https://en.wikipedia.org/wiki/Standard-dynamic-range_video">SDR ↗</a> surfaces and normal
 <a target="_blank" rel="noopener noreferrer" href="https://en.wikipedia.org/wiki/SRGB">sRGB ↗</a> controls in one window. Windows native labs and <code>just labs test</code> passed in owner
 testing on 2026-11-04; the earlier native paint/gamut CI baseline also passed. Physical display checks
 retain their separate scope. <a target="_blank" rel="noopener noreferrer" href="https://en.wikipedia.org/wiki/High_dynamic_range">HDR ↗</a>
@@ -33,6 +33,13 @@ advertises gamma 2.2 without the sRGB transfer function, the backend can
 tag P3 buffers directly. Both paths convert ordinary sRGB colors before
 blending into an encoded 8-bit target. The linear Float16 composition
 details below apply to Metal and D3D11. X11 keeps default presentation.</p>
+<p>Use <code>window.ensure_color_mode(WindowColorMode::WideGamutSdr)</code>
+to request wide SDR. Check <code>window.color_status().is_presenting_p3()</code>
+each frame to choose P3 content or an sRGB preview. An unknown profile permits
+P3. When a profile changes, the window keeps the previous result until the
+new description arrives, then redraws if the gamut classification changes.
+The display hint describes the compositor’s profile. Physical coverage
+requires measurement.</p>
 <h2 id="gpui-public-api-changes-additions-and-compatibility">GPUI public API changes: additions and compatibility</h2>
 <p>This crate requires per-window color request/status APIs and typed wide-SDR
 backend outputs. <code>PlatformWindow</code> supplies default request/report methods, so

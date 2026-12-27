@@ -8,7 +8,8 @@ pull request to `main`, and can be run locally:
   rendered frames, checks per-window titles, decoration insets and color fallback,
   then exits.
 - `mutter-smoke.sh`: real windows under headless Mutter, which offers
-  `xdg_activation_v1`.
+  `xdg_activation_v1`. A separate color probe checks a wide SDR frame and
+  the return to default, or one clean refusal when wide SDR is unavailable.
 - `wayland-protocol-check.sh`: checks the Wayland client protocol the smoke runs
   recorded.
 
@@ -24,7 +25,7 @@ headless `lab-test`. Build it before a bounded display-server run:
 cargo test --locked --config .cargo/validation.toml \
   --manifest-path apps/xgpui-ext-lab/Cargo.toml \
   --features linux-window-tests,runtime-shaders,portable-shaders,wgpu \
-  --test linux_windows --no-run
+  --test linux_windows --test color_mode_window --no-run
 ```
 
 With Weston, Xvfb, Openbox and X11 utilities installed, run the same orchestration:

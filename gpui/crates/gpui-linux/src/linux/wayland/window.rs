@@ -1751,6 +1751,18 @@ impl WaylandWindowStatePtr {
         }
     }
 
+    pub(super) fn handle_output_profile_changed(&self, id: &ObjectId) {
+        let state = self.state.borrow();
+        if state
+            .display
+            .as_ref()
+            .is_none_or(|(current, _)| current == id)
+        {
+            drop(state);
+            self.request_redraw();
+        }
+    }
+
     /// Updates the window's copy of an output it is on after the compositor
     /// changes the output's properties, such as its mode.
     pub fn handle_output_changed(&self, id: &ObjectId, output: &Output) {

@@ -195,14 +195,37 @@ use wayland_protocols::wp::color_management::v1::client::{
 };
 
 #[derive(Default)]
-struct Gamut {
+pub(super) struct Gamut {
     source: OnceLock<bool>,
     target: OnceLock<bool>,
 }
 
 struct OutputColor {
     output: WpColorManagementOutputV1,
-    gamut: Arc<Gamut>,
+    profile: OutputProfile,
+}
+
+// Keep the last complete profile while a replacement is in flight. Source
+// primaries can arrive before narrower target primaries in a later dispatch.
+#[derive(Default)]
+struct OutputProfile {
+    pending: Arc<Gamut>,
+    wide: Option<bool>,
+}
+
+impl OutputProfile {
+    fn refresh(&mut self) -> Arc<Gamut> {
+        self.pending = Arc::default();
+        self.pending.clone()
+    }
+
+    fn finish(&mut self, reply: &Arc<Gamut>) -> bool {
+        if !Arc::ptr_eq(&self.pending, reply) {
+            return false;
+        }
+        let wide = reply.target.get().or_else(|| reply.source.get()).copied();
+        std::mem::replace(&mut self.wide, wide) != wide
+    }
 }
 impl Drop for OutputColor {
     fn drop(&mut self) {
@@ -213,13 +236,13 @@ impl Drop for OutputColor {
 impl ColorManager {
     pub(super) fn watch(&self, output: &WlOutput, qh: &QueueHandle<WaylandClientStatePtr>) {
         let object = self.manager.get_output(output, qh, output.id());
-        let gamut = Arc::new(Gamut::default());
-        object.get_image_description(qh, gamut.clone());
+        let profile = OutputProfile::default();
+        object.get_image_description(qh, profile.pending.clone());
         self.outputs.borrow_mut().insert(
             output.id(),
             OutputColor {
                 output: object,
-                gamut,
+                profile,
             },
         );
     }
@@ -227,9 +250,14 @@ impl ColorManager {
         self.outputs.borrow_mut().remove(id);
     }
     pub(super) fn wide(&self, id: &ObjectId) -> Option<bool> {
-        let outputs = self.outputs.borrow();
-        let gamut = &outputs.get(id)?.gamut;
-        gamut.target.get().or_else(|| gamut.source.get()).copied()
+        self.outputs.borrow().get(id)?.profile.wide
+    }
+
+    pub(super) fn finish_profile(&self, reply: &Arc<Gamut>) -> Option<ObjectId> {
+        self.outputs
+            .borrow_mut()
+            .iter_mut()
+            .find_map(|(id, entry)| entry.profile.finish(reply).then(|| id.clone()))
     }
 }
 
@@ -248,15 +276,14 @@ impl Dispatch<WpColorManagementOutputV1, ObjectId> for WaylandClientStatePtr {
         {
             // Each immutable description owns its result so stale replies
             // cannot overwrite a newer profile after an output change.
-            entry.gamut = Arc::new(Gamut::default());
-            output.get_image_description(qh, entry.gamut.clone());
+            output.get_image_description(qh, entry.profile.refresh());
         }
     }
 }
 
 impl Dispatch<WpImageDescriptionV1, Arc<Gamut>> for WaylandClientStatePtr {
     fn event(
-        _: &mut Self,
+        this: &mut Self,
         description: &WpImageDescriptionV1,
         event: image::Event,
         gamut: &Arc<Gamut>,
@@ -265,6 +292,8 @@ impl Dispatch<WpImageDescriptionV1, Arc<Gamut>> for WaylandClientStatePtr {
     ) {
         if let image::Event::Ready { .. } = event {
             description.get_information(qh, gamut.clone());
+        } else if let image::Event::Failed { .. } = event {
+            this.finish_output_profile(gamut);
         }
         description.destroy();
     }
@@ -314,7 +343,7 @@ impl Dispatch<WpImageDescriptionInfoV1, Arc<Gamut>> for WaylandClientStatePtr {
                     .target
                     .get_or_init(|| wider_than_srgb([r_x, r_y, g_x, g_y, b_x, b_y]));
             }
-            info::Event::Done => this.report_displays_changed(),
+            info::Event::Done => this.finish_output_profile(gamut),
             _ => {}
         }
     }
@@ -331,6 +360,34 @@ mod tests {
         assert!(wider_than_srgb([
             677734, 313477, 255859, 693359, 146484, 52734
         ]));
+    }
+
+    #[test]
+    fn profile_updates_are_atomic_and_ignore_stale_replies() {
+        let mut profile = OutputProfile::default();
+        let first = profile.pending.clone();
+        first.source.set(true).unwrap();
+        assert!(profile.finish(&first));
+        assert_eq!(profile.wide, Some(true));
+
+        let stale = profile.refresh();
+        let narrow = profile.refresh();
+        narrow.source.set(true).unwrap();
+        narrow.target.set(false).unwrap();
+        assert_eq!(profile.wide, Some(true));
+        assert!(profile.finish(&narrow));
+        assert_eq!(profile.wide, Some(false));
+        stale.source.set(true).unwrap();
+        assert!(!profile.finish(&stale));
+        assert_eq!(profile.wide, Some(false));
+
+        let wide = profile.refresh();
+        wide.source.set(true).unwrap();
+        assert!(profile.finish(&wide));
+        assert_eq!(profile.wide, Some(true));
+        let unavailable = profile.refresh();
+        assert!(profile.finish(&unavailable));
+        assert_eq!(profile.wide, None);
     }
 
     #[test]
