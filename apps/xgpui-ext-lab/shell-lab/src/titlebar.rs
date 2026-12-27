@@ -77,7 +77,6 @@ impl LabTitleBar {
         _cx: &mut Context<Self>,
     ) -> AnyElement {
         let lab = self.lab.clone();
-        let key_lab = lab.clone();
         let a11y_lab = lab.clone();
         div()
             .id(id)
@@ -102,19 +101,6 @@ impl LabTitleBar {
                 lab.update(app, |lab, cx| {
                     lab.dispatch(action, event.position(), window, cx)
                 })
-            })
-            .on_key_down(move |event, window, app| {
-                if matches!(event.keystroke.key.as_str(), "enter" | "space")
-                    && !event.is_held
-                    && !event.keystroke.modifiers.control
-                    && !event.keystroke.modifiers.alt
-                    && !event.keystroke.modifiers.platform
-                {
-                    app.stop_propagation();
-                    key_lab.update(app, |lab, cx| {
-                        lab.dispatch(action, Point::default(), window, cx)
-                    });
-                }
             })
             .on_a11y_action(AccessibleAction::Click, move |_, window, app| {
                 a11y_lab.update(app, |lab, cx| {

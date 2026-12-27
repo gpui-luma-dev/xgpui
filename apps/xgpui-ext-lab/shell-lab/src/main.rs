@@ -43,12 +43,15 @@ fn bind_focus_keys(cx: &mut App) {
 
 fn move_focus(cx: &mut App, forward: bool) {
     if let Some(handle) = cx.active_window() {
-        let _ = handle.update(cx, |_, window, cx| {
-            if forward {
-                window.focus_next(cx)
-            } else {
-                window.focus_prev(cx)
-            }
+        // The dispatching window is borrowed until the action returns.
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                if forward {
+                    window.focus_next(cx)
+                } else {
+                    window.focus_prev(cx)
+                }
+            });
         });
     }
 }
@@ -566,7 +569,6 @@ impl Lab {
             entity.update(app, |this, cx| this.dispatch(action, position, window, cx));
         });
         let click = handler.clone();
-        let keyboard = handler.clone();
         div()
             .id(id)
             .role(Role::Button)
@@ -591,19 +593,6 @@ impl Lab {
             .on_click(move |event, window, cx| {
                 if enabled {
                     click(event.position(), window, cx);
-                }
-            })
-            .on_key_down(move |event, window, cx| {
-                let modifiers = event.keystroke.modifiers;
-                if enabled
-                    && matches!(event.keystroke.key.as_str(), "enter" | "space")
-                    && !event.is_held
-                    && !modifiers.control
-                    && !modifiers.alt
-                    && !modifiers.platform
-                {
-                    cx.stop_propagation();
-                    keyboard(point(px(20.), px(20.)), window, cx);
                 }
             })
             .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
@@ -1576,10 +1565,31 @@ mod tests {
             os: OperatingSystem::Mac,
             target: PlatformTarget::Native,
         });
-        let (handle, lab) =
-            cx.update(|app| open_lab(app, WindowDecorations::Server, false).unwrap());
+        let (handle, lab) = cx.update(|app| {
+            bind_focus_keys(app);
+            open_lab(app, WindowDecorations::Server, false).unwrap()
+        });
         let mut visual = VisualTestContext::from_window(handle.into(), cx);
         visual.update(|window, app| window.draw(app).clear(app));
+        visual.update(|window, _| window.activate_window());
+        visual.simulate_keystrokes("tab tab tab shift-tab");
+        visual.update(|window, app| window.draw(app).clear(app));
+        for (key, visible) in [
+            ("enter", false),
+            ("space", true),
+            ("shift-enter", true),
+            ("shift-space", true),
+        ] {
+            visual.simulate_event(KeyDownEvent {
+                keystroke: Keystroke::parse(key).unwrap(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            visual.simulate_event(KeyUpEvent {
+                keystroke: Keystroke::parse(key).unwrap(),
+            });
+            visual.read(|app| assert_eq!(lab.read(app).show_platform_readings, visible, "{key}"));
+        }
         let button = visual
             .debug_bounds("header-panel")
             .expect("app titlebar panel button");

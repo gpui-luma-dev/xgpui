@@ -22,14 +22,6 @@ pub use typography::ShellTypography;
 use frame::*;
 use std::{cell::RefCell, collections::HashMap};
 
-fn activation_key(event: &KeyDownEvent) -> bool {
-    matches!(event.keystroke.key.as_str(), "enter" | "space")
-        && !event.keystroke.modifiers.control
-        && !event.keystroke.modifiers.alt
-        && !event.keystroke.modifiers.platform
-        && !event.is_held
-}
-
 thread_local! {
     // Platform title reads are macOS-only. Keep the shell chrome's title locally.
     static SHELL_TITLES: RefCell<HashMap<WindowId, String>> = RefCell::new(HashMap::new());
@@ -737,16 +729,10 @@ fn with_control_behavior(
         })
         .when(interactive, |element| {
             element
-                // On Windows a pointer press on a caption area is handled by the
-                // platform (min/max/close, Snap Layouts), like native caption buttons.
-                .when(!NATIVE_CAPTION_CLICKS, |element| {
-                    element.on_click(move |_, window, cx| {
-                        cx.stop_propagation();
-                        activate_control(button, window);
-                    })
-                })
-                .on_key_down(move |event, window, cx| {
-                    if activation_key(event) {
+                // GPUI emits a single keyboard click on release. Windows handles
+                // pointer activation through its native caption hit testing.
+                .on_click(move |event, window, cx| {
+                    if !NATIVE_CAPTION_CLICKS || matches!(event, ClickEvent::Keyboard(_)) {
                         cx.stop_propagation();
                         activate_control(button, window);
                     }
@@ -1706,21 +1692,6 @@ mod input_tests {
             );
         }
     }
-
-    #[::core::prelude::v1::test]
-    fn activation_keys_do_not_consume_modified_shortcuts_or_repeats() {
-        let key = |text: &'static str, held| KeyDownEvent {
-            keystroke: Keystroke::parse(text).unwrap(),
-            is_held: held,
-            prefer_character_input: false,
-        };
-        assert!(activation_key(&key("enter", false)));
-        assert!(activation_key(&key("space", false)));
-        assert!(!activation_key(&key("ctrl-enter", false)));
-        assert!(!activation_key(&key("alt-space", false)));
-        assert!(!activation_key(&key("enter", true)));
-        assert!(!activation_key(&key("a", false)));
-    }
 }
 
 #[cfg(test)]
@@ -2301,6 +2272,80 @@ mod presenter_tests {
         visual.simulate_mouse_down(close.center(), MouseButton::Left, Modifiers::default());
         visual.update(|window, app| window.draw(app).clear(app));
         assert!(last_frame(&seen, 3)[2].pressed);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[gpui::test]
+    fn focused_close_ignores_modified_keys_and_accepts_plain_activation(cx: &mut TestAppContext) {
+        cx.set_platform_info(PlatformInfo {
+            os: OperatingSystem::Linux,
+            target: PlatformTarget::Native,
+        });
+        for (presented, activation) in [(false, "enter"), (true, "space")] {
+            let handle = cx.update(|app| {
+                app.open_shell_window(
+                    WindowOptions::default(),
+                    ShellOptions::default(),
+                    |_, app| app.new(|_| Body),
+                )
+                .unwrap()
+            });
+            cx.simulate_window_decorations_change(
+                handle.into(),
+                Decorations::Client {
+                    tiling: Tiling::default(),
+                },
+            );
+            if presented {
+                handle
+                    .update(cx, |shell, _, cx| {
+                        shell.set_control_presenter(Some(recording(&Seen::default())), cx)
+                    })
+                    .unwrap();
+            }
+            let mut visual = VisualTestContext::from_window(handle.into(), cx);
+            visual.update(|window, app| {
+                window.draw(app).clear(app);
+                window.focus_prev(app);
+                window.draw(app).clear(app);
+                assert!(window.focused(app).is_some());
+            });
+            for shortcut in [
+                "ctrl-enter",
+                "alt-space",
+                "shift-enter",
+                "shift-space",
+                "fn-enter",
+                "a",
+            ] {
+                visual.simulate_keystrokes(shortcut);
+                assert!(
+                    visual.read(|app| app.windows().contains(&handle.into())),
+                    "{shortcut} closed the window"
+                );
+                visual.simulate_event(KeyUpEvent {
+                    keystroke: Keystroke::parse(shortcut).unwrap(),
+                });
+            }
+            for is_held in [false, true] {
+                visual.simulate_event(KeyDownEvent {
+                    keystroke: Keystroke::parse(activation).unwrap(),
+                    is_held,
+                    prefer_character_input: false,
+                });
+                assert!(
+                    visual.read(|app| app.windows().contains(&handle.into())),
+                    "closed before release"
+                );
+            }
+            visual.simulate_event(KeyUpEvent {
+                keystroke: Keystroke::parse(activation).unwrap(),
+            });
+            assert!(
+                handle.update(cx, |_, _, _| ()).is_err(),
+                "{activation} did not close the window"
+            );
+        }
     }
 
     #[gpui::test]
