@@ -746,12 +746,6 @@ pub struct DismissEvent;
 type FrameCallback = Box<dyn FnOnce(&mut Window, &mut App)>;
 type CloseCallback = Box<dyn Fn(&mut Window, &mut App) -> bool>;
 
-enum CloseHandler {
-    Unset,
-    Ready(CloseCallback),
-    Checking,
-}
-
 pub(crate) type AnyMouseListener =
     Box<dyn FnMut(&dyn Any, DispatchPhase, &mut Window, &mut App) + 'static>;
 
@@ -1466,7 +1460,8 @@ pub struct Window {
     pub(crate) handle: AnyWindowHandle,
     pub(crate) invalidator: WindowInvalidator,
     pub(crate) removed: bool,
-    close_handler: Cell<CloseHandler>,
+    close_handler: Cell<Option<CloseCallback>>,
+    checking_close: bool,
     pub(crate) platform_window: Box<dyn PlatformWindow>,
     pub(crate) display_id: Option<DisplayId>,
     pub(crate) display_observers: SingleSubscriberSet<AnyObserver>,
@@ -2701,7 +2696,8 @@ impl Window {
             handle,
             invalidator,
             removed: false,
-            close_handler: Cell::new(CloseHandler::Unset),
+            close_handler: Cell::new(None),
+            checking_close: false,
             platform_window,
             display_id,
             display_observers: SingleSubscriberSet::new(),
@@ -3034,19 +3030,17 @@ impl Window {
     }
 
     fn should_close(&mut self, cx: &mut App) -> bool {
-        let callback = match self.close_handler.replace(CloseHandler::Checking) {
-            CloseHandler::Unset => {
-                self.close_handler.set(CloseHandler::Unset);
-                return true;
-            }
-            CloseHandler::Checking => return false,
-            CloseHandler::Ready(callback) => callback,
-        };
-        let allowed = callback(self, cx);
-        // A callback may install its own replacement.
-        if matches!(self.close_handler.get_mut(), CloseHandler::Checking) {
-            self.close_handler.set(CloseHandler::Ready(callback));
+        // Replacing the handler during a check must not allow a nested close.
+        if self.checking_close {
+            return false;
         }
+        let Some(callback) = self.close_handler.take() else {
+            return true;
+        };
+        self.checking_close = true;
+        let allowed = callback(self, cx);
+        self.checking_close = false;
+        self.close_handler.get_mut().get_or_insert(callback);
         allowed
     }
 
@@ -8385,15 +8379,16 @@ impl Window {
         }
     }
 
-    /// Register a callback that can interrupt the closing of the current window based the returned boolean.
-    /// If the callback returns false, the window won't be closed.
+    /// Register a callback for native close requests and [`Self::request_close`].
+    /// Returning false keeps the window open. A replacement registered from
+    /// inside the callback takes effect on the next close request.
     pub fn on_window_should_close(
         &self,
         cx: &App,
         f: impl Fn(&mut Window, &mut App) -> bool + 'static,
     ) {
-        let previous = self.close_handler.replace(CloseHandler::Ready(Box::new(f)));
-        if matches!(previous, CloseHandler::Unset) {
+        let previous = self.close_handler.replace(Some(Box::new(f)));
+        if previous.is_none() && !self.checking_close {
             let mut cx = self.to_async(cx);
             self.platform_window.on_should_close(Box::new(move || {
                 cx.update(Window::should_close).unwrap_or(true)
@@ -9539,6 +9534,12 @@ mod tests {
         visual.update(|window, app| {
             window.on_window_should_close(app, |window, app| {
                 window.request_close(app);
+                window.on_window_should_close(app, |_, _| true);
+                window.request_close(app);
+                assert!(
+                    !window.removed,
+                    "replacement must wait for the next request"
+                );
                 window.on_window_should_close(app, |_, _| false);
                 true
             });

@@ -7,7 +7,7 @@
 //! - Use [`gpui::Window::window_controls`] for platform support, along with
 //!   [`gpui::Window::is_resizable`] and [`gpui::Window::is_minimizable`] for per-window limits.
 //! - Use [`gpui::App::button_layout`] for the desktop's optional button order.
-//! - Use [`ShellOptions::resolved_preferences`] and
+//! - Use [`ShellOptions::resolved_preferences_for_app`] and
 //!   [`ResolvedShellPreferences::resolved_look`] for the shared frame's style.
 //! - Use [`ShellWindow::windows_titlebar_metrics`] for the app-composed Windows
 //!   caption row's actual height, centerline and reserved button insets.
@@ -64,6 +64,21 @@ impl ShellWindowTitle for Window {
 }
 
 /// Open an application with compositor-provided chrome or a shared client-side frame.
+///
+/// Replace `EmptyView` with your content view inside an application callback.
+///
+/// ```no_run
+/// use gpui::{App, AppContext, EmptyView, WindowOptions};
+/// use xgpui_shell::{ShellApp, ShellOptions, ShellWindowTitle};
+///
+/// fn open(cx: &mut App) -> gpui::Result<()> {
+///     cx.open_shell_window(WindowOptions::default(), ShellOptions::default(), |window, cx| {
+///         window.set_shell_title("Example");
+///         cx.new(|_| EmptyView)
+///     })?;
+///     Ok(())
+/// }
+/// ```
 pub trait ShellApp {
     fn open_shell_window<V: Render + 'static>(
         &mut self,
