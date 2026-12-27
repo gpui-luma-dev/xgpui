@@ -884,9 +884,27 @@ impl WgpuSurfaceTarget {
         let instance = hal_device.shared_instance().raw_instance().clone();
         let physical = hal_device.raw_physical_device();
         let target = unsafe { VulkanSurfaceTarget::new(desc, &instance, physical, &raw)? };
-        let timeline = if hal_device
-            .enabled_device_extensions()
-            .contains(&ash::khr::external_semaphore_fd::NAME)
+        // The FD extension can be present for binary semaphores alone.
+        // Use the existing CPU wait path unless timelines are exportable.
+        let mut kind =
+            vk::SemaphoreTypeCreateInfo::default().semaphore_type(vk::SemaphoreType::TIMELINE);
+        let info = vk::PhysicalDeviceExternalSemaphoreInfo::default()
+            .handle_type(SEMAPHORE_HANDLE)
+            .push_next(&mut kind);
+        let mut properties = vk::ExternalSemaphoreProperties::default();
+        unsafe {
+            instance.get_physical_device_external_semaphore_properties(
+                physical,
+                &info,
+                &mut properties,
+            );
+        }
+        let timeline = if properties
+            .external_semaphore_features
+            .contains(vk::ExternalSemaphoreFeatureFlags::EXPORTABLE)
+            && hal_device
+                .enabled_device_extensions()
+                .contains(&ash::khr::external_semaphore_fd::NAME)
         {
             let semaphore = unsafe { timeline_semaphore(&raw, true)? };
             let fd = unsafe {

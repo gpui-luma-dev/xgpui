@@ -23,8 +23,7 @@ enum Ink {
     // Headless windows cannot negotiate a mode for the instanced painter.
     #[cfg(all(test, target_os = "linux"))]
     WideTexture,
-    /// sRGB primaries, for the headless test.
-    #[cfg_attr(not(all(test, target_os = "windows")), allow(dead_code))]
+    /// sRGB primaries for fallback and headless checks.
     Srgb,
 }
 
@@ -212,14 +211,14 @@ impl EffectsTest {
             .cells
             .borrow()
             .map(|row| row.map(|cell| cell.scale(scale)));
-        let result = if window.color_status().effective() != WindowColorMode::WideGamutSdr {
-            Err("the window isn't in WideGamutSdr".to_owned())
-        } else {
-            window
-                .render_to_linear_p3()
-                .map(|frame| verify(&frame, &cells, scale, self.ink.linear_p3()))
-                .map_err(|error| format!("{error:#}"))
-        };
+        if matches!(self.ink, Ink::Srgb) {
+            println!("SKIP: wide SDR unavailable, showing sRGB samples");
+            return;
+        }
+        let result = window
+            .render_to_linear_p3()
+            .map(|frame| verify(&frame, &cells, scale, self.ink.linear_p3()))
+            .map_err(|error| format!("{error:#}"));
         match &result {
             Ok(rows) => {
                 for (name, outcome) in ROWS.iter().zip(rows) {
@@ -252,6 +251,10 @@ impl EffectsTest {
 impl Render for EffectsTest {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let (verdict, color) = match &self.results {
+            None if matches!(self.ink, Ink::Srgb) => (
+                "Skipped — wide SDR unavailable, showing sRGB samples".to_owned(),
+                0xfbbf24,
+            ),
             None => ("Checking…".to_owned(), 0xe2e8f0),
             Some(Err(error)) => (format!("FAIL: {error}"), 0xf87171),
             Some(Ok(rows)) => {

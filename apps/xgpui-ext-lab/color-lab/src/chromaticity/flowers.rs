@@ -674,7 +674,11 @@ impl Flowers {
     fn check(&mut self, window: &mut Window) {
         let result = (|| -> anyhow::Result<String> {
             anyhow::ensure!(
-                cfg!(any(target_os = "macos", target_os = "windows", target_os = "linux")),
+                cfg!(any(
+                    target_os = "macos",
+                    target_os = "windows",
+                    target_os = "linux"
+                )),
                 "this host cannot read back the extended frame"
             );
             anyhow::ensure!(

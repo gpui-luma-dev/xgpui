@@ -315,7 +315,10 @@ pub(crate) enum SdrEncoding {
     P3Gamma22 = 1,
     DisplayP3 = 2,
     LinearP3 = 3,
-    #[cfg(all(not(target_family = "wasm"), any(test, feature = "test-support")))]
+    #[cfg(all(
+        not(target_family = "wasm"),
+        any(all(test, target_os = "linux"), feature = "test-support")
+    ))]
     Preview = 4,
 }
 
@@ -1300,7 +1303,20 @@ impl WgpuRenderer {
         matches!(
             self.surface_config.format,
             wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
-        )
+        ) && self.core().is_some_and(|core| {
+            let fp16 = core
+                .adapter
+                .get_texture_format_features(wgpu::TextureFormat::Rgba16Float);
+            fp16.allowed_usages.contains(
+                wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC
+                    | wgpu::TextureUsages::COPY_DST,
+            ) && fp16.flags.contains(
+                wgpu::TextureFormatFeatureFlags::BLENDABLE
+                    | wgpu::TextureFormatFeatureFlags::FILTERABLE,
+            )
+        })
     }
 
     /// Prefer a native Display P3 swapchain for wide SDR. Otherwise the host
@@ -3463,8 +3479,10 @@ impl WgpuRendererCore {
             .context("missing wide composition")?;
         let bytes = self.read_bytes(frame.view.texture(), 8)?;
         let pixels = bytes
-            .chunks_exact(8)
-            .map(bytemuck::pod_read_unaligned::<[u16; 4]>)
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|pixel| bytemuck::pod_read_unaligned::<[u16; 4]>(pixel))
             .collect();
         Ok(gpui::LinearP3Image { size, pixels })
     }

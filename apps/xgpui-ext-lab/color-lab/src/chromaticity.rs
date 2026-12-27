@@ -206,7 +206,11 @@ impl Lab {
             } else if options.photo {
                 s.set_photo();
             }
-            s.effects = cfg!(any(target_os = "macos", target_os = "windows", target_os = "linux")) && options.effects;
+            s.effects = cfg!(any(
+                target_os = "macos",
+                target_os = "windows",
+                target_os = "linux"
+            )) && options.effects;
             // The workspace negotiated the color mode when it opened the window
             // and shows any fallback notice. This view is created during
             // drawing, when the mode can't change, so it only reads the result.

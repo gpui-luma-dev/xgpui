@@ -113,7 +113,7 @@ presentation are separate controls.</p>
 <h2 id="inspect-cpu-values-and-check-the-gpu">Inspect CPU values and check the GPU</h2>
 <p>Decode tracking shows source RGB, XYZ, coordinates and actual CPU-packed FP16
 values/bits. Predicted linear-P3 composition is a calculation.</p>
-<p><strong>Check GPU (Metal FP16)</strong> re-renders the painted scene and reads nine center
+<p><strong>Check GPU (FP16)</strong> re-renders the painted scene and reads nine center
 pixels from the extended linear-P3 FP16 composition target. Show the full native
 sample, enable wide mode and wait for upload. It compares the measured snapshot
 with an independent reference and reports per-channel budgets. Control changes
@@ -121,7 +121,10 @@ invalidate the previous result.</p>
 <p>The check starts at packed source FP16 bytes; source/ICC interpretation has
 separate precision tests. A constant center checks color preservation through
 blur, not the blur's edge shape. Neither the check nor a screenshot establishes
-physical display accuracy. Windows/Linux floating-point readback is unsupported.</p>
+physical display accuracy. On Wayland the check requires an effective wide SDR window.
+Linux Vulkan tests also compare 192 chromaticity cases and two photographic
+references before presentation. Use <code>just color effects</code> for a
+live check of layer blur, backdrop blur, opacity and grayscale.</p>
 <h2 id="validation-status">Validation status</h2>
 <p>The integrated color lab passes 24 macOS tests covering independent numerical
 references, ICC interpretation, FP16 storage, pinned WebKit assets, photo loading,

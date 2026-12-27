@@ -405,6 +405,21 @@ callers can still force negotiation. These additive queries
 preserve existing reports and serialization and require no migration.
 An extension could implement this policy, but the window status is shared by
 all renderers and labs without requiring a particular extension.</p>
+<h3 id="wayland-linear-p3">Wayland linear SDR capture (#146, proposed)</h3>
+<p>Two additive native <code>xgpui-wgpu</code> methods under <code>test-support</code>
+give tests access to premultiplied extended linear P3 pixels before output conversion.</p>
+<pre><code class="language-rust">// WgpuRenderer
+pub fn render_to_linear_p3(&amp;mut self, scene: &amp;Scene) -&gt; anyhow::Result&lt;gpui::LinearP3Image&gt;
+// WgpuHeadlessRenderer
+pub fn render_scene_to_linear_p3(&amp;mut self, scene: &amp;Scene, size: Size&lt;DevicePixels&gt;)
+    -&gt; anyhow::Result&lt;gpui::LinearP3Image&gt;</code></pre>
+<p>Window replay uses the negotiated wide mode. Headless replay explicitly
+selects the working space and provides no evidence of display capability.
+Only the backend owns the render pipelines, atlas and device needed for
+faithful replay. The existing <code>Window::render_to_linear_p3</code> now works
+on wide Wayland windows. No existing signature, serialized value or caller
+needs migration. Ship the matching <code>xgpui-shader</code> wrapper with the
+renderer so instanced shaders recognize linear P3 targets.</p>
 <h3 id="linux-window-parity">Linux window parity (#661, proposed)</h3>
 <p>With <code>test-support</code>, native <code>xgpui-wgpu</code> adds
 <code>WgpuRenderer::render_to_image(&amp;mut self, scene: &amp;Scene, wide: bool) -&gt; anyhow::Result&lt;image::RgbaImage&gt;</code>.

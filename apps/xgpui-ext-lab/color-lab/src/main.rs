@@ -120,7 +120,12 @@ impl Options {
             "Chromaticity options cannot be used with --white-balance"
         );
         anyhow::ensure!(
-            !self.effects || cfg!(any(target_os = "macos", target_os = "windows", target_os = "linux")),
+            !self.effects
+                || cfg!(any(
+                    target_os = "macos",
+                    target_os = "windows",
+                    target_os = "linux"
+                )),
             "--effects requires a native wide-SDR renderer"
         );
         Ok(self

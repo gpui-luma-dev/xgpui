@@ -1033,7 +1033,14 @@ impl CustomCompositor {
             .map(|v| v.vignette())
             .unwrap_or([0., 0., 1., 1.]);
         let linear = [
-            if adjustments.is_some() { 1. } else { 0. },
+            if adjustments.is_some() {
+                1.
+            } else if transform == [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.]] {
+                0.
+            } else {
+                // Preserve legacy matrix processing without enabling linear adjustments.
+                -1.
+            },
             if kind == SourceKind::DisplayP3 {
                 5.
             } else {

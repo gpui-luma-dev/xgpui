@@ -254,7 +254,11 @@ impl Lab {
                 )
                 .child(
                     self.button(
-                        if cfg!(any(target_os = "macos", target_os = "windows", target_os = "linux")) {
+                        if cfg!(any(
+                            target_os = "macos",
+                            target_os = "windows",
+                            target_os = "linux"
+                        )) {
                             "Check displayed comparison (FP16)"
                         } else {
                             "Displayed comparison (native wide SDR required)"

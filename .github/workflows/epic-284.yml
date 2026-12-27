@@ -60,6 +60,14 @@ jobs:
       - name: wgpu renderer tests (surface configuration, recovery)
         if: ${{ !cancelled() }}
         run: cargo test --locked --config .cargo/validation.toml -p xgpui-wgpu --lib
+      - name: Linear P3 composition, photo references and tiled media
+        if: ${{ !cancelled() }}
+        env:
+          WGPU_BACKEND: vulkan
+        run: |
+          cargo test --locked --config .cargo/validation.toml -p xgpui-ext-lab --bin color-lab --features runtime-shaders,portable-shaders,wgpu -- --test-threads=1
+          cargo test --locked --config .cargo/validation.toml -p xgpui-media --lib --features wgpu wide_tiles
+          cargo test --locked --config .cargo/validation.toml -p xgpui-gpu-interop --lib --features wgpu linux_p3_frame -- --nocapture
       - name: Paint lab path readback and retained replay
         if: ${{ !cancelled() }}
         run: cargo test --locked --config .cargo/validation.toml -p xgpui-ext-lab --bin paint-lab --features wgpu path_paints
