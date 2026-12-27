@@ -1283,6 +1283,10 @@ impl WaylandWindowStatePtr {
             let state = self.state.borrow_mut();
             state.surface_state.ack_configure(serial);
 
+            log::debug!(target: "gpui_linux::configure", "{} Wayland #{} · {} × {} · {:?}",
+                state.handle.window_id().as_u64(), serial, state.bounds.size.width.as_f32(),
+                state.bounds.size.height.as_f32(), state.decorations);
+
             let window_geometry = inset_by_tiling(
                 state.bounds.map_origin(|_| px(0.0)),
                 state.inset(),

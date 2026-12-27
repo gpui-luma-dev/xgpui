@@ -86,9 +86,10 @@ async fn emit_fallback(
     session: Desktop,
     previous: &mut Option<Snapshot>,
 ) -> anyhow::Result<()> {
-    let snapshot = desktop_settings::read(session)
-        .await
-        .with_last_known_window_settings(previous.as_ref());
+    let native = desktop_settings::read(session).await;
+    log::debug!(target: "gpui_linux::settings", "Unavailable · retrying\n{}",
+        Snapshot::default().sources(&native, session, false, false));
+    let snapshot = native.with_last_known_window_settings(previous.as_ref());
     snapshot.emit_changes(previous.as_ref(), sender)?;
     *previous = Some(snapshot);
     Ok(())
@@ -235,7 +236,7 @@ impl Snapshot {
         let reduced_motion = preference(value(values, appearance, "reduced-motion")).or(motion);
         let text_scale =
             value::<f64>(values, interface, "text-scaling-factor").and_then(text_scale_factor);
-        let mut snapshot = Self {
+        let portal = Self {
             preferences: gpui::DesktopPreferences {
                 accent_color: accent,
                 high_contrast,
@@ -256,11 +257,70 @@ impl Snapshot {
                 .filter(|size| (1..=512).contains(size))
                 .map(|size| size as u32),
             button_layout: value(values, wm, "button-layout"),
-        }
-        .with_fallback(native, session);
+        };
+        log::debug!(target: "gpui_linux::settings", "Connected\n{}",
+            portal.sources(native, session, other_font.is_some(), other_motion.is_some()));
+        let mut snapshot = portal.with_fallback(native, session);
         snapshot.preferences.font = snapshot.preferences.font.or(other_font);
         snapshot.preferences.reduced_motion = snapshot.preferences.reduced_motion.or(other_motion);
         snapshot
+    }
+
+    // Trace availability before merging. Equal portal and native values
+    // cannot tell us which provider actually won after the merge.
+    fn sources(
+        &self,
+        native: &Self,
+        session: Desktop,
+        other_font: bool,
+        other_motion: bool,
+    ) -> String {
+        let p = &self.preferences;
+        let n = &native.preferences;
+        let kde = session == Desktop::Kde;
+        let native_name = match session {
+            Desktop::Gnome => "GSettings",
+            Desktop::Kde => "KConfig",
+            Desktop::Other => "Native",
+        };
+        let standard = |portal: bool, local: bool| match (portal, local) {
+            (true, _) => "Portal",
+            (_, true) => native_name,
+            _ => "Unavailable",
+        };
+        let wm = |portal: bool, local: bool| {
+            if kde && local {
+                native_name
+            } else {
+                standard(portal, local)
+            }
+        };
+        let font = p.font.is_some() || (n.font.is_none() && other_font);
+        let motion = p.reduced_motion.is_some() || (n.reduced_motion.is_none() && other_motion);
+        let appearance = standard(self.appearance.is_some(), native.appearance.is_some());
+        let layout = wm(self.button_layout.is_some(), native.button_layout.is_some());
+        let double = wm(
+            p.titlebar_double_click.is_some(),
+            n.titlebar_double_click.is_some(),
+        );
+        let middle = wm(
+            p.titlebar_middle_click.is_some(),
+            n.titlebar_middle_click.is_some(),
+        );
+        let right = wm(
+            p.titlebar_right_click.is_some(),
+            n.titlebar_right_click.is_some(),
+        );
+        let accent = standard(p.accent_color.is_some(), n.accent_color.is_some());
+        let contrast = standard(p.high_contrast.is_some(), n.high_contrast.is_some());
+        let scale = standard(p.text_scale.is_some(), n.text_scale.is_some());
+        let font = standard(font, n.font.is_some());
+        let motion = standard(motion, n.reduced_motion.is_some());
+        format!(
+            "Appearance · {appearance}\nAccent · {accent}\nContrast · {contrast}\n\
+            Motion · {motion}\nText scale · {scale}\nFont · {font}\nLayout · {layout}\n\
+            Double click · {double}\nMiddle click · {middle}\nRight click · {right}"
+        )
     }
 
     // During a portal outage preserve legacy appearance/layout/cursor state if
@@ -526,6 +586,17 @@ mod tests {
                 button_layout: Some("appmenu:close".into()),
                 ..Default::default()
             };
+            let source = if expected == "appmenu:close" {
+                "Portal"
+            } else {
+                "KConfig"
+            };
+            assert!(
+                portal
+                    .sources(&fallback, session, false, false)
+                    .lines()
+                    .any(|line| line == format!("Layout · {source}"))
+            );
             assert_eq!(
                 portal
                     .with_fallback(&fallback, session)

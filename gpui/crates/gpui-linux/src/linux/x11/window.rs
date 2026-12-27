@@ -1365,6 +1365,8 @@ impl X11WindowStatePtr {
     pub fn set_bounds(&self, bounds: Bounds<i32>) -> anyhow::Result<()> {
         let (is_resize, content_size, scale_factor) = {
             let mut state = self.state.borrow_mut();
+            log::debug!(target: "gpui_linux::configure", "{} X11 ConfigureNotify · {} × {} device px",
+                state.handle.window_id().as_u64(), bounds.size.width, bounds.size.height);
             let bounds = bounds.map(|f| px(f as f32 / state.scale_factor));
 
             let is_resize = bounds.size.width != state.bounds.size.width

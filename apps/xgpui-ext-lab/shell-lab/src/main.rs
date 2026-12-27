@@ -2,6 +2,8 @@
 mod cursor_gallery;
 mod custom_cursor_gallery;
 mod linux_cursor_gallery;
+#[cfg(target_os = "linux")]
+mod linux_diagnostics;
 mod macos_cursor_gallery;
 mod native_views;
 mod platform_features;
@@ -32,6 +34,9 @@ use xgpui_shell::{
 #[derive(Parser)]
 #[command(about = "Inspect desktop preferences and test per-window xgpui-shell overrides")]
 struct Options {
+    /// Show the Linux backend, frame geometry, settings sources and configure history.
+    #[arg(long, conflicts_with_all = ["compare_caption_heights", "linux_cursor_gallery", "macos_cursor_gallery", "windows_cursor_gallery", "custom_cursor_gallery", "native_views", "platform_features"])]
+    linux_diagnostics: bool,
     /// Open the Linux gallery for native cursors.
     #[arg(long, conflicts_with_all = ["client_decorations", "fixed_size", "compare_caption_heights", "macos_cursor_gallery", "windows_cursor_gallery"])]
     linux_cursor_gallery: bool,
@@ -140,6 +145,10 @@ enum Action {
     Reset,
     Refresh,
     TogglePlatformReadings,
+    #[cfg(target_os = "linux")]
+    ToggleDiagnostics,
+    #[cfg(target_os = "linux")]
+    CopyDiagnostics,
     ToggleCloseVeto,
     LongTitle,
     Maximize,
@@ -149,7 +158,9 @@ enum Action {
     CompactSize,
     NormalSize,
     RequestDecorations(WindowDecorations),
-    NewWindow { fixed: bool },
+    NewWindow {
+        fixed: bool,
+    },
     PreviewMode(PreviewMode),
     PreviewAppearance(Option<WindowAppearance>),
     PreviewActive(bool),
@@ -293,6 +304,8 @@ fn linux_window_operations(platform: PlatformInfo) -> bool {
 static NEXT_WINDOW: AtomicUsize = AtomicUsize::new(1);
 
 struct Lab {
+    #[cfg(target_os = "linux")]
+    diagnostics: Option<Task<()>>,
     id: usize,
     overrides: Overrides,
     requested: WindowDecorations,
@@ -333,12 +346,22 @@ impl Lab {
             .unwrap_or(true)
         });
         let mut subscriptions = vec![
-            cx.observe_window_bounds(window, |this, _, cx| {
-                this.record("Window bounds/state changed");
+            cx.observe_window_bounds(window, |this, window, cx| {
+                let viewport = window.viewport_size();
+                let state = window_state(window);
+                this.record(format!(
+                    "{state} · {:.2} × {:.2}",
+                    viewport.width.as_f32(),
+                    viewport.height.as_f32()
+                ));
                 cx.notify();
             }),
-            cx.observe_window_activation(window, |this, _, cx| {
-                this.record("Window activation changed");
+            cx.observe_window_activation(window, |this, window, cx| {
+                this.record(if window.is_window_active() {
+                    "Activated"
+                } else {
+                    "Deactivated"
+                });
                 cx.notify();
             }),
         ];
@@ -371,6 +394,8 @@ impl Lab {
             });
         }));
         Self {
+            #[cfg(target_os = "linux")]
+            diagnostics: None,
             id,
             overrides,
             requested,
@@ -446,6 +471,14 @@ impl Lab {
         }
         let controls = window.window_controls();
         match action {
+            #[cfg(target_os = "linux")]
+            Action::ToggleDiagnostics => self.toggle_diagnostics(cx),
+            #[cfg(target_os = "linux")]
+            Action::CopyDiagnostics => {
+                let text = self.diagnostic_report(window, cx).text();
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                self.record("Report copy requested");
+            }
             Action::ToggleCloseVeto => self.veto_next_close = !self.veto_next_close,
             Action::TogglePlatformReadings => {
                 self.show_platform_readings = !self.show_platform_readings;
@@ -919,6 +952,19 @@ impl Lab {
     }
 }
 
+fn window_state(window: &Window) -> &'static str {
+    if window.is_fullscreen() {
+        "Fullscreen"
+    } else if window.is_maximized() {
+        "Maximized"
+    } else if matches!(window.window_decorations(), Decorations::Client { tiling } if tiling.is_tiled())
+    {
+        "Tiled"
+    } else {
+        "Windowed"
+    }
+}
+
 fn property(label: &str, value: impl Into<String>) -> AnyElement {
     div()
         .flex()
@@ -970,6 +1016,10 @@ fn layout(value: Option<WindowButtonLayout>) -> String {
 
 impl Render for Lab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(target_os = "linux")]
+        if self.diagnostics.is_some() {
+            return self.render_diagnostics(window, cx);
+        }
         let desktop = cx.desktop_preferences();
         let resolved = self
             .overrides
@@ -1330,13 +1380,26 @@ impl Render for Lab {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap_4()
+                    .flex_wrap()
+                    .gap_2()
                     .child(
                         div()
                             .text_size(px(26.))
                             .font_weight(FontWeight::BOLD)
                             .child(format!("Shell Lab — Window {}", self.id)),
                     )
+                    .map(|header| {
+                        #[cfg(target_os = "linux")]
+                        let header = header.child(self.button(
+                            "linux-diagnostics",
+                            "Linux Diagnostics",
+                            None,
+                            true,
+                            Action::ToggleDiagnostics,
+                            cx,
+                        ));
+                        header
+                    })
                     .child(self.button(
                         "reset-top",
                         "Reset everything",
@@ -1497,8 +1560,15 @@ fn compare_caption_heights(cx: &mut App, fixed: bool) -> Result<()> {
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    linux_diagnostics::init_logger();
+    #[cfg(not(target_os = "linux"))]
     env_logger::init();
     let options = Options::parse();
+    if options.linux_diagnostics && !cfg!(target_os = "linux") {
+        eprintln!("Linux Diagnostics requires Linux.");
+        return;
+    }
     if options.linux_cursor_gallery {
         linux_cursor_gallery::run(options.linux_cursor_backend);
         return;
@@ -1531,7 +1601,7 @@ fn main() {
                 cursor_gallery::open(cx)
             } else if options.compare_caption_heights {
                 compare_caption_heights(cx, options.fixed_size)
-            } else if options.standard_titlebar {
+            } else {
                 let bounds = default_lab_bounds(cx);
                 open_lab_at(
                     cx,
@@ -1539,11 +1609,14 @@ fn main() {
                     options.fixed_size,
                     bounds,
                     Overrides::default(),
-                    true,
+                    options.standard_titlebar,
                 )
-                .map(|_| ())
-            } else {
-                open_lab(cx, decorations, options.fixed_size).map(|_| ())
+                .map(|(_, _lab)| {
+                    #[cfg(target_os = "linux")]
+                    if options.linux_diagnostics {
+                        _lab.update(cx, |lab, cx| lab.toggle_diagnostics(cx));
+                    }
+                })
             };
             if let Err(error) = result {
                 eprintln!("Could not open shell lab: {error:#}");

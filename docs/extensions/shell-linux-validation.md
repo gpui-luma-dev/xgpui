@@ -164,3 +164,30 @@ These are virtual desktop results. Physical monitor moves, Ubuntu GNOME,
 standalone X11, minimal compositors, Windows and macOS were outside this
 run. The local machine lacked Weston, Xvfb and Openbox, so the CI wrapper
 was not run locally.
+
+## Linux Diagnostics
+
+Run `just shell linux-diagnostics` or select **Linux Diagnostics** in Shell
+Lab. Switch back with **Shell Lab** to resize the window or try an override.
+**Copy report** copies the current readings and recent events. On Wayland,
+press a key or click inside the app before invoking Copy through assistive
+technology. The compositor can reject clipboard requests without input.
+
+The Wayland compositor name comes from the socket peer when available.
+X11 shows the window manager, including when running under XWayland.
+Preference sources describe the latest desktop read before lab overrides.
+A missing source can coexist with a retained value. The configure panel
+shows up to ten entries for this window from the last 64 across the app.
+Wayland entries include configure serials. X11 sizes use device pixels.
+
+Verified in isolated nested GNOME and KDE sessions on Fedora 45.
+
+- Requested server decorations. GNOME negotiated client decorations and
+  KWin negotiated server decorations. Compared serials with Wayland logs.
+- Changed GNOME text scaling from 1.25 to 1.0 with the portal connected.
+  Changed KDE's titlebar buttons with the portal unavailable. The view
+  updated live and identified KConfig as the layout source.
+- Checked single-column layout at 580 × 500, navigation through AT-SPI
+  and clipboard contents on both desktops.
+- Forced the X11 backend under XWayland at 1.25×. Verified GNOME Shell
+  and KWin names, fractional bounds and ConfigureNotify events.

@@ -7388,6 +7388,7 @@ dependencies = [
  "open",
  "parking_lot",
  "raw-window-handle",
+ "rustix",
  "smallvec",
  "smol",
  "strum",

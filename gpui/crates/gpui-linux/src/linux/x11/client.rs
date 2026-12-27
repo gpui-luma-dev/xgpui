@@ -2486,7 +2486,19 @@ fn check_compositor_present(xcb_connection: &XCBConnection, root: xproto::Window
                 || format!("Failed to get {atom_name}"),
                 xcb_connection.get_property(false, root, atom, xproto::AtomEnum::WINDOW, 0, 1),
             )
-            .map(|reply| reply.value_len > 0)
+            .map(|reply| {
+                if log::log_enabled!(target: "gpui_linux::compositor", log::Level::Debug)
+                    && let Some(wm) = reply.value32().and_then(|mut ids| ids.next())
+                    && let Ok(cookie) = xcb_connection.intern_atom(true, b"_NET_WM_NAME")
+                    && let Ok(name) = cookie.reply()
+                    && name.atom != x11rb::NONE
+                    && let Ok(cookie) = xcb_connection.get_property(false, wm, name.atom, xproto::AtomEnum::ANY, 0, 64)
+                    && let Ok(value) = cookie.reply()
+                {
+                    log::debug!(target: "gpui_linux::compositor", "{}", String::from_utf8_lossy(&value.value));
+                }
+                reply.value_len > 0
+            })
             .unwrap_or(false)
         }
         _ => return false,

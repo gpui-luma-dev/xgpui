@@ -1085,6 +1085,14 @@ impl WaylandConnection {
                 })?
             }
         };
+        #[cfg(target_os = "linux")]
+        if log::log_enabled!(target: "gpui_linux::compositor", log::Level::Debug)
+            && let Ok(peer) = rustix::net::sockopt::socket_peercred(&stream)
+            && let Ok(name) =
+                std::fs::read_to_string(format!("/proc/{}/comm", peer.pid.as_raw_nonzero()))
+        {
+            log::debug!(target: "gpui_linux::compositor", "{}", name.trim());
+        }
         let conn =
             Connection::from_socket(stream).context("failed to connect to Wayland compositor")?;
         let (globals, mut event_queue) = registry_queue_init::<WaylandClientStatePtr>(&conn)
