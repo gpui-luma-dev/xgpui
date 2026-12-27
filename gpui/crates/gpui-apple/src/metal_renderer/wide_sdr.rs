@@ -309,10 +309,6 @@ impl Compositor {
             bool,
         )],
     ) -> Result<metal::CommandBuffer> {
-        ensure!(
-            renderer.opaque,
-            "wide SDR does not support transparent top-level windows"
-        );
         self.ensure_targets(renderer, viewport)?;
         if let Some(program) = scene
             .backdrops
@@ -350,7 +346,7 @@ impl Compositor {
                 red: 0.,
                 green: 0.,
                 blue: 0.,
-                alpha: 1.,
+                alpha: if renderer.opaque { 1. } else { 0. },
             }),
         );
         initial.endEncoding();

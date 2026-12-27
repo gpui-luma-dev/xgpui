@@ -68,6 +68,8 @@ pub struct WindowsPlatform {
     foreground_executor: ForegroundExecutor,
     text_system: Arc<dyn PlatformTextSystem>,
     drop_target_helper: Option<IDropTargetHelper>,
+    /// Held so the text size setting stays watched.
+    _text_scale_watcher: Option<TextScaleWatcher>,
     /// Flag to instruct the `VSyncProvider` thread to invalidate the directx devices
     /// as resizing them has failed, causing us to have lost at least the render target.
     invalidate_devices: Arc<AtomicBool>,
@@ -103,7 +105,9 @@ pub(crate) struct WindowsPlatformState {
     pub(crate) draw_coordinator: Rc<DrawCoordinator>,
     directx_devices: RefCell<Option<DirectXDevices>>,
     low_power_mode_enabled: Cell<bool>,
-    high_contrast: Cell<Option<bool>>,
+    desktop_preferences: RefCell<DesktopPreferences>,
+    /// Set by the app to override the system's light or dark appearance.
+    appearance_override: Rc<Cell<Option<WindowAppearance>>>,
     /// Device recovery failed and the app was told.
     gpu_device_failed: Cell<bool>,
 }
@@ -139,7 +143,8 @@ impl WindowsPlatformState {
             draw_coordinator: Rc::new(DrawCoordinator::new()),
             directx_devices: RefCell::new(directx_devices),
             low_power_mode_enabled: Cell::new(false),
-            high_contrast: Cell::new(system_high_contrast()),
+            desktop_preferences: RefCell::new(system_desktop_preferences()),
+            appearance_override: Rc::default(),
             gpu_device_failed: Cell::new(false),
             menus: RefCell::new(Vec::new()),
         }
@@ -191,11 +196,25 @@ impl Drop for PowerRequest {
     }
 }
 
+/// WinRT factories are cached for the life of the process, but dropping the
+/// last platform can shut COM down and unload them. Holding the multithreaded
+/// apartment open keeps them valid (#654).
+fn keep_com_loaded() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: the usage is never released, so the cookie isn't kept.
+        unsafe { CoIncrementMTAUsage() }
+            .context("unable to keep COM loaded")
+            .log_err();
+    });
+}
+
 impl WindowsPlatform {
     pub fn new(headless: bool) -> Result<Self> {
         unsafe {
             OleInitialize(None).context("unable to initialize Windows OLE")?;
         }
+        keep_com_loaded();
         // A platform that can become windowed needs the real text system from the start: the app
         // keeps the one it's created with.
         let text_system: Arc<dyn PlatformTextSystem> = if !headless {
@@ -279,9 +298,14 @@ impl WindowsPlatform {
             HICON::default()
         };
 
+        let text_scale_watcher = TextScaleWatcher::new(handle, inner.validation_number)
+            .context("unable to watch the text size setting")
+            .log_err();
+
         Ok(Self {
             inner,
             handle,
+            _text_scale_watcher: text_scale_watcher,
             raw_window_handles,
             initial_windowing: RefCell::new(None),
             vsync_stop: RefCell::new(None),
@@ -331,6 +355,7 @@ impl WindowsPlatform {
             directx_devices: self.inner.state.directx_devices.borrow().clone().unwrap(),
             invalidate_devices: self.invalidate_devices.clone(),
             draw_coordinator: self.inner.state.draw_coordinator.clone(),
+            appearance_override: self.inner.state.appearance_override.clone(),
         }
     }
 
@@ -799,14 +824,26 @@ impl Platform for WindowsPlatform {
     }
 
     fn window_appearance(&self) -> WindowAppearance {
-        system_appearance().log_err().unwrap_or_default()
+        self.inner
+            .state
+            .appearance_override
+            .get()
+            .unwrap_or_else(|| system_appearance().log_err().unwrap_or_default())
+    }
+
+    fn set_window_appearance(&self, appearance: Option<WindowAppearance>) {
+        self.inner.state.appearance_override.set(appearance);
+        // Windows update from the message loop: this runs while the app is
+        // borrowed, and their appearance callbacks borrow it again.
+        self.post_message(
+            WM_GPUI_APPEARANCE_CHANGED,
+            WPARAM(self.inner.validation_number),
+            LPARAM(0),
+        );
     }
 
     fn desktop_preferences(&self) -> DesktopPreferences {
-        DesktopPreferences {
-            high_contrast: self.inner.state.high_contrast.get(),
-            ..Default::default()
-        }
+        self.inner.state.desktop_preferences.borrow().clone()
     }
 
     fn on_desktop_preferences_changed(&self, callback: Box<dyn FnMut()>) {
@@ -1333,9 +1370,8 @@ impl WindowsPlatformInner {
             WM_GPUI_KEYBOARD_LAYOUT_CHANGED => self.handle_keyboard_layout_change(),
             WM_GPUI_DISPLAYS_CHANGED => self.handle_displays_changed(),
             WM_GPUI_DESKTOP_PREFERENCES_CHANGED => {
-                if let Some(high_contrast) = system_high_contrast()
-                    && self.state.high_contrast.replace(Some(high_contrast)) != Some(high_contrast)
-                {
+                let preferences = system_desktop_preferences();
+                if self.state.desktop_preferences.replace(preferences.clone()) != preferences {
                     self.with_callback(
                         |callbacks| &callbacks.desktop_preferences_changed,
                         |callback| callback(),
@@ -1575,6 +1611,9 @@ impl Drop for WindowsPlatform {
             if let Some(notification) = self.power_saving_notification.borrow_mut().take() {
                 UnregisterPowerSettingNotification(notification).log_err();
             }
+            // Fields drop after this body, which is too late for a WinRT
+            // object: COM is gone by then.
+            drop(self._text_scale_watcher.take());
             DestroyWindow(self.handle)
                 .context("Destroying platform window")
                 .log_err();
@@ -1600,6 +1639,8 @@ pub(crate) struct WindowCreationInfo {
     pub(crate) invalidate_devices: Arc<AtomicBool>,
     /// Shared with [`WindowsPlatformState::draw_coordinator`] and every other window.
     pub(crate) draw_coordinator: Rc<DrawCoordinator>,
+    /// Shared with the platform, which sets it.
+    pub(crate) appearance_override: Rc<Cell<Option<WindowAppearance>>>,
 }
 
 struct PlatformWindowCreateContext {
@@ -2084,7 +2125,23 @@ mod tests {
     };
     use windows::core::{PCWSTR, PWSTR};
 
-    use super::{encode_restart_arguments, username_and_password};
+    use super::{WindowsPlatform, encode_restart_arguments, username_and_password};
+
+    /// The platform holds and reads WinRT objects, which have to survive it
+    /// shutting OLE down (#654).
+    #[test]
+    fn the_platform_can_be_dropped_and_created_again() {
+        // On a new thread, so the platform owns the thread's COM apartment.
+        std::thread::spawn(|| {
+            for _ in 0..3 {
+                let platform = WindowsPlatform::new(true).expect("headless platform");
+                assert!(platform._text_scale_watcher.is_some());
+                drop(platform);
+            }
+        })
+        .join()
+        .expect("platform teardown");
+    }
 
     #[test]
     fn test_read_credential_with_username() {

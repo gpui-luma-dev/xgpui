@@ -32,7 +32,7 @@ painted()
     .child("Normal sRGB controls")
 ```
 
-Add `xgpui-shader = "0.9.0"` for that container example. The default producer can
+Add `xgpui-shader = "0.10.1"` for that container example. The default producer can
 also be used without the shader extension. Inspect the window's reported color
 status; requesting wide output is not proof that the display is presenting it.
 
@@ -62,6 +62,9 @@ WGSL wrapper reads the host encoding flags to convert shader results.
 The active mode reports the buffer encoding. The display hint compares the
 compositor-reported primary triangle area against sRGB with a 5% margin.
 Missing profile information yields `None`.
+
+On macOS and Windows, wide windows can be transparent or blurred. Windows
+also supports Mica. Existing shaders and sRGB paints retain their color meaning.
 
 ## Guides and examples
 

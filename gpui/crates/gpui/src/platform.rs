@@ -476,10 +476,11 @@ pub trait Platform: 'static {
     /// of the OS-wide setting. Pass `None` to clear the override and follow the system
     /// again. The override is reflected by [`Platform::window_appearance`].
     ///
-    /// Currently only implemented on macOS, where it sets `NSApplication.appearance` so
-    /// the native window chrome (the window border and titlebar) of every window matches
-    /// a dark app theme even when the system is in light mode (or vice versa). A no-op on
-    /// other platforms.
+    /// Implemented on macOS and Windows, so the native window chrome (the window border
+    /// and titlebar) of every window matches a dark app theme even when the system is in
+    /// light mode (or vice versa). Windows applies it to open windows from the message
+    /// loop, so [`PlatformWindow::appearance`] follows shortly after. A no-op on other
+    /// platforms.
     fn set_window_appearance(&self, _appearance: Option<WindowAppearance>) {}
 
     /// Returns the window button layout configuration when supported.
@@ -3061,8 +3062,7 @@ pub struct WindowOptions {
 
     /// Request wide-gamut SDR presentation on macOS using the Display P3
     /// compositor. Existing UI colors retain their sRGB interpretation.
-    /// Unsupported requests (including transparent windows) keep the default
-    /// presentation mode; inspect [`Window::color_status`] after creation.
+    /// Unsupported requests keep the default presentation mode; inspect [`Window::color_status`] after creation.
     pub use_display_p3: bool,
 }
 

@@ -84,7 +84,7 @@ fn display_p3_window_option_negotiates_existing_color_modes() {
     for (transparent, requested, expected) in [
         (false, false, gpui::WindowColorMode::Default),
         (false, true, gpui::WindowColorMode::WideGamutSdr),
-        (true, true, gpui::WindowColorMode::Default),
+        (true, true, gpui::WindowColorMode::WideGamutSdr),
     ] {
         let renderer = crate::metal_renderer::new_renderer(pool.clone(), transparent, requested)
             .expect("Metal renderer initialization");
@@ -569,25 +569,46 @@ fn wide_sdr_renderer_isolation_mode_switches_and_queued_resources() -> Result<()
 }
 
 #[test]
-fn wide_sdr_transparency_failure_preserves_configuration() -> Result<()> {
+fn wide_sdr_transparent_windows_keep_associated_alpha() -> Result<()> {
     objc2::rc::autoreleasepool(|_| {
         let mut r = MetalRenderer::new(Arc::new(Mutex::new(Default::default())), true)
             .expect("Metal renderer initialization");
-        let status = r.color_status();
-        assert!(
-            r.set_color_mode(gpui::WindowColorMode::WideGamutSdr)
-                .is_err()
-        );
-        assert_eq!(r.color_status(), status);
-        assert_eq!(r.layer().unwrap().pixelFormat(), MTLPixelFormat::BGRA8Unorm);
-        r.update_transparency(false);
         r.set_color_mode(gpui::WindowColorMode::WideGamutSdr)?;
-        r.update_transparency(true); // Infallible old API must not invalidate the mode.
-        assert!(r.opaque);
         assert_eq!(
-            r.color_status().requested(),
-            gpui::WindowColorMode::WideGamutSdr
+            r.layer().unwrap().pixelFormat(),
+            MTLPixelFormat::RGBA16Float
         );
+        assert!(!r.layer().unwrap().isOpaque());
+        // Opacity changes apply while wide and keep the mode.
+        for transparent in [false, true] {
+            r.update_transparency(transparent);
+            assert_eq!(r.layer().unwrap().isOpaque(), !transparent);
+            assert_eq!(
+                r.color_status().requested(),
+                gpui::WindowColorMode::WideGamutSdr
+            );
+        }
+
+        // Half-alpha sRGB UI, then nothing, then a half-alpha P3 surface.
+        let mut s = Scene::default();
+        quad(&mut s, b(0., 0., 4., 8.), rgba(0xff000080));
+        s.insert_primitive(draw(
+            b(8., 0., 8., 8.),
+            Arc::new(Patch::new([0., 1., 0., 0.5])),
+        ));
+        s.finish();
+        let a = 128. / 255.;
+        let red = [0.822_461_96 * a, 0.033_194_2 * a, 0.017_082_63 * a, a];
+        for (transparent, empty) in [(true, [0.; 4]), (false, [0., 0., 0., 1.])] {
+            r.update_transparency(transparent);
+            r.render_scene(&s, size(DevicePixels(16), DevicePixels(8)))?;
+            let shot = snapshot(&r);
+            wait(&r);
+            let over = |c: [f32; 4]| std::array::from_fn(|i| c[i] + empty[i] * (1. - c[3]));
+            close(sample(&shot, 1, 3), over(red), 0.002);
+            close(sample(&shot, 6, 3), empty, 0.0001);
+            close(sample(&shot, 12, 3), over([0., 0.5, 0., 0.5]), 0.002);
+        }
         Ok(())
     })
 }

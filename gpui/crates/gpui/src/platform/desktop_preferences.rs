@@ -4,8 +4,8 @@
 ///
 /// `None` means unavailable or unset, not an instruction to override an app's defaults.
 /// Linux reads Settings portal keys with optional native desktop fallbacks.
-/// Windows reports the system high-contrast setting. Color scheme and button placement
-/// retain their existing separate APIs.
+/// Windows reports the accent color, high contrast, reduced motion and the text size
+/// setting. Color scheme and button placement retain their existing separate APIs.
 /// These preferences do not change application styling or behavior automatically.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DesktopPreferences {

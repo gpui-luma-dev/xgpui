@@ -320,14 +320,36 @@ pub(crate) fn open(cx: &mut App) {
 
 /// The same scene and checks on D3D11 WARP with sRGB inks, without a window.
 #[cfg(all(test, target_os = "windows"))]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use gpui_windows::Dx11HeadlessRenderer;
     use std::sync::Arc;
 
     struct Capture {
         renderer: Dx11HeadlessRenderer,
-        frame: Rc<RefCell<Option<LinearP3Image>>>,
+        frame: Frame,
+    }
+
+    /// The linear Display P3 frame of the last captured screenshot.
+    pub(crate) type Frame = Rc<RefCell<Option<LinearP3Image>>>;
+
+    /// A headless app that composes in `WideGamutSdr` on D3D11 WARP.
+    pub(crate) fn wide_context() -> (HeadlessAppContext, Frame) {
+        let frame = Frame::default();
+        let captured = frame.clone();
+        let cx = HeadlessAppContext::with_platform(
+            Arc::new(NoopTextSystem::new()),
+            Arc::new(()),
+            move || {
+                let mut renderer = Dx11HeadlessRenderer::new()?;
+                renderer.set_color_mode(WindowColorMode::WideGamutSdr)?;
+                Ok(Some(Box::new(Capture {
+                    renderer,
+                    frame: captured.clone(),
+                })))
+            },
+        );
+        (cx, frame)
     }
 
     impl PlatformHeadlessRenderer for Capture {
@@ -350,20 +372,7 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn every_effect_row_passes_and_fails_without_its_effect() -> Result<()> {
-        let frame = Rc::new(RefCell::new(None));
-        let captured = frame.clone();
-        let mut cx = HeadlessAppContext::with_platform(
-            Arc::new(NoopTextSystem::new()),
-            Arc::new(()),
-            move || {
-                let mut renderer = Dx11HeadlessRenderer::new()?;
-                renderer.set_color_mode(WindowColorMode::WideGamutSdr)?;
-                Ok(Some(Box::new(Capture {
-                    renderer,
-                    frame: captured.clone(),
-                })))
-            },
-        );
+        let (mut cx, frame) = wide_context();
         let window = cx.open_window(size(px(620.), px(640.)), |_, cx| {
             cx.new(|_| EffectsTest::new(Ink::Srgb))
         })?;

@@ -117,7 +117,7 @@ impl NativeView {
     /// views, so the caller must leave those alone and must not move the view to
     /// another superview.
     pub unsafe fn new(view: NonNull<c_void>, window: &mut Window, cx: &mut App) -> Result<Self> {
-        // WideGamutSdr presents into an opaque layer with no erase pass, so it
+        // WideGamutSdr has no erase pass, so it
         // can't show native views (#583 D1).
         anyhow::ensure!(
             window.color_status().requested() != crate::WindowColorMode::WideGamutSdr,

@@ -41,6 +41,8 @@ pub(crate) const WM_GPUI_REFRESH_SYSTEM_CURSOR: u32 = WM_XGPUI_FIRST + 1;
 /// Posted to the platform window to deliver desktop preference changes after
 /// the message that reported them returns.
 pub(crate) const WM_GPUI_DESKTOP_PREFERENCES_CHANGED: u32 = WM_XGPUI_FIRST + 2;
+/// The app overrode the appearance, or cleared its override.
+pub(crate) const WM_GPUI_APPEARANCE_CHANGED: u32 = WM_XGPUI_FIRST + 3;
 
 const SIZE_MOVE_LOOP_TIMER_ID: usize = 1;
 
@@ -176,6 +178,10 @@ impl WindowsWindowInner {
             WM_IME_COMPOSITION => self.handle_ime_composition(handle, lparam),
             WM_SETCURSOR => self.handle_set_cursor(handle, lparam),
             WM_GPUI_REFRESH_SYSTEM_CURSOR => self.refresh_system_cursor(handle),
+            WM_GPUI_APPEARANCE_CHANGED => {
+                self.update_appearance(handle);
+                Some(0)
+            }
             WM_SETTINGCHANGE => self.handle_system_settings_changed(handle, wparam, lparam),
             WM_INPUTLANGCHANGE => self.handle_input_language_changed(),
             WM_SHOWWINDOW => self.handle_window_visibility_changed(handle, wparam),
@@ -1380,21 +1386,35 @@ impl WindowsWindowInner {
         {
             log::info!("System settings changed: {}", parameter_string);
             if parameter_string.as_str() == "ImmersiveColorSet" {
-                let new_appearance = system_appearance()
-                    .context("unable to get system appearance when handling ImmersiveColorSet")
-                    .log_err()?;
-
-                if new_appearance != self.state.appearance.get() {
-                    self.state.appearance.set(new_appearance);
-                    let mut callback = self.state.callbacks.appearance_changed.take()?;
-
-                    callback();
-                    self.state.callbacks.appearance_changed.set(Some(callback));
-                    configure_dwm_dark_mode(handle, new_appearance);
-                }
+                self.update_appearance(handle);
             }
         }
         Some(0)
+    }
+
+    /// Applies the app's appearance override, or else the system appearance.
+    fn update_appearance(&self, handle: HWND) {
+        let new_appearance = match self.state.appearance_override.get() {
+            Some(appearance) => appearance,
+            None => {
+                let Some(appearance) = system_appearance()
+                    .context("unable to get system appearance")
+                    .log_err()
+                else {
+                    return;
+                };
+                appearance
+            }
+        };
+
+        if new_appearance != self.state.appearance.get() {
+            self.state.appearance.set(new_appearance);
+            configure_dwm_dark_mode(handle, new_appearance);
+            if let Some(mut callback) = self.state.callbacks.appearance_changed.take() {
+                callback();
+                self.state.callbacks.appearance_changed.set(Some(callback));
+            }
+        }
     }
 
     fn handle_input_language_changed(&self) -> Option<isize> {
@@ -2009,7 +2029,7 @@ mod window_message_tests {
     // Not `use super::*`: that brings in `gpui::test`, which shadows the
     // built-in `#[test]` and recurses without limit.
     use super::{
-        WM_GPUI_CLOSE_ONE_WINDOW, WM_GPUI_CURSOR_STYLE_CHANGED,
+        WM_GPUI_APPEARANCE_CHANGED, WM_GPUI_CLOSE_ONE_WINDOW, WM_GPUI_CURSOR_STYLE_CHANGED,
         WM_GPUI_DESKTOP_PREFERENCES_CHANGED, WM_GPUI_DISPLAYS_CHANGED, WM_GPUI_DOCK_MENU_ACTION,
         WM_GPUI_FORCE_UPDATE_WINDOW, WM_GPUI_GPU_DEVICE_FAILED, WM_GPUI_GPU_DEVICE_LOST,
         WM_GPUI_KEYBOARD_LAYOUT_CHANGED, WM_GPUI_PRESENTABILITY_CHANGED,
@@ -2018,7 +2038,7 @@ mod window_message_tests {
     use windows::Win32::UI::WindowsAndMessaging::{WM_APP, WM_USER};
 
     /// Every private `WM_GPUI_*` message, wherever it is defined or handled.
-    const MESSAGES: [(&str, u32); 12] = [
+    const MESSAGES: [(&str, u32); 13] = [
         ("WM_GPUI_CURSOR_STYLE_CHANGED", WM_GPUI_CURSOR_STYLE_CHANGED),
         ("WM_GPUI_CLOSE_ONE_WINDOW", WM_GPUI_CLOSE_ONE_WINDOW),
         (
@@ -2046,6 +2066,7 @@ mod window_message_tests {
             "WM_GPUI_DESKTOP_PREFERENCES_CHANGED",
             WM_GPUI_DESKTOP_PREFERENCES_CHANGED,
         ),
+        ("WM_GPUI_APPEARANCE_CHANGED", WM_GPUI_APPEARANCE_CHANGED),
     ];
 
     /// Every private `WM_GPUI_*` message has its own number, even across the

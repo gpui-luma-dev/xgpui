@@ -37,6 +37,7 @@ title = "Shell / window controls"
 about = "Desktop preference inspector and per-window shell override and state controls"
 views = [
   { name = "native-views", title = "Native AppKit views (macOS)", args = ["--native-views"] },
+  { name = "platform-features", title = "Appearance and desktop preferences", args = ["--platform-features"] },
 ]
 
 [[lab.task]]
@@ -252,6 +253,7 @@ views = [
   { name = "sdr", title = "Standard SDR baseline", args = ["--sdr"] },
   { name = "instanced", title = "Instanced gamut fills", args = ["--instanced"] },
   { name = "instanced-gradient", title = "Instanced gamut gradients", args = ["--instanced", "--gradient"] },
+  { name = "backgrounds", title = "Transparent, blurred and Mica windows in wide mode (macOS, Windows)", args = ["--backgrounds"] },
 ]
 
 [[lab.task]]
@@ -336,7 +338,7 @@ cargo = ["test", "--bin", "color-lab"]
 
 [[lab.task]]
 name = "flowers-test"
-about = "Flowers ProPhoto assets, profile, gamut analysis, storage and Metal composition checks"
+about = "Flowers ProPhoto assets, profile, gamut analysis, storage and composition checks"
 cargo = ["test", "--bin", "color-lab", "chromaticity::flowers", "--", "--nocapture"]
 
 [[lab]]

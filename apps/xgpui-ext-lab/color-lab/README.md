@@ -14,7 +14,7 @@ just color --native-fill
 just color --icc-sampled
 just color --photo                 # WebKit Italy native-wide/sRGB comparison.
 just color flowers                 # WebKit Flowers ProPhoto RGB comparison (also --flowers).
-just color flowers-test            # Flowers assets, profile, gamut and Metal checks.
+just color flowers-test            # Flowers assets, profile, gamut and composition checks.
 just color --help
 just color test             # Numerical, fixtures and native tests.
 ```
@@ -57,7 +57,7 @@ bounded P3 or Rec.2020 storage with Clip or ReduceChroma. Controls: storage,
 mapping, native/sRGB-preview output, a wipe against WebKit’s sRGB JPEG, our
 pre-mapping overlay (cyan: outside sRGB; magenta: outside storage), WebKit’s
 out-of-sRGB visualization, zoom, click-to-inspect (codes, linear, XYZ/D65,
-before-mapping and stored values) and a Metal FP16 readback of the selected
+before-mapping and stored values) and an FP16 readback of the selected
 pixel. Synthetic companion patches cover the near-black knee, primaries and
 fractional alpha; their blur toggle uses the sRGB preview path only.
 
@@ -69,7 +69,7 @@ narrow panel, so an ordinary SDR monitor there shows “no wide-gamut evidence,
 treat it as sRGB”. A display self-test paints the same stored ProPhoto red as an
 sRGB preview and in extended composition: on an sRGB monitor the two halves look
 the same, which is expected rather than a pipeline failure. The composition
-readback is macOS (Metal) only and says so on other hosts.
+readback works on macOS (Metal) and Windows (D3D11) and says so on other hosts.
 
 The embedded profile is Kodak’s v2 “ProPhoto RGB”: ROMM colorants with a pure
 gamma of 461/256 and no linear toe. The named ROMM decode therefore differs from
@@ -102,3 +102,7 @@ and tests also cross-check for Windows. Live macOS verification covers both tabs
 the chromaticity fill and xy/u′v′ setting retention across tab switches. The owner additionally confirmed all native labs and `just labs test` passed on
 Windows on 2026-11-04.
 Linux runtime and monitor color accuracy remain separate.
+
+`just color test` also runs the composition checks offscreen: the Flowers and
+Italy photo checks on macOS (Metal) and Windows (D3D11 WARP), and the
+chromaticity **Check GPU** tolerances on Windows.

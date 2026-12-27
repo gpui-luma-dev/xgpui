@@ -20,6 +20,13 @@ controls. `--sdr` selects the existing solid sRGB baseline. On Linux, use the in
 readback is unavailable. The Metal and D3D11 capture paths measure encoding
 and readback time together.
 
+## Window backgrounds
+
+`just gamut backgrounds` starts wide output in a transparent window. The
+`Background` button cycles Opaque, Transparent, Blurred and, on Windows, Mica
+and Mica Alt. Unpainted areas show the desktop or backdrop, and the blue square
+is a half-alpha P3 surface.
+
 ## Native color comparison
 
 On macOS (Metal) or Windows (D3D11), run:

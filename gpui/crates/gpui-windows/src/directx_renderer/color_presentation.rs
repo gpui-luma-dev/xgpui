@@ -60,16 +60,7 @@ impl DirectXRenderer {
         )
         .with_display(self.color_display.info)
     }
-    pub(crate) fn set_color_mode(
-        &mut self,
-        mode: WindowColorMode,
-        appearance: WindowBackgroundAppearance,
-    ) -> Result<WindowColorStatus> {
-        ensure!(
-            mode != WindowColorMode::WideGamutSdr
-                || appearance == WindowBackgroundAppearance::Opaque,
-            "wide SDR requires an opaque window"
-        );
+    pub(crate) fn set_color_mode(&mut self, mode: WindowColorMode) -> Result<WindowColorStatus> {
         if mode == self.color_mode {
             return Ok(self.color_status());
         }
