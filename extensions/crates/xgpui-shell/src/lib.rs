@@ -199,7 +199,7 @@ impl ShellWindow {
         if left + right == 0 {
             return None;
         }
-        let preferences = self.shell.resolved_preferences(&cx.desktop_preferences());
+        let preferences = self.shell.resolved_preferences_for_app(cx);
         let look = preferences.resolved_look(window.appearance(), window.is_window_active());
         let target = caption_target(
             &look,
@@ -336,7 +336,7 @@ impl ClientFrameState {
             Decorations::Server => Tiling::default(),
         };
         Self {
-            preferences: options.resolved_preferences(&cx.desktop_preferences()),
+            preferences: options.resolved_preferences_for_app(cx),
             windows_titlebar_height: options.windows_titlebar_height,
             appearance: window.appearance(),
             active: window.is_window_active(),
@@ -434,7 +434,7 @@ impl RenderOnce for ClientFramePreview {
         }
         render_client_frame(
             ClientFrameState {
-                preferences: self.options.resolved_preferences(&cx.desktop_preferences()),
+                preferences: self.options.resolved_preferences_for_app(cx),
                 windows_titlebar_height: self.options.windows_titlebar_height,
                 appearance: self.appearance,
                 active: self.active,
@@ -1101,9 +1101,23 @@ pub struct ResolvedShellPreferences {
 }
 
 impl ShellOptions {
-    /// Resolve the same values used by the client frame. This does not apply them to
-    /// native/server decorations or alter desktop settings. Useful for diagnostics.
+    /// Resolve live frame preferences using the text scale still needed on top of
+    /// the window scale. Use this for app-composed title bars and previews.
+    pub fn resolved_preferences_for_app(&self, cx: &App) -> ResolvedShellPreferences {
+        self.resolve_with_text_scale(&cx.desktop_preferences(), cx.text_scale_factor())
+    }
+
+    /// Resolve a standalone desktop snapshot using its raw text scale. For live
+    /// windows use [Self::resolved_preferences_for_app] to account for X11 DPI.
     pub fn resolved_preferences(&self, desktop: &DesktopPreferences) -> ResolvedShellPreferences {
+        self.resolve_with_text_scale(desktop, desktop.text_scale.unwrap_or(1.))
+    }
+
+    fn resolve_with_text_scale(
+        &self,
+        desktop: &DesktopPreferences,
+        factor: f32,
+    ) -> ResolvedShellPreferences {
         let accent = desktop
             .accent_color
             .filter(|c| c.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)))
@@ -1120,7 +1134,7 @@ impl ShellOptions {
                 .or(desktop.high_contrast)
                 .unwrap_or(false),
             accent: self.accent.or(accent).unwrap_or(0x3584e4),
-            text_scale: shell_scale(self.text_scale.or(desktop.text_scale).unwrap_or(1.)),
+            text_scale: shell_scale(self.text_scale.unwrap_or(factor)),
             typography: self
                 .typography
                 .clone()
@@ -1485,6 +1499,30 @@ mod frame {
 #[cfg(test)]
 mod input_tests {
     use super::*;
+
+    #[::core::prelude::v1::test]
+    fn desktop_text_scale_is_applied_once_across_window_backends() {
+        let desktop = DesktopPreferences {
+            text_scale: Some(1.5),
+            ..Default::default()
+        };
+        // X11 incorporates text scale into Xft.dpi. Wayland reports it separately.
+        for (window_scale, factor, override_scale, physical_height) in [
+            (1.5, 1., None, 60.),
+            (1., 1.5, None, 60.),
+            (1.25, 1.5, None, 75.),
+            (1.5, 1., Some(2.), 120.),
+        ] {
+            let options = ShellOptions {
+                text_scale: override_scale,
+                ..Default::default()
+            };
+            let look = options
+                .resolve_with_text_scale(&desktop, factor)
+                .resolved_look(WindowAppearance::Light, true);
+            assert_eq!(look.titlebar_height * window_scale, physical_height);
+        }
+    }
 
     #[::core::prelude::v1::test]
     fn windows_caption_targets_accept_rectangular_or_round_artwork() {

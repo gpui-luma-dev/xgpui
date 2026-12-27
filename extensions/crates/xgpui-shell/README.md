@@ -113,7 +113,7 @@ The Linux backend reads accent, contrast, reduced motion, logical text scale, fo
 
 On GNOME, the client frame follows the window manager’s button layout. An empty layout or `:` hides all window buttons. If the Settings portal disconnects, the backend checks GSettings every five seconds and retains the last known layout when no value is available. With no layout from either source at startup, the frame defaults to minimize, maximize and close on the right, subject to window capabilities.
 
-Desktop font descriptions style the shell title; logical text scale is clamped to 0.5–4 and stays separate from display DPI. Reduced motion is exposed as policy; the static frame has no animations. Application content retains its own styling.
+Desktop font descriptions style the shell title. Use `ShellOptions::resolved_preferences_for_app(cx)` for live title bars and previews. It uses GPUI’s additional text scale, so X11 windows whose DPI already includes the desktop setting apply it only once. Explicit `text_scale` overrides still set the logical multiplier (0.5–4). Use `resolved_preferences(&desktop)` for standalone snapshots with the raw desktop value. Reduced motion is exposed as policy; the static frame has no animations. Application content retains its own styling.
 
 Core `App::desktop_preferences()` reads the snapshot, and `App::observe_desktop_preferences(...)` subscribes to changes. Keep the returned subscription alive. Other platforms currently return an empty optional snapshot.
 

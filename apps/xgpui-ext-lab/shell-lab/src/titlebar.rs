@@ -117,7 +117,7 @@ impl Render for LabTitleBar {
         let lab = self.lab.read(cx);
         let options = lab.overrides.shell_options();
         let look = options
-            .resolved_preferences(&cx.desktop_preferences())
+            .resolved_preferences_for_app(cx)
             .resolved_look(window.appearance(), window.is_window_active());
         let windows_metrics = window
             .root::<ShellWindow>()

@@ -696,7 +696,7 @@ impl Lab {
         let resolved = self
             .overrides
             .shell_options()
-            .resolved_preferences(&desktop);
+            .resolved_preferences_for_app(cx);
         let look = resolved.resolved_look(
             self.preview_appearance
                 .unwrap_or_else(|| window.appearance()),
@@ -745,7 +745,7 @@ impl Lab {
             swatches,
             property("Title typography requested", format!("{} · {:.1} logical px · weight {} · {:?}; source: {font_source}", look.typography.font.family, look.typography.size, look.typography.font.weight, look.typography.font.style)),
             property("Font availability", "Requested family; the text system may substitute an installed font. This inspector does not claim an exact matched face."),
-            property("Title and controls", format!("Header {:.1}px; button target {:.1}px. Logical scale {:.0}% is applied once; device DPI is separate. Icons keep a stable system font or vector shape.", look.titlebar_height, look.button_size, resolved.text_scale * 100.)),
+            property("Title and controls", format!("Header {:.1}px; button target {:.1}px. Additional text scale {:.0}%. X11 includes desktop text scaling in window DPI. Icons keep a stable system font or vector shape.", look.titlebar_height, look.button_size, resolved.text_scale * 100.)),
             property("Focus and hover", "Header/text/border follow appearance, activation and contrast. Accent colors keyboard focus; high contrast uses foreground instead. Hover changes the button background instantly. Use the simulated close icon above."),
             property("Title-bar behavior", format!("Double {:?}; middle {:?}; right {:?}. Real dispatch checks window capabilities; preview controls never dispatch.", resolved.double_click_action, resolved.middle_click_action, resolved.right_click_action)),
             property("Reduced motion", format!("{} · resolved policy only. This frame has no animation; hover/focus changes are already instantaneous.", look.reduced_motion)),
@@ -930,7 +930,7 @@ impl Lab {
         let look = self
             .overrides
             .shell_options()
-            .resolved_preferences(&cx.desktop_preferences())
+            .resolved_preferences_for_app(cx)
             .resolved_look(appearance, self.preview_active);
         section("Client-frame preview — simulation", [
             div().child("Visual preview of the shared client-frame renderer. State, appearance and button-layout choices here are simulated; detected preferences and your native window are unchanged. Frame buttons, dragging and resizing are non-interactive.").into_any_element(),
@@ -1001,7 +1001,7 @@ impl Render for Lab {
         let resolved = self
             .overrides
             .shell_options()
-            .resolved_preferences(&desktop);
+            .resolved_preferences_for_app(cx);
         let controls = window.window_controls();
         let mut preferences = Vec::new();
         let contrast = [
@@ -1253,7 +1253,7 @@ impl Render for Lab {
                 property(
                     "Device scale",
                     format!(
-                        "{:.2}× (separate from logical text scale)",
+                        "{:.2}× (includes desktop text scaling on X11)",
                         window.scale_factor()
                     ),
                 ),
