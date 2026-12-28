@@ -577,6 +577,13 @@ title = "Real-window probes"
 about = "Automated checks in real platform windows (the same probes CI runs)"
 
 [[lab.task]]
+name = "shell-appearance"
+about = "Independent shell windows, native chrome and system appearance notifications (#674)"
+platforms = ["macos", "windows", "linux"]
+profile = "dev"
+cargo = ["test", "--features", "native-window-tests", "--test", "shell_appearance"]
+
+[[lab.task]]
 name = "pinch-after-keyboard"
 about = "Pinch after keyboard input reaches only the hovered element (#384)"
 platforms = ["macos", "windows", "linux"]

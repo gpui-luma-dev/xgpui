@@ -7537,6 +7537,13 @@ name = "xgpui-shell"
 version = "0.10.0"
 dependencies = [
  "anyhow",
+ "ashpd",
+ "async-io",
+ "futures-lite",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "raw-window-handle",
+ "windows 0.62.2",
  "xgpui",
 ]
 

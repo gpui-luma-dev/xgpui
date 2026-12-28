@@ -24,6 +24,37 @@ cx.open_shell_window(options, ShellOptions::default(), |window, cx| {
 ```
 The returned handle refers to `ShellWindow`. Its `set_options` method updates that window's overrides. Set the initial title through `WindowOptions.titlebar.title`, or keep it synchronized with `set_shell_title`.
 
+## System and window appearance
+
+Import `SystemAppearance` on `App` and `ShellWindowAppearance` on `Window`. Read the desktop preference even before opening a window. Keep the subscription alive for as long as you need updates.
+
+```rust
+use gpui::{App, Subscription, Window, WindowAppearance};
+use xgpui_shell::{ShellWindowAppearance, SystemAppearance};
+
+fn watch(cx: &mut App) -> Subscription {
+    println!("Initial preference {:?}", cx.system_appearance());
+    cx.observe_system_appearance(|cx| {
+        println!("New preference {:?}", cx.system_appearance());
+    })
+}
+
+fn pin_dark(window: &mut Window, cx: &mut App) {
+    window.set_shell_appearance(Some(WindowAppearance::Dark), cx);
+    assert_eq!(window.shell_appearance(cx), WindowAppearance::Dark);
+}
+```
+
+Pass `None` to `set_shell_appearance` to resume following `cx.window_appearance()`. GPUI resolves the application override and system fallback. Keep using `cx.set_window_appearance(...)` for application changes. Inspect the explicit window choice with `window.shell_appearance_override(cx)`. The shell preserves explicit palettes and leaves content theming to the application.
+
+- macOS reads the user’s interface style and treats an absent dark setting as light. Setting the native window appearance can trigger normal GPUI window observers. Clearing it restores AppKit inheritance.
+- Windows reads the system foreground color and reapplies the DWM dark title bar attribute after GPUI updates. Native support depends on Windows version and decoration settings. GPUI’s window getter continues to report GPUI’s own appearance.
+- On macOS and Windows, subscribers share a 500 ms sampling timer. The getter returns the latest sample while subscribed. Changes within one interval may coalesce.
+- Linux uses the XDG Settings portal. A synchronous initial query waits up to 250 ms. Keep a subscription to receive portal signals and read cached values during rendering. Compositor-owned decorations remain under desktop control.
+- An unavailable or unspecified preference returns `None`. App and window overrides never generate system events. Dropping the last subscription stops monitoring.
+
+Run `just shell platform-features`, choose **Open another window**, and pin opposite appearances. Change the application and desktop preferences separately and compare the host change counters. Clear each window with **Follow app**.
+
 ## Handle close requests
 
 Use `window.on_window_should_close(cx, ...)` to check for unsaved changes. Returning `false` keeps the window open for both native close requests and shell controls. If you show an asynchronous prompt, call `window.remove_window()` after confirmation to finish closing without prompting again. App-drawn Close buttons can call `window.request_close(cx)` to run the same check.
