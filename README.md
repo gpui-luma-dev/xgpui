@@ -37,7 +37,13 @@ Its **XGPUI Lab** app brings most of XGPUI's extension labs together in one
 application: canvas, color, gamut, GPU interop, media, Parley text, shaders, the
 desktop shell and SVG.
 
-![XGPUI Lab, part of xgpui-luma: the Lab Explorer lists the xgpui extensions and shows the GPU Interop Lab rendering waves in Display P3 next to an sRGB preview](pages/images/xgpui-lab-1600.webp)
+<p>
+  <img src="pages/images/corners.webp" width="49%" alt="Continuous Corners comparing circular and continuous rounding">
+  <img src="pages/images/interop.webp" width="49%" alt="GPU Interop Lab comparing native Display P3 rendering with an sRGB preview">
+  <br>
+  <img src="pages/images/mesh.webp" width="49%" alt="Mesh Lattice showing a multicolor gradient with editable control points">
+  <img src="pages/images/sea.webp" width="49%" alt="Shadertoy Seascape rendering ocean waves">
+</p>
 
 ## How it works
 
