@@ -15,8 +15,8 @@ on:
     paths:
       - '.github/workflows/text-layout.yml'
       - 'gpui/crates/gpui/src/text_system/**'
-      - 'gpui/crates/gpui-windows/src/direct_write.rs'
-      - 'gpui/crates/gpui-windows/Cargo.toml'
+      - 'gpui/crates/gpui_platform_windows/src/direct_write.rs'
+      - 'gpui/crates/gpui_platform_windows/Cargo.toml'
       - 'gpui/crates/gpui/Cargo.toml'
       - 'Cargo.lock'
 

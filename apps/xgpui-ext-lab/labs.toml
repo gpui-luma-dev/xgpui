@@ -143,19 +143,19 @@ cargo = ["test", "--bin", "media-lab", "video_lab::linux::tests::dma_buf_video_c
 name = "dxgi-test"
 about = "Native Windows surface, import and ownership regressions"
 platforms = ["windows"]
-cargo = ["test", "--manifest-path", "gpui/crates/gpui-windows/Cargo.toml", "--features", "test-support", "--lib", "dxgi_"]
+cargo = ["test", "--manifest-path", "gpui/crates/gpui_platform_windows/Cargo.toml", "--features", "test-support", "--lib", "dxgi_"]
 
 [[lab.task]]
 name = "dma-buf-layout-test"
 about = "DMA-BUF layout contract; no native video needed"
-cargo = ["test", "--manifest-path", "gpui/crates/gpui-wgpu/Cargo.toml", "--features", "dma-buf", "--lib", "dma_buf"]
+cargo = ["test", "--manifest-path", "gpui/crates/gpui_renderer_wgpu/Cargo.toml", "--features", "dma-buf", "--lib", "dma_buf"]
 
 [[lab.task]]
 name = "dma-buf-native-test"
 about = "GPU export/import, rendered PNG and strict Vulkan validation"
 platforms = ["linux"]
 env = { WGPU_BACKEND = "vulkan", WGPU_DEBUG = "1", WGPU_VALIDATION = "1", VK_INSTANCE_LAYERS = "VK_LAYER_KHRONOS_validation" }
-cargo = ["test", "--manifest-path", "gpui/crates/gpui-wgpu/Cargo.toml", "--features", "dma-buf,test-support", "--lib", "custom_draw::dma_buf::native_tests::dma_buf_native_generated_snapshot", "--", "--ignored", "--exact", "--nocapture", "--test-threads=1"]
+cargo = ["test", "--manifest-path", "gpui/crates/gpui_renderer_wgpu/Cargo.toml", "--features", "dma-buf,test-support", "--lib", "custom_draw::dma_buf::native_tests::dma_buf_native_generated_snapshot", "--", "--ignored", "--exact", "--nocapture", "--test-threads=1"]
 
 [[lab.task]]
 name = "upload-bench"
@@ -282,7 +282,7 @@ name = "metal-test"
 about = "Apple renderer tests under Metal API validation"
 platforms = ["macos"]
 env = { MTL_DEBUG_LAYER = "1" }
-cargo = ["test", "--manifest-path", "gpui/crates/gpui-apple/Cargo.toml", "--features", "test-support", "--lib"]
+cargo = ["test", "--manifest-path", "gpui/crates/gpui_platform_apple/Cargo.toml", "--features", "test-support", "--lib"]
 
 [[lab]]
 name = "curve"

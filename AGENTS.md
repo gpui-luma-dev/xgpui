@@ -10,7 +10,7 @@ pushes, merges, or UI app launches. Keep that file excluded from Git.
 
 | Path | Start here for |
 | --- | --- |
-| `gpui/crates/` | Captured GPUI framework and backend crates. Start in `gpui` for shared behavior, `gpui-platform` for platform selection, and the relevant backend crate for platform or renderer behavior. |
+| `gpui/crates/` | Captured GPUI framework and backend crates. Start in `gpui` for shared behavior, `gpui_platform` for platform selection, and the relevant backend crate for platform or renderer behavior. |
 | `extensions/crates/` | xgpui extension libraries. See the [extension crate index](extensions/crates/README.md) for ownership and crate-specific guidance. |
 | `apps/xgpui-ext-lab/` | Unpublished native labs, benchmarks, browser demos, and real-window probes. See the [lab guide](apps/xgpui-ext-lab/README.md). |
 | `apps/xgpui-ext-lab/labs.toml` and `tools/lab/` | Lab registrations and the launcher that powers the root `just` recipes. |

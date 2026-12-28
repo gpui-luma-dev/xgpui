@@ -406,23 +406,23 @@ A spanning window uses one SDR-white reference and cannot promise identical
 physical output across displays. No HDR mode is enabled by the app.</p>
 <pre><code class="language-sh"># Native Windows: WARP pixels, producer transactions and presentation policy. {#native-windows-warp-pixels-producer-transactions-and-presentation-policy}
 cargo test --config .cargo/validation.toml \
-  --manifest-path gpui/crates/gpui-windows/Cargo.toml \
+  --manifest-path gpui/crates/gpui_platform_windows/Cargo.toml \
   --features test-support --lib
 
 # Requires an interactive Windows desktop: both flip-chain paths, {#requires-an-interactive-windows-desktop-both-flip-chain-paths}
 # toggles/resize/isolation, retained-buffer failure and device replacement. {#togglesresizeisolation-retained-buffer-failure-and-device-replacement}
 cargo test --config .cargo/validation.toml \
-  --manifest-path gpui/crates/gpui-windows/Cargo.toml \
+  --manifest-path gpui/crates/gpui_platform_windows/Cargo.toml \
   --features test-support --lib directx_renderer::color_presentation \
   -- --ignored --test-threads=1
 
 # Portable CPU oracle only; does not execute HLSL or D3D11. {#portable-cpu-oracle-only-does-not-execute-hlsl-or-d3d11}
 rustc --edition 2024 --test \
-  gpui/crates/gpui-windows/src/directx_renderer/wide_sdr/reference.rs \
+  gpui/crates/gpui_platform_windows/src/directx_renderer/wide_sdr/reference.rs \
   -o /tmp/xgpui-wide-sdr-reference-tests
 /tmp/xgpui-wide-sdr-reference-tests
 rustc --edition 2024 --test \
-  gpui/crates/gpui-windows/src/directx_renderer/color_presentation/policy.rs \
+  gpui/crates/gpui_platform_windows/src/directx_renderer/color_presentation/policy.rs \
   -o /tmp/xgpui-color-policy-tests
 /tmp/xgpui-color-policy-tests
 </code></pre>
@@ -478,7 +478,7 @@ when <code>WideGamutSdr</code> is active. Default Windows rendering rejects it a
 its recording. GPUI core APIs and existing producer signatures are unchanged.</p>
 <pre><code class="language-sh"># Native Windows recording lifecycle and pixel tests: {#native-windows-recording-lifecycle-and-pixel-tests}
 cargo test --config .cargo/validation.toml \
-  --manifest-path gpui/crates/gpui-windows/Cargo.toml \
+  --manifest-path gpui/crates/gpui_platform_windows/Cargo.toml \
   --features test-support --lib custom_draw::wide_output
 </code></pre>
 </article>

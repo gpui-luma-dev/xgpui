@@ -287,7 +287,7 @@ suite labs all "run_tests xgpui-ext-lab lib,bins,test:compatibility --test-threa
 
 # macOS: CoreText font backend and iOS simulator compile check (isolated target).
 suite apple-text macos "run_tests xgpui-apple lib text_system::"
-suite ios-compile macos "$ct --manifest-path gpui/crates/gpui-ios/Cargo.toml --features runtime_shaders --target aarch64-apple-ios-sim --test text_input --no-run {cargo}"
+suite ios-compile macos "$ct --manifest-path gpui/crates/gpui_platform_ios/Cargo.toml --features runtime_shaders --target aarch64-apple-ios-sim --test text_input --no-run {cargo}"
 
 # Linux: Cosmic/Parley text, wgpu, DMA-BUF, window build, Vulkan paint suites.
 suite cosmic-text linux "run_tests xgpui-wgpu lib cosmic_text_system::tests"

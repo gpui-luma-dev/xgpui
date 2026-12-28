@@ -3,7 +3,7 @@
 set -euo pipefail
 
 repository_root="$(git rev-parse --show-toplevel)"
-manifest="$repository_root/gpui/crates/gpui-ios/Cargo.toml"
+manifest="$repository_root/gpui/crates/gpui_platform_ios/Cargo.toml"
 example_directory="$(cd "$(dirname "$0")" && pwd)"
 target_directory="${CARGO_TARGET_DIR:-"$repository_root/target"}"
 if [[ "$target_directory" != /* ]]; then

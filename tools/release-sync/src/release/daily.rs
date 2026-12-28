@@ -505,7 +505,7 @@ mod preparation_regressions {
     fn exact_dependency_cascades_when_proposed_patch_excludes_it() {
         let fixture = repository();
         let root = fixture.path();
-        let web = root.join("gpui/crates/gpui-web/Cargo.toml");
+        let web = root.join("gpui/crates/gpui_platform_web/Cargo.toml");
         fs::write(
             &web,
             fs::read_to_string(&web)

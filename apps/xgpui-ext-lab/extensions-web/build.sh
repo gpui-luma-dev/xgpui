@@ -40,7 +40,7 @@ cp extensions/crates/xgpui-parley/tests/fonts/RobotoFlex-OFL.txt \
     extensions/crates/xgpui-parley/tests/fonts/Cozette-LICENSE \
     extensions/crates/xgpui-parley/tests/fonts/Inter-LICENSE \
     extensions/crates/xgpui-parley/tests/fonts/NotoSans-LICENSE "$out/font-licenses/"
-cp gpui/crates/gpui-web/assets/fonts/ibm-plex-sans/license.txt "$out/font-licenses/IBM-Plex-license.txt"
+cp gpui/crates/gpui_platform_web/assets/fonts/ibm-plex-sans/license.txt "$out/font-licenses/IBM-Plex-license.txt"
 cp apps/xgpui-ext-lab/svg-lab/samples/ATTRIBUTION.md "$out/svg-ATTRIBUTION.md"
 for sample in ribbon-leaf.svg AJ_Digital_Camera.svg rg1024_green_grapes.svg rg1024_metal_effect.svg dragon.svg; do
     cp "apps/xgpui-ext-lab/svg-lab/samples/$sample" "$out/$sample"

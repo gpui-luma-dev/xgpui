@@ -37,11 +37,11 @@ For example, 1.25.3 contains release metadata changes and no upstream Rust sourc
 
 ## Names and provenance
 
-For example, `gpui-unofficial` becomes `gpui`, and `gpui-linux-gpui-unofficial` becomes `gpui-linux`. Rust dependency aliases such as `gpui_linux` stay as they were. Cargo package identities, dependency references, directory paths and local overrides change together. The unused nested `transformed-crates` staging mirror is excluded from imports and removed by normalization. Required per-crate vendored sources are preserved.
+The framework folders follow [GPUI’s crate layout](https://github.com/zed-industries/gpui/tree/main/crates). For example, normalization maps `gpui-linux-gpui-unofficial` to the local key `gpui-linux` and the folder `gpui/crates/gpui_platform_linux`. The published package remains `xgpui-linux` and its Rust alias remains `gpui_linux`. The unused nested `transformed-crates` staging mirror is excluded from imports and removed by normalization. Required per-crate vendored sources are preserved.
 
 `upstream.json` retains the source repository, release and commit, plus Zed's reported provenance. `source_packages` retains original names/paths; `packages` describes the local normalized tree. `normalization` records the schema and name map. `registry_packages` records the supporting crates fetched from the matching published `gpui-unofficial` release. Retained local crates preserve upstream repository URLs, Rust source, licenses and READMEs.
 
-Package names change for downstream consumers. Existing dependency aliases can stay, but their `package` and path fields must point at the normalized names. Local directory names remain stable. `scripts/release-packages.json` maps the maintained packages to downstream `xgpui-*` identities at `1.0.0` for the framework and `0.2.0` for extensions; `upstream.json` records those separately under `distribution`. Upstream helper versions continue to follow the captured release.
+Package names change for downstream consumers. Use the published name for the `package` field and the directory recorded in `upstream.json` for local paths. `scripts/release-packages.json` maps the maintained packages to downstream `xgpui-*` identities at `1.0.0` for the framework and `0.2.0` for extensions; `upstream.json` records those separately under `distribution`. Upstream helper versions continue to follow the captured release.
 
 ## Integrate and validate
 
@@ -67,7 +67,7 @@ For standalone checks, continue invoking Cargo from the repository root so it di
 
 ```sh
 cargo check --config .cargo/validation.toml \
-  --manifest-path gpui/crates/gpui-platform/Cargo.toml \
+  --manifest-path gpui/crates/gpui_platform/Cargo.toml \
   --features font-kit,runtime_shaders
 cargo test --config .cargo/validation.toml \
   --manifest-path gpui/crates/gpui/Cargo.toml --lib \

@@ -21,7 +21,7 @@ on-demand validation, not per-frame telemetry.
 Commands (run from the repository root):
 
 ```sh
-cargo test --offline --config .cargo/validation.toml --manifest-path gpui/crates/gpui-apple/Cargo.toml --features test-support wide_sdr
+cargo test --offline --config .cargo/validation.toml --manifest-path gpui/crates/gpui_platform_apple/Cargo.toml --features test-support wide_sdr
 cargo test --offline --config .cargo/validation.toml --manifest-path extensions/crates/xgpui-shader/Cargo.toml --features portable-shaders wide_capture_tests
 ```
 

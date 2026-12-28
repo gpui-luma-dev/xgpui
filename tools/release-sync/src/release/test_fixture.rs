@@ -14,7 +14,7 @@ pub(super) fn repository() -> tempfile::TempDir {
     write_json(root.join("scripts/release-packages.json"),&json!({"packages":{"gpui":"xgpui","gpui-web":"xgpui-web","xgpui-color":"xgpui-color"},"version":"1.0.0","versions":{}})).unwrap();
     write_json(
         root.join("upstream.json"),
-        &json!({"packages":{"gpui":"gpui/crates/gpui","gpui-web":"gpui/crates/gpui-web"}}),
+        &json!({"packages":{"gpui":"gpui/crates/gpui","gpui-web":"gpui/crates/gpui_platform_web"}}),
     )
     .unwrap();
     write_json(
@@ -24,7 +24,7 @@ pub(super) fn repository() -> tempfile::TempDir {
     .unwrap();
     for (name, path) in [
         ("xgpui", "gpui/crates/gpui"),
-        ("xgpui-web", "gpui/crates/gpui-web"),
+        ("xgpui-web", "gpui/crates/gpui_platform_web"),
         ("xgpui-color", "extensions/crates/xgpui-color"),
     ] {
         fs::create_dir_all(root.join(path).join("src")).unwrap();

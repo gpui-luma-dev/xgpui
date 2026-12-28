@@ -26,7 +26,7 @@ Its browser output is mapped to sRGB. For actual native Display P3 comparison,
 see the [color-lab desktop companion](../gamut-lab/README.md#native-color-comparison).
 
 The landing page also lists all seven interactive examples from the older
-`gpui-web/examples/hello_web` gallery and its three browser-test Wasm modules.
+`gpui_platform_web/examples/hello_web` gallery and its three browser-test Wasm modules.
 These entries link to source and are explicitly not hosted. The captured gallery
 still uses pre-normalization crate paths; porting/building it for publication is
 separate from maintaining this index. Native-only labs are not listed as Wasm.

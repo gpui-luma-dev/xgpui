@@ -229,7 +229,7 @@ when CoreText resizes an embedded font with implicit optical sizing. Effective c
 identity for the static-axis path. Shaping/drawing preserve these coordinates;
 bounds and metrics use the same underlying instance. Empty-variation descriptors
 retain the existing sizing path, separately from static-axis instances.</p>
-<pre><code class="language-sh">cargo test --manifest-path gpui/crates/gpui-apple/Cargo.toml --lib static_axis_sweep_measures --features font-kit,runtime_shaders --offline -- --ignored --nocapture
+<pre><code class="language-sh">cargo test --manifest-path gpui/crates/gpui_platform_apple/Cargo.toml --lib static_axis_sweep_measures --features font-kit,runtime_shaders --offline -- --ignored --nocapture
 </code></pre>
 <h2 id="core-gpui-public-api-review-ledger">Core GPUI public API review ledger</h2>
 <p>The user approved the API changes below, including the backend table-access

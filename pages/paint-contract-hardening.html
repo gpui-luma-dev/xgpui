@@ -175,7 +175,7 @@ D3D11        one DYNAMIC constant buffer/compositor; WRITE_DISCARD per draw
 </code></pre>
 <pre><code class="language-sh"># Growth, queued frame snapshots and uniform buffer creation counts. {#growth-queued-frame-snapshots-and-uniform-buffer-creation-counts}
 cargo test --offline --config .cargo/validation.toml \
-  --manifest-path gpui/crates/gpui-wgpu/Cargo.toml --target-dir target \
+  --manifest-path gpui/crates/gpui_renderer_wgpu/Cargo.toml --target-dir target \
   --features test-support --lib wgpu_custom_uniform
 # Windows: same command with gpui-windows and filter dx11_custom_uniform. {#windows-same-command-with-gpui-windows-and-filter-dx11customuniform}
 
@@ -232,14 +232,14 @@ MTL_DEBUG_LAYER=1 cargo test --offline --config .cargo/validation.toml \
 
 # Allocation counts, forced collisions, normalization and early path limits. {#allocation-counts-forced-collisions-normalization-and-early-path-limits}
 cargo test --offline --config .cargo/validation.toml \
-  --manifest-path gpui/crates/gpui-wgpu/Cargo.toml --target-dir target \
+  --manifest-path gpui/crates/gpui_renderer_wgpu/Cargo.toml --target-dir target \
   --features test-support --lib coverage_cache
 # Same filter on gpui-apple and gpui-windows for their private implementations. {#same-filter-on-gpui-apple-and-gpui-windows-for-their-private-implementations}
 
 # Recording errors, staged reuse, abandonment and submission ordering. {#recording-errors-staged-reuse-abandonment-and-submission-ordering}
 WGPU_BACKEND=metal MTL_DEBUG_LAYER=1 cargo test --offline \
   --config .cargo/validation.toml \
-  --manifest-path gpui/crates/gpui-wgpu/Cargo.toml --target-dir target \
+  --manifest-path gpui/crates/gpui_renderer_wgpu/Cargo.toml --target-dir target \
   --features test-support --lib custom_draw
 </code></pre>
 <p>Local wgpu tests use Metal. D3D11/WARP and Vulkan runtime acceptance require their

@@ -186,7 +186,7 @@ print(f"Checked {site_links} website links in repository Markdown.")
 # 5. Demo galleries list every demo, backend and Wasm module.
 demo_index = (PAGES / "examples/extensions/index.html").read_text()
 shader_index = (PAGES / "examples/shaders/index.html").read_text()
-hello = ROOT / "gpui/crates/gpui-web/examples/hello_web"
+hello = ROOT / "gpui/crates/gpui_platform_web/examples/hello_web"
 modules = re.findall(r'data-wasm-module="([^"]+)"', demo_index)
 check(sorted(modules) == sorted(re.findall(r'\[\[bin\]\]\s+name = "([^"]+)"', (hello / "Cargo.toml").read_text())),
       "examples/extensions: every legacy Wasm binary needs an index entry")

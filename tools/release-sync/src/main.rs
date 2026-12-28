@@ -33,6 +33,22 @@ fn read_names(path: &Path) -> Result<Names> {
     Ok(names)
 }
 
+// Keep local package keys and Cargo aliases independent of the upstream folder layout.
+fn framework_directory(local: &str) -> &str {
+    match local {
+        "gpui-macros" => "gpui_macros",
+        "gpui-platform" => "gpui_platform",
+        "gpui-apple" => "gpui_platform_apple",
+        "gpui-ios" => "gpui_platform_ios",
+        "gpui-linux" => "gpui_platform_linux",
+        "gpui-macos" => "gpui_platform_macos",
+        "gpui-web" => "gpui_platform_web",
+        "gpui-windows" => "gpui_platform_windows",
+        "gpui-wgpu" => "gpui_renderer_wgpu",
+        other => other,
+    }
+}
+
 fn rewrite(text: &str, names: &Names) -> String {
     // Attribution and registry/Git URLs continue to identify the real upstream.
     if text.contains("://") {
@@ -246,10 +262,10 @@ fn prepare_manifest(
 fn reverse_development_dependencies(local: &str) -> &'static [(&'static str, &'static str)] {
     match local {
         "gpui" => &[
-            ("gpui_platform", "../gpui-platform"),
-            ("gpui_web", "../gpui-web"),
+            ("gpui_platform", "../gpui_platform"),
+            ("gpui_web", "../gpui_platform_web"),
         ],
-        "gpui-ios" => &[("gpui_platform", "../gpui-platform")],
+        "gpui-ios" => &[("gpui_platform", "../gpui_platform")],
         "gpui-macros" => &[("gpui", "../gpui")],
         _ => &[],
     }
@@ -468,7 +484,8 @@ fn normalize(root: &Path, names: &Names, check: bool) -> Result<Json> {
         }
         let original = value.as_str().context("Invalid source path")?;
         safe_relative(original)?;
-        let path = rewrite(original, names);
+        let (parent, _) = original.rsplit_once('/').context("Invalid source path")?;
+        let path = format!("{parent}/{}", framework_directory(new));
         safe_relative(&path)?;
         ensure!(
             packages.insert(new.clone(), path).is_none(),
@@ -495,7 +512,7 @@ fn normalize(root: &Path, names: &Names, check: bool) -> Result<Json> {
         );
         if entry.file_type().is_dir() {
             if let Some(new) = entry.file_name().to_str().and_then(|n| names.get(n)) {
-                let target = path.with_file_name(new);
+                let target = path.with_file_name(framework_directory(new));
                 ensure!(
                     !target.exists(),
                     "Directory collision: {}",
@@ -1109,7 +1126,7 @@ mod tests {
             .unwrap();
             let dependency = &document["dev-dependencies"]["gpui_platform"];
             assert_eq!(dependency["package"].as_str(), Some("xgpui-platform"));
-            assert_eq!(dependency["path"].as_str(), Some("../gpui-platform"));
+            assert_eq!(dependency["path"].as_str(), Some("../gpui_platform"));
             assert!(dependency.get("version").is_none());
             assert_eq!(dependency["features"][0].as_str(), Some("test-support"));
         }
@@ -1166,7 +1183,7 @@ mod tests {
             let dependency = &document["target"]["cfg(target_family = \"wasm\")"]["dev-dependencies"]
                 ["gpui_web"];
             assert_eq!(dependency["package"].as_str(), Some("xgpui-web"));
-            assert_eq!(dependency["path"].as_str(), Some("../gpui-web"));
+            assert_eq!(dependency["path"].as_str(), Some("../gpui_platform_web"));
             assert!(dependency.get("version").is_none());
             // Runtime edges keep their required versions.
             assert_eq!(
@@ -1220,7 +1237,7 @@ mod tests {
             .unwrap();
             let dependency = &document["target"]["cfg(target_os = \"ios\")"]["dev-dependencies"]["gpui_platform"];
             assert_eq!(dependency["package"].as_str(), Some("xgpui-platform"));
-            assert_eq!(dependency["path"].as_str(), Some("../gpui-platform"));
+            assert_eq!(dependency["path"].as_str(), Some("../gpui_platform"));
             assert!(dependency.get("version").is_none());
             assert_eq!(dependency["features"][0].as_str(), Some("runtime_shaders"));
             assert_eq!(document["package"]["version"].as_str(), Some("1.26.2"));
@@ -1397,6 +1414,16 @@ mod tests {
             toml::from_str(&fs::read_to_string(root.join("Cargo.toml")).unwrap()).unwrap();
         let members = workspace["workspace"]["members"].as_array().unwrap();
         assert_eq!(members.len(), 10);
+        assert!(
+            members
+                .iter()
+                .any(|m| m.as_str() == Some("gpui/crates/gpui_platform"))
+        );
+        assert!(
+            members
+                .iter()
+                .any(|m| m.as_str() == Some("gpui/crates/gpui_platform_web"))
+        );
         assert_eq!(members[0].as_str(), Some("tools/build-all"));
         assert_eq!(members[1].as_str(), Some("gpui/crates/gpui"));
         assert_eq!(

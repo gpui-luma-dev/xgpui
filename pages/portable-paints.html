@@ -82,7 +82,7 @@ WGPU_BACKEND=vulkan just paint wgpu-test
 # Windows PowerShell: $env:WGPU_BACKEND = "dx12" {#windows-powershell-envwgpubackend--dx12}
 
 cargo test --config .cargo/validation.toml \
-  --manifest-path gpui/crates/gpui-wgpu/Cargo.toml \
+  --manifest-path gpui/crates/gpui_renderer_wgpu/Cargo.toml \
   --features test-support --lib wgpu_custom --target-dir target
 </code></pre>
 <p>Executed: macOS wgpu/Metal pixels, geometry, mesh parity, replay/cache and
