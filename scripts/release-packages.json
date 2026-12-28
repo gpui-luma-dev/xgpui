@@ -40,7 +40,7 @@
     "xgpui-canvas": "0.11.0",
     "xgpui-ios": "8.0.0",
     "xgpui-macros": "1.0.9",
-    "xgpui-shell": "0.10.0",
+    "xgpui-shell": "0.10.1",
     "xgpui-gpu-interop": "0.10.0",
     "xgpui-curve": "0.10.0"
   }

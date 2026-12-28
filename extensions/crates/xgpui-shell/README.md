@@ -9,7 +9,7 @@ Add both crates:
 ```toml
 [dependencies]
 xgpui = "10.0.0"
-xgpui-shell = "0.10.0"
+xgpui-shell = "0.10.1"
 ```
 
 
