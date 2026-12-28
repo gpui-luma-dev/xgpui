@@ -24,22 +24,22 @@ anyhow = "1"
 gpui = { path = "../../../gpui/crates/gpui" , package = "xgpui", version = "10.0.0" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gpui-wgpu = { path = "../../../gpui/crates/gpui-wgpu", package = "xgpui-wgpu", version = "9.0.0" }
+gpui-wgpu = { path = "../../../gpui/crates/gpui_renderer_wgpu", package = "xgpui-wgpu", version = "9.0.0" }
 half = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-gpui-apple = { path = "../../../gpui/crates/gpui-apple" , package = "xgpui-apple", version = "11.0.0" }
+gpui-apple = { path = "../../../gpui/crates/gpui_platform_apple" , package = "xgpui-apple", version = "11.0.0" }
 objc2-metal = { version = "0.3", default-features = false, features = ["MTLAllocation", "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLDevice", "MTLPixelFormat", "MTLRenderCommandEncoder", "MTLRenderPass", "MTLResource", "MTLTexture"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-gpui-windows = { path = "../../../gpui/crates/gpui-windows" , package = "xgpui-windows", version = "9.0.0" }
+gpui-windows = { path = "../../../gpui/crates/gpui_platform_windows" , package = "xgpui-windows", version = "9.0.0" }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-gpui-apple = { path = "../../../gpui/crates/gpui-apple", features = ["test-support"] , package = "xgpui-apple", version = "11.0.0" }
+gpui-apple = { path = "../../../gpui/crates/gpui_platform_apple", features = ["test-support"] , package = "xgpui-apple", version = "11.0.0" }
 parking_lot = "0.12"
 
 [dev-dependencies]
 xgpui-shader = { path = "../xgpui-shader", features = ["portable-shaders"] , package = "xgpui-shader", version = "0.11.0" }
 
 [target.'cfg(target_os = "windows")'.dev-dependencies]
-gpui-windows = { path = "../../../gpui/crates/gpui-windows", features = ["test-support"] , package = "xgpui-windows", version = "9.0.0" }
+gpui-windows = { path = "../../../gpui/crates/gpui_platform_windows", features = ["test-support"] , package = "xgpui-windows", version = "9.0.0" }

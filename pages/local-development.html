@@ -158,7 +158,7 @@ simulator/device validation remains pending.
 Install Xcode, select its developer directory, and add the simulator target:</p>
 <pre><code class="language-sh">rustup target add aarch64-apple-ios-sim
 cargo check --locked --features full-capture,runtime-shaders --target aarch64-apple-ios-sim
-bash gpui/crates/gpui-ios/examples/ios/build-simulator.sh --locked
+bash gpui/crates/gpui_platform_ios/examples/ios/build-simulator.sh --locked
 </code></pre>
 <p>The script builds and ad-hoc signs <code>target/gpui-ios-example/GPUIIosExample.app</code>.
 Launching it requires an installed iOS Simulator runtime. CI checks library,
@@ -408,7 +408,7 @@ flags remain required. No test or application is launched by <code>cargo build</
 <h2 id="benchmark-support">Benchmark support</h2>
 <p>The platform benchmarks require <code>bench-support</code>. Their test targets also need
 <code>test-support</code> when using <code>cargo check --benches</code>:</p>
-<pre><code class="language-sh">cargo check --locked --config .cargo/validation.toml --manifest-path gpui/crates/gpui-platform/Cargo.toml --features bench-support,test-support,runtime_shaders --benches
+<pre><code class="language-sh">cargo check --locked --config .cargo/validation.toml --manifest-path gpui/crates/gpui_platform/Cargo.toml --features bench-support,test-support,runtime_shaders --benches
 </code></pre>
 <p>The core package includes Zed's benchmark metrics source at the captured Zed
 commit. <code>bench-metrics-provenance.json</code> records that source and the local test

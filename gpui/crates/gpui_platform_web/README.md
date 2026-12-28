@@ -28,7 +28,7 @@ The registry package is `xgpui-web`; its Rust library name is
 
 For a single-threaded application, use the platform facade’s
 `single_threaded_web()` entry point and the feature configuration described in
-the [browser example source](https://github.com/gpui-luma-dev/xgpui/tree/main/gpui/crates/gpui-web/examples/hello_web).
+the [browser example source](https://github.com/gpui-luma-dev/xgpui/tree/main/gpui/crates/gpui_platform_web/examples/hello_web).
 
 ## Documentation
 

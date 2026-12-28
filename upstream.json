@@ -82,15 +82,15 @@
   },
   "packages": {
     "gpui": "gpui/crates/gpui",
-    "gpui-apple": "gpui/crates/gpui-apple",
-    "gpui-ios": "gpui/crates/gpui-ios",
-    "gpui-linux": "gpui/crates/gpui-linux",
-    "gpui-macos": "gpui/crates/gpui-macos",
-    "gpui-macros": "gpui/crates/gpui-macros",
-    "gpui-platform": "gpui/crates/gpui-platform",
-    "gpui-web": "gpui/crates/gpui-web",
-    "gpui-wgpu": "gpui/crates/gpui-wgpu",
-    "gpui-windows": "gpui/crates/gpui-windows"
+    "gpui-apple": "gpui/crates/gpui_platform_apple",
+    "gpui-ios": "gpui/crates/gpui_platform_ios",
+    "gpui-linux": "gpui/crates/gpui_platform_linux",
+    "gpui-macos": "gpui/crates/gpui_platform_macos",
+    "gpui-macros": "gpui/crates/gpui_macros",
+    "gpui-platform": "gpui/crates/gpui_platform",
+    "gpui-web": "gpui/crates/gpui_platform_web",
+    "gpui-wgpu": "gpui/crates/gpui_renderer_wgpu",
+    "gpui-windows": "gpui/crates/gpui_platform_windows"
   },
   "ref": "release/1.32.0",
   "registry_packages": {

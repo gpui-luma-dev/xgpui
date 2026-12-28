@@ -16,26 +16,26 @@ members = [
     "extensions/crates/xgpui-shell",
     "extensions/crates/xgpui-svg",
     "gpui/crates/gpui",
-    "gpui/crates/gpui-apple",
-    "gpui/crates/gpui-ios",
-    "gpui/crates/gpui-linux",
-    "gpui/crates/gpui-macos",
-    "gpui/crates/gpui-macros",
-    "gpui/crates/gpui-platform",
-    "gpui/crates/gpui-web",
-    "gpui/crates/gpui-wgpu",
-    "gpui/crates/gpui-windows",
+    "gpui/crates/gpui_macros",
+    "gpui/crates/gpui_platform",
+    "gpui/crates/gpui_platform_apple",
+    "gpui/crates/gpui_platform_ios",
+    "gpui/crates/gpui_platform_linux",
+    "gpui/crates/gpui_platform_macos",
+    "gpui/crates/gpui_platform_web",
+    "gpui/crates/gpui_platform_windows",
+    "gpui/crates/gpui_renderer_wgpu",
 ]
 
 [patch.crates-io]
 "xgpui" = { path = "gpui/crates/gpui" }
-"xgpui-apple" = { path = "gpui/crates/gpui-apple" }
-"xgpui-ios" = { path = "gpui/crates/gpui-ios" }
-"xgpui-linux" = { path = "gpui/crates/gpui-linux" }
-"xgpui-macos" = { path = "gpui/crates/gpui-macos" }
-"xgpui-macros" = { path = "gpui/crates/gpui-macros" }
-"xgpui-platform" = { path = "gpui/crates/gpui-platform" }
-"xgpui-web" = { path = "gpui/crates/gpui-web" }
-"xgpui-wgpu" = { path = "gpui/crates/gpui-wgpu" }
-"xgpui-windows" = { path = "gpui/crates/gpui-windows" }
+"xgpui-apple" = { path = "gpui/crates/gpui_platform_apple" }
+"xgpui-ios" = { path = "gpui/crates/gpui_platform_ios" }
+"xgpui-linux" = { path = "gpui/crates/gpui_platform_linux" }
+"xgpui-macos" = { path = "gpui/crates/gpui_platform_macos" }
+"xgpui-macros" = { path = "gpui/crates/gpui_macros" }
+"xgpui-platform" = { path = "gpui/crates/gpui_platform" }
+"xgpui-web" = { path = "gpui/crates/gpui_platform_web" }
+"xgpui-wgpu" = { path = "gpui/crates/gpui_renderer_wgpu" }
+"xgpui-windows" = { path = "gpui/crates/gpui_platform_windows" }
 async-process = { git = "https://github.com/zed-industries/async-process.git", rev = "0b6d6713570af61806e1e5cb40e0f757cb93fd9d" }

@@ -54,8 +54,8 @@ check "CRLF inventory leaves no carriage returns in commands" test "${crlf_plan/
 
 plan=$(bash "$runner" --backend windows-native --scope full --dry-run)
 check "test steps build with --no-run before testing" has "build	cargo test --locked --config .cargo/validation.toml --manifest-path extensions/crates/xgpui-color/Cargo.toml --no-run" "$plan"
-check "test arguments after -- are not built" has "build	cargo test --locked --config .cargo/validation.toml --manifest-path gpui/crates/gpui-windows/Cargo.toml --features test-support --lib dx11_custom --no-run" "$plan"
-check "test phase keeps the full command" has "test	cargo test --locked --config .cargo/validation.toml --manifest-path gpui/crates/gpui-windows/Cargo.toml --features test-support --lib dx11_custom -- --nocapture" "$plan"
+check "test arguments after -- are not built" has "build	cargo test --locked --config .cargo/validation.toml --manifest-path gpui/crates/gpui_platform_windows/Cargo.toml --features test-support --lib dx11_custom --no-run" "$plan"
+check "test phase keeps the full command" has "test	cargo test --locked --config .cargo/validation.toml --manifest-path gpui/crates/gpui_platform_windows/Cargo.toml --features test-support --lib dx11_custom -- --nocapture" "$plan"
 check "run steps build with cargo build" has "build	cargo build --locked --config .cargo/validation.toml --manifest-path apps/xgpui-ext-lab/Cargo.toml --bin paint-lab --features portable-shaders" "$plan"
 check "capture phase keeps the run arguments" has "capture	cargo run --locked" "$plan"
 check "check steps are build only" [ "$(grep -c 'cargo check' <<<"$plan")" -eq 1 ]

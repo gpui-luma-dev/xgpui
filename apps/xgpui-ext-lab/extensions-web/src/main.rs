@@ -43,7 +43,7 @@ mod tiled_demo;
 mod typography;
 
 const PLEX: &[u8] = include_bytes!(
-    "../../../../gpui/crates/gpui-web/assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf"
+    "../../../../gpui/crates/gpui_platform_web/assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf"
 );
 
 thread_local! {

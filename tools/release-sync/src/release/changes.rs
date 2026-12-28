@@ -564,7 +564,7 @@ mod policy_regressions {
     fn exact_and_versioned_development_edges_reject_incompatible_candidate() {
         let fixture = repository();
         let root = fixture.path();
-        let path = root.join("gpui/crates/gpui-web/Cargo.toml");
+        let path = root.join("gpui/crates/gpui_platform_web/Cargo.toml");
         fs::write(
             &path,
             fs::read_to_string(&path)

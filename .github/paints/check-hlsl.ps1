@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 $compiler = Get-ChildItem "${env:ProgramFiles(x86)}/Windows Kits/10/bin/*/x64/fxc.exe" |
     Sort-Object FullName | Select-Object -Last 1
 if (-not $compiler) { throw 'Windows SDK fxc.exe is required for native HLSL validation.' }
-$source = Join-Path $PSScriptRoot '../../gpui/crates/gpui-windows/src/custom_draw.hlsl'
+$source = Join-Path $PSScriptRoot '../../gpui/crates/gpui_platform_windows/src/custom_draw.hlsl'
 $output = Join-Path ([System.IO.Path]::GetTempPath()) ([System.Guid]::NewGuid().ToString())
 New-Item -ItemType Directory -Path $output | Out-Null
 try {

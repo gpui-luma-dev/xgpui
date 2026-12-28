@@ -184,7 +184,7 @@ postage = { version = "0.5", default-features = false, features = ["blocking"] }
 web-time = { version = "1.1.0" }
 # Repository-only tests/examples: omit this dependency from the published crate
 # to avoid requiring xgpui-platform before its own xgpui dependency is published.
-gpui_platform = { package = "xgpui-platform", path = "../gpui-platform" }
+gpui_platform = { package = "xgpui-platform", path = "../gpui_platform" }
 gpui_util = { package = "gpui-util-gpui-unofficial", version = "=1.32.0" }
 lyon = { version = "1.0", features = ["extra"] }
 rand = { version = "0.9", default-features = true, features = ["std", "std_rng", "os_rng"] }
@@ -197,7 +197,7 @@ proptest = { version = "1.12.0", features = ["attr-macro"] }
 [target.'cfg(target_family = "wasm")'.dev-dependencies]
 # Repository-only image examples: kept path-only so the published crate omits it
 # (web depends on core, so a versioned edge would block cold publication).
-gpui_web = { package = "xgpui-web", path = "../gpui-web" }
+gpui_web = { package = "xgpui-web", path = "../gpui_platform_web" }
 wasm-bindgen = { version = "0.2.120" }
 web-sys = { version = "0.3" }
 

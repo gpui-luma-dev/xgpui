@@ -48,7 +48,7 @@ xgpui-media = { path = "../../extensions/crates/xgpui-media", version = "0.14.0"
 xgpui-svg = { path = "../../extensions/crates/xgpui-svg", version = "0.10.0", package = "xgpui-svg" }
 xgpui-parley = { path = "../../extensions/crates/xgpui-parley", version = "0.16.0", package = "xgpui-parley" }
 xgpui-shader = { path = "../../extensions/crates/xgpui-shader", version = "0.11.0", features = ["portable-shaders", "wgpu"] , package = "xgpui-shader" }
-gpui-wgpu = { package = "xgpui-wgpu", path = "../../gpui/crates/gpui-wgpu", version = "9.0.0" }
+gpui-wgpu = { package = "xgpui-wgpu", path = "../../gpui/crates/gpui_renderer_wgpu", version = "9.0.0" }
 image = { version = "0.25.1", default-features = false, features = ["png", "jpeg", "webp"] }
 parley = { version = "0.14", default-features = false, features = ["std", "complex-scripts"] }
 skrifa = "0.50"
@@ -66,8 +66,8 @@ sha2 = "0.10"
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 clap = { version = "4", features = ["derive"] }
 gpui = { package = "xgpui", path = "../../gpui/crates/gpui", version = "10.0.0", features = ["test-support", "profiler"] }
-gpui_platform = { package = "xgpui-platform", path = "../../gpui/crates/gpui-platform", version = "9.0.0", default-features = false, features = ["test-support", "font-kit", "wayland", "x11"] }
-gpui-wgpu = { package = "xgpui-wgpu", path = "../../gpui/crates/gpui-wgpu", version = "9.0.0", features = ["test-support"] }
+gpui_platform = { package = "xgpui-platform", path = "../../gpui/crates/gpui_platform", version = "9.0.0", default-features = false, features = ["test-support", "font-kit", "wayland", "x11"] }
+gpui-wgpu = { package = "xgpui-wgpu", path = "../../gpui/crates/gpui_renderer_wgpu", version = "9.0.0", features = ["test-support"] }
 xgpui-parley = { path = "../../extensions/crates/xgpui-parley", version = "0.16.0", features = ["system-fonts"] , package = "xgpui-parley" }
 sysinfo = { version = "=0.31.4", default-features = false, features = ["system"] }
 libc = "0.2"
@@ -78,16 +78,16 @@ xgpui-media = { path = "../../extensions/crates/xgpui-media", version = "0.14.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ash = { version = "0.38", default-features = false }
-gpui-linux = { package = "xgpui-linux", path = "../../gpui/crates/gpui-linux", version = "9.0.0" }
+gpui-linux = { package = "xgpui-linux", path = "../../gpui/crates/gpui_platform_linux", version = "9.0.0" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-gpui-windows = { package = "xgpui-windows", path = "../../gpui/crates/gpui-windows", version = "9.0.0" }
+gpui-windows = { package = "xgpui-windows", path = "../../gpui/crates/gpui_platform_windows", version = "9.0.0" }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dwm", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
 raw-window-handle = { version = "0.6" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-gpui-apple = { package = "xgpui-apple", path = "../../gpui/crates/gpui-apple", version = "11.0.0", features = ["test-support", "font-kit"] }
-gpui-macos = { package = "xgpui-macos", path = "../../gpui/crates/gpui-macos", version = "11.0.0" }
+gpui-apple = { package = "xgpui-apple", path = "../../gpui/crates/gpui_platform_apple", version = "11.0.0", features = ["test-support", "font-kit"] }
+gpui-macos = { package = "xgpui-macos", path = "../../gpui/crates/gpui_platform_macos", version = "11.0.0" }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSString"] }
 # shell-lab's native-views view creates AppKit controls (#583 package 08).
 objc2 = "0.6"
@@ -107,7 +107,7 @@ core-text = "21"
 raw-window-handle = "0.6"
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-gpui-web = { package = "xgpui-web", path = "../../gpui/crates/gpui-web", version = "9.0.0", default-features = false }
+gpui-web = { package = "xgpui-web", path = "../../gpui/crates/gpui_platform_web", version = "9.0.0", default-features = false }
 xgpui-media = { path = "../../extensions/crates/xgpui-media", version = "0.14.0", features = ["wgpu"] , package = "xgpui-media" }
 wasm-bindgen = "=0.2.130"
 web-sys = { version = "0.3", features = ["Window", "Location", "console", "MediaQueryList"] }

@@ -7,7 +7,7 @@ mod typography;
 use gpui::{prelude::*, *};
 use std::borrow::Cow;
 const FONT: &[u8] = include_bytes!(
-    "../../../../gpui/crates/gpui-web/assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf"
+    "../../../../gpui/crates/gpui_platform_web/assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf"
 );
 
 #[cfg(target_family = "wasm")]

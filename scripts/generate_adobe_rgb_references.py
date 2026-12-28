@@ -156,7 +156,7 @@ def generate():
         native = formatted("// Generated independent 120-digit xy matrix solve; exact half inputs.\n"
                            "const REC2020_P3_REFERENCES: &[([u16;4],[u16;3])] = &[" + ",".join(native_rows) + "];\n")
         return {
-            ROOT / "gpui/crates/gpui-apple/src/metal_renderer/wide_sdr/rec2020_reference.rs": native,
+            ROOT / "gpui/crates/gpui_platform_apple/src/metal_renderer/wide_sdr/rec2020_reference.rs": native,
             ROOT / "extensions/crates/xgpui-media/src/pipeline/rec2020_reference.rs": rec,
             OUTPUT: formatted("\n".join(lines) + "\n"),
             FP16_OUTPUT: formatted("\n".join(half) + "\n"),

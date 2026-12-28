@@ -239,7 +239,9 @@ fn validate_metadata(
     Ok(())
 }
 fn nightly_flags(root: &Path) -> Result<String> {
-    let doc = read_toml(root.join("gpui/crates/gpui-web/examples/hello_web/.cargo/config.toml"))?;
+    let doc = read_toml(
+        root.join("gpui/crates/gpui_platform_web/examples/hello_web/.cargo/config.toml"),
+    )?;
     Ok(rows(&doc["target"]["wasm32-unknown-unknown"]["rustflags"])
         .iter()
         .map(|v| v.as_str().unwrap_or(""))

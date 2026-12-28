@@ -68,7 +68,7 @@ recovery    reject old device/context caches
 </code></pre>
 <p><a href="paint-contract-hardening.html#implemented-discardable-recording-transactions">Recording details</a>.</p>
 <h2 id="windows-checks">Windows checks</h2>
-<pre><code class="language-powershell">cargo test --config .cargo/validation.toml --manifest-path gpui/crates/gpui-windows/Cargo.toml --features test-support --lib dx11_custom
+<pre><code class="language-powershell">cargo test --config .cargo/validation.toml --manifest-path gpui/crates/gpui_platform_windows/Cargo.toml --features test-support --lib dx11_custom
 cargo test --locked --config .cargo/validation.toml --manifest-path apps/xgpui-ext-lab/Cargo.toml --bin paint-lab --features wgpu,portable-shaders
 cargo run --locked --config .cargo/validation.toml --manifest-path apps/xgpui-ext-lab/Cargo.toml --bin paint-lab -- --headless --effect mesh --frames 3 --png native-dx11-mesh.png
 cargo run --locked --config .cargo/validation.toml --manifest-path apps/xgpui-ext-lab/Cargo.toml --bin paint-lab

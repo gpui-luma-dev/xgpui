@@ -342,7 +342,7 @@ mod policy_regressions {
         fs::write(
             &core,
             format!(
-                "{}[dev-dependencies]\nweb={{package='xgpui-web',path='../gpui-web'}}\n",
+                "{}[dev-dependencies]\nweb={{package='xgpui-web',path='../gpui_platform_web'}}\n",
                 fs::read_to_string(&core).unwrap()
             ),
         )
@@ -365,7 +365,7 @@ mod policy_regressions {
         fs::write(
             &core,
             format!(
-                "{original}[target.'cfg(target_family = \"wasm\")'.dev-dependencies]\ngpui_web={{package='xgpui-web',version='1.0.0',path='../gpui-web'}}\n"
+                "{original}[target.'cfg(target_family = \"wasm\")'.dev-dependencies]\ngpui_web={{package='xgpui-web',version='1.0.0',path='../gpui_platform_web'}}\n"
             ),
         )
         .unwrap();
@@ -379,7 +379,7 @@ mod policy_regressions {
         fs::write(
             &core,
             format!(
-                "{original}[target.'cfg(target_family = \"wasm\")'.dev-dependencies]\ngpui_web={{package='xgpui-web',path='../gpui-web'}}\n"
+                "{original}[target.'cfg(target_family = \"wasm\")'.dev-dependencies]\ngpui_web={{package='xgpui-web',path='../gpui_platform_web'}}\n"
             ),
         )
         .unwrap();
@@ -393,7 +393,7 @@ mod policy_regressions {
         fs::write(
             &color,
             format!(
-                "{}[target.'cfg(windows)'.dev-dependencies]\nweb={{package='xgpui-web',version='1.0.0',path='../../../gpui/crates/gpui-web'}}\n",
+                "{}[target.'cfg(windows)'.dev-dependencies]\nweb={{package='xgpui-web',version='1.0.0',path='../../../gpui/crates/gpui_platform_web'}}\n",
                 fs::read_to_string(&color).unwrap()
             ),
         )
@@ -404,7 +404,7 @@ mod policy_regressions {
     fn bad_internal_candidate_and_framework_extension_edges_stop_plan() {
         let fixture = repository();
         let root = fixture.path();
-        let web = root.join("gpui/crates/gpui-web/Cargo.toml");
+        let web = root.join("gpui/crates/gpui_platform_web/Cargo.toml");
         fs::write(
             &web,
             fs::read_to_string(&web)
@@ -415,7 +415,7 @@ mod policy_regressions {
         assert!(plan(root).is_err());
         let fixture = repository();
         let root = fixture.path();
-        let web = root.join("gpui/crates/gpui-web/Cargo.toml");
+        let web = root.join("gpui/crates/gpui_platform_web/Cargo.toml");
         fs::write(
             &web,
             format!(

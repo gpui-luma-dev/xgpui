@@ -102,22 +102,22 @@ just canvas-lab --mandelbrot</code></pre></details><a href="../../canvas.html">A
 just curve spine
 just curve stroke-picking
 just curve contour-frames</code></pre></details><a href="../../curve.html#try-it">Panels &amp; controls →</a></article></div></section><footer class="gallery-foot">Open demo chooses WebGPU with WebGL2 fallback. Backend links force your selection. The previews above are illustrations; each Open demo button starts the real GPUI app.</footer><details><summary>Source examples & developer harnesses</summary>  <h2>GPUI source-gallery demos</h2>
-  <p>These examples are not published on this site. Links open their source in GitHub. The <a href="https://github.com/gpui-luma-dev/xgpui/tree/main/gpui/crates/gpui-web/examples/hello_web">standalone gallery source</a> contains the local build configuration.</p>
+  <p>These examples are not published on this site. Links open their source in GitHub. The <a href="https://github.com/gpui-luma-dev/xgpui/tree/main/gpui/crates/gpui_platform_web/examples/hello_web">standalone gallery source</a> contains the local build configuration.</p>
   <ul id="source-demos">
     <li><a data-wasm-module="hello-world" href="https://github.com/gpui-luma-dev/xgpui/blob/main/gpui/crates/gpui/examples/hello_world.rs">Hello world</a> — basic layout and styling.</li>
     <li><a data-wasm-module="text" href="https://github.com/gpui-luma-dev/xgpui/blob/main/gpui/crates/gpui/examples/text.rs">Styled text</a> — typography, font sizes and line heights.</li>
     <li><a data-wasm-module="text-layout" href="https://github.com/gpui-luma-dev/xgpui/blob/main/gpui/crates/gpui/examples/text_layout.rs">Text layout</a> — alignment, decorations and font weights.</li>
     <li><a data-wasm-module="text-wrapper" href="https://github.com/gpui-luma-dev/xgpui/blob/main/gpui/crates/gpui/examples/text_wrapper.rs">Text wrapping</a> — wrapping, truncation and CJK text.</li>
     <li><a data-wasm-module="input" href="https://github.com/gpui-luma-dev/xgpui/blob/main/gpui/crates/gpui/examples/input.rs">Text input</a> — typing, cursor movement and selection.</li>
-    <li><a data-wasm-module="dynamic-fonts" href="https://github.com/gpui-luma-dev/xgpui/blob/main/gpui/crates/gpui-web/examples/hello_web/dynamic_fonts.rs">Dynamic fonts</a> — fetch a fallback font on missing-glyph notifications.</li>
-    <li><a data-wasm-module="hello-web" href="https://github.com/gpui-luma-dev/xgpui/blob/main/gpui/crates/gpui-web/examples/hello_web/main.rs">Prime sieve</a> — background workers and progress updates.</li>
+    <li><a data-wasm-module="dynamic-fonts" href="https://github.com/gpui-luma-dev/xgpui/blob/main/gpui/crates/gpui_platform_web/examples/hello_web/dynamic_fonts.rs">Dynamic fonts</a> — fetch a fallback font on missing-glyph notifications.</li>
+    <li><a data-wasm-module="hello-web" href="https://github.com/gpui-luma-dev/xgpui/blob/main/gpui/crates/gpui_platform_web/examples/hello_web/main.rs">Prime sieve</a> — background workers and progress updates.</li>
   </ul>
   <h2>Developer Wasm test harnesses</h2>
   <p>Source modules invoked by browser tests; these are not interactive hosted demos.</p>
   <ul id="wasm-harnesses">
-    <li><a data-wasm-module="font-fallback-test" href="https://github.com/gpui-luma-dev/xgpui/blob/main/gpui/crates/gpui-web/examples/hello_web/font_fallback_test.rs">Font fallback tests</a> — missing-glyph notifications and font preservation.</li>
-    <li><a data-wasm-module="queue-test" href="https://github.com/gpui-luma-dev/xgpui/blob/main/gpui/crates/gpui-web/examples/hello_web/queue_test.rs">Worker queue stress tests</a> — shared priority queues and real worker contention.</li>
-    <li><a data-wasm-module="http-client-test" href="https://github.com/gpui-luma-dev/xgpui/blob/main/gpui/crates/gpui-web/examples/hello_web/http_client_test.rs">Fetch worker tests</a> — streamed response-body contention across workers.</li>
+    <li><a data-wasm-module="font-fallback-test" href="https://github.com/gpui-luma-dev/xgpui/blob/main/gpui/crates/gpui_platform_web/examples/hello_web/font_fallback_test.rs">Font fallback tests</a> — missing-glyph notifications and font preservation.</li>
+    <li><a data-wasm-module="queue-test" href="https://github.com/gpui-luma-dev/xgpui/blob/main/gpui/crates/gpui_platform_web/examples/hello_web/queue_test.rs">Worker queue stress tests</a> — shared priority queues and real worker contention.</li>
+    <li><a data-wasm-module="http-client-test" href="https://github.com/gpui-luma-dev/xgpui/blob/main/gpui/crates/gpui_platform_web/examples/hello_web/http_client_test.rs">Fetch worker tests</a> — streamed response-body contention across workers.</li>
   </ul>
   <p>The Color / Gamut demo uses standalone xgpui-color math. Native wide-gamut presentation still requires Metal or D3D11.</p></details>
 </main>
