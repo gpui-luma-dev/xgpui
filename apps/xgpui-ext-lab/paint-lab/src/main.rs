@@ -12,6 +12,7 @@ mod corners;
 mod corner_checks;
 mod corner_grid;
 mod editor;
+mod freeform;
 #[cfg(feature = "portable-shaders")]
 mod hermite_editor;
 #[cfg(feature = "portable-shaders")]
@@ -73,6 +74,9 @@ fn gradient_stops() -> Vec<GradientStop> {
 struct Options {
     #[arg(long)]
     headless: bool,
+    /// Compare circular and transformed freeform points.
+    #[arg(long, conflicts_with_all = ["headless", "corners", "effect"])]
+    freeform: bool,
     /// Open the continuous corner comparison.
     #[arg(long)]
     corners: bool,
@@ -930,6 +934,18 @@ fn main() -> Result<()> {
         );
     }
     gpui_platform::application().run(move |cx: &mut App| {
+        if options.freeform {
+            let bounds = Bounds::centered(None, size(px(1000.), px(800.)), cx);
+            cx.open_lab_window(WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..Default::default()
+            }, |window, cx| {
+                window.set_lab_title("XGPUI Paint Lab · Freeform");
+                cx.new(|_| freeform::FreeformLab::new())
+            }).expect("open freeform lab");
+            cx.activate(true);
+            return;
+        }
         if options.corners {
             let bounds = Bounds::centered(None, size(px(940.), px(820.)), cx);
             cx.open_lab_window(WindowOptions {

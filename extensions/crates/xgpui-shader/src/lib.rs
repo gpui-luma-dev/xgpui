@@ -49,7 +49,7 @@ pub mod brush;
 #[cfg(feature = "portable-shaders")]
 pub use brush::{
     BlendMode, Brush, BrushMeshPoint, BrushPoint, BrushStop, DirectPath, MAX_DIRECT_PATH_EDGES,
-    MAX_DIRECT_PATH_EXTENT, MAX_DIRECT_PATH_TRIANGLES, Noise, NoiseKind,
+    MAX_DIRECT_PATH_EXTENT, MAX_DIRECT_PATH_TRIANGLES, Noise, NoiseKind, TransformedBrushPoint,
 };
 
 #[cfg(feature = "portable-shaders")]
