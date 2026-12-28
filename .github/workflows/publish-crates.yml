@@ -8,7 +8,8 @@ on:
         required: true
         type: string
       confirmation:
-        description: Enter publish followed by a space and the full release commit SHA
+        description: Use check for packaging only, or publish followed by a space and the full release commit SHA
+        default: check
         required: true
         type: string
 
@@ -22,7 +23,7 @@ concurrency:
 jobs:
   publish:
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     defaults:
       run:
@@ -45,8 +46,14 @@ jobs:
           fi
           commit=$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")
           git merge-base --is-ancestor "$commit" "$GITHUB_SHA"
-          if [[ "$RELEASE_TAG" != *"-${commit:0:12}" || "$RELEASE_CONFIRMATION" != "publish $commit" ]]; then
-            echo "The tag suffix and publication confirmation must match the release commit." >&2
+          if [[ "$RELEASE_TAG" != *"-${commit:0:12}" ]]; then
+            echo "The tag suffix must match the release commit." >&2
+            exit 1
+          fi
+          if [[ "$RELEASE_CONFIRMATION" == "publish $commit" ]]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$RELEASE_CONFIRMATION" != "check" ]]; then
+            echo "Expected check or publish followed by the full release commit SHA." >&2
             exit 1
           fi
           git switch --detach "$commit"
@@ -54,6 +61,16 @@ jobs:
           printf 'report_dir=%s/xgpui-release-artifacts/%s\n' "$(dirname "$GITHUB_WORKSPACE")" "$commit" >> "$GITHUB_OUTPUT"
 
       - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang cmake pkg-config libfontconfig1-dev libfreetype6-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev libxrandr-dev libxi-dev libxcursor-dev \
+            libxinerama-dev libasound2-dev libudev-dev libvulkan-dev libpipewire-0.3-dev \
+            libgbm-dev libegl-dev libdbus-1-dev
 
       - name: Test release tooling
         run: cargo test --locked --manifest-path tools/release-sync/Cargo.toml
@@ -69,6 +86,7 @@ jobs:
         run: cargo run --locked --manifest-path tools/release-sync/Cargo.toml -- release-flow check --tag "$RELEASE_TAG"
 
       - name: Publish and verify crates
+        if: steps.source.outputs.publish == 'true'
         env:
           RELEASE_TAG: ${{ inputs.tag }}
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
@@ -82,5 +100,6 @@ jobs:
           path: |
             ${{ steps.source.outputs.report_dir }}/*.json
             ${{ steps.source.outputs.report_dir }}/*/report.json
+            ${{ steps.source.outputs.report_dir }}/*/xgpui*-*.log
           if-no-files-found: warn
           retention-days: 30
