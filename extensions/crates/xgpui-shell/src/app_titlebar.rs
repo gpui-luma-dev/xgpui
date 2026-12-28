@@ -2,7 +2,11 @@ use super::ShellOptions;
 use gpui::{prelude::*, *};
 
 pub(super) fn configure_for_platform(options: &mut WindowOptions, os: OperatingSystem) {
-    if matches!(os, OperatingSystem::Mac | OperatingSystem::Windows) {
+    if os == OperatingSystem::Linux {
+        options
+            .window_decorations
+            .get_or_insert(WindowDecorations::Client);
+    } else if matches!(os, OperatingSystem::Mac | OperatingSystem::Windows) {
         let titlebar = options
             .titlebar
             .get_or_insert_with(TitlebarOptions::default);
@@ -176,14 +180,26 @@ mod tests {
         assert!(options.app_owns_titlebar_drag);
     }
     #[::core::prelude::v1::test]
-    fn linux_preserves_decoration_negotiation_and_windows_requests_custom_chrome() {
-        let mut linux = WindowOptions {
-            window_decorations: Some(WindowDecorations::Server),
-            ..Default::default()
-        };
-        configure_for_platform(&mut linux, OperatingSystem::Linux);
-        assert_eq!(linux.window_decorations, Some(WindowDecorations::Server));
-        assert!(!linux.titlebar.unwrap().appears_transparent);
+    fn linux_app_titlebar_defaults_to_client_and_preserves_explicit_requests() {
+        use WindowDecorations::{Client, Server};
+
+        for (request, expected) in [
+            (None, Client),
+            (Some(Client), Client),
+            (Some(Server), Server),
+        ] {
+            let mut options = WindowOptions {
+                window_decorations: request,
+                ..Default::default()
+            };
+            configure_for_platform(&mut options, OperatingSystem::Linux);
+            assert_eq!(options.window_decorations, Some(expected));
+            assert!(!options.titlebar.unwrap().appears_transparent);
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn windows_requests_custom_chrome() {
         let mut windows = WindowOptions::default();
         configure_for_platform(&mut windows, OperatingSystem::Windows);
         assert!(windows.titlebar.unwrap().appears_transparent);

@@ -90,6 +90,7 @@ pub trait ShellApp {
     ) -> anyhow::Result<WindowHandle<ShellWindow>>;
     /// Supply an app-owned title-bar view and a separate content view. Native macOS
     /// traffic lights remain native; client-frame window controls remain shell-owned.
+    /// On Linux, an unset decoration preference requests client decorations.
     /// Compose arbitrary app controls and use ShellDragRegion only for drag surfaces.
     fn open_shell_window_with_titlebar<H: Render + 'static, V: Render + 'static>(
         &mut self,
