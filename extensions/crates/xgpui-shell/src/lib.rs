@@ -13,6 +13,8 @@
 //!   caption row's actual height, centerline and reserved button insets.
 use gpui::{prelude::*, *};
 mod app_titlebar;
+mod appearance;
+pub use appearance::{ShellWindowAppearance, SystemAppearance};
 mod controls;
 mod typography;
 pub use app_titlebar::ShellDragRegion;
@@ -215,7 +217,8 @@ impl ShellWindow {
             return None;
         }
         let preferences = self.shell.resolved_preferences_for_app(cx);
-        let look = preferences.resolved_look(window.appearance(), window.is_window_active());
+        let look =
+            preferences.resolved_look(window.shell_appearance(cx), window.is_window_active());
         let target = caption_target(
             &look,
             preferences.text_scale,
@@ -353,7 +356,7 @@ impl ClientFrameState {
         Self {
             preferences: options.resolved_preferences_for_app(cx),
             windows_titlebar_height: options.windows_titlebar_height,
-            appearance: window.appearance(),
+            appearance: window.shell_appearance(cx),
             active: window.is_window_active(),
             maximized: window.is_maximized(),
             tiling,
@@ -1396,8 +1399,8 @@ mod frame {
     }
     pub(super) struct ControlTooltip(pub(super) &'static str);
     impl Render for ControlTooltip {
-        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let palette = Palette::new(window.appearance(), true, false);
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let palette = Palette::new(window.shell_appearance(cx), true, false);
             div()
                 .px_2()
                 .py_1()

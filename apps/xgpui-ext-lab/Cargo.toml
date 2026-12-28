@@ -302,3 +302,9 @@ name = "pinch_after_keyboard"
 path = "tests/pinch_after_keyboard.rs"
 harness = false
 required-features = ["native-window-tests"]
+
+[[test]]
+name = "shell_appearance"
+path = "tests/shell_appearance.rs"
+harness = false
+required-features = ["native-window-tests"]
