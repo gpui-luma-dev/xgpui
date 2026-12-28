@@ -1,41 +1,47 @@
 # xgpui
 
-An extensible GPUI framework with custom shaders, wide-gamut rendering and tools
-for building applications such as photo editors, backed by documentation and tests.
+XGPUI is a Rust UI framework built on [Zed’s GPUI](https://github.com/zed-industries/gpui).
+It extends GPUI with wide-gamut rendering, custom shaders, GPU interop and
+desktop window controls. Use it to build a photo editor, draw a zoomable canvas
+or display frames from your own GPU engine.
 
-XGPUI started from [gpui-unofficial](https://github.com/gpui-archipelago/gpui-unofficial),
-which captures GPUI and its supporting crates from
-[Zed](https://github.com/zed-industries/zed). 
+**[Read the documentation](https://xgpui.dev/)** ·
+**[Try the browser demos](https://xgpui.dev/examples/extensions/)**
 
-**[Read the documentation →](https://xgpui.dev/)**
+## Releases and upgrades
 
-## Latest release
+[XGPUI 10.0.0](https://github.com/gpui-luma-dev/xgpui/releases/tag/release-2026-12-27-972f44d37c15)
+adds wide-gamut SDR on Wayland and updates accessibility support to AccessKit 0.25.
+Platform and extension crates have their own version numbers. Check
+[GitHub releases](https://github.com/gpui-luma-dev/xgpui/releases) for individual
+crate updates and [What’s new](https://xgpui.dev/whats-new.html) for feature details.
 
-**XGPUI 8.0.0**, released December 14, 2026, tracks upstream
-**gpui-unofficial 1.32.0** (Zed `v1.32.0`), its last release; later imports come
-from zed-industries/gpui. The captured upstream release and commit are recorded in
-[`upstream.json`](upstream.json); XGPUI crates keep their own version numbers,
-independent of the upstream version.
+Upgrading from 9.x? Follow the [AccessKit migration guide](https://xgpui.dev/gpui-public-api.html#core-10-accesskit).
+From 8.x, first update [SVG error handling](https://xgpui.dev/gpui-public-api.html#core-9-svg-error).
+For earlier versions, work through the [migration guides](https://xgpui.dev/migration-guides.html)
+in release order.
 
-- Highlights: native AppKit views in GPUI's scene on macOS, `CADisplayLink`
-  frames, the atlas leak fix with image eviction, grapheme-safe truncation,
-  four-space tabs, Linux text scale, and Windows, X11 and web fixes.
-- Upgrading from 7.x: the [GPUI 1.32 migration guide](https://xgpui.dev/gpui-1.32-migration.html)
-  lists the 13 compile breaks and their fixes. Update the GPUI family together.
-- [Release notes](https://github.com/gpui-luma-dev/xgpui/releases/latest) ·
-  [What's new](https://xgpui.dev/whats-new.html) ·
-  [All migration guides](https://xgpui.dev/migration-guides.html)
+## Extensions
+
+Choose the [extension crates](https://xgpui.dev/extensions.html) you need.
+
+| Task | Crates |
+| --- | --- |
+| Pan and zoom a canvas, edit paths and plot curves | `xgpui-canvas`, `xgpui-curve` |
+| Convert colors, map gamuts and render in Display P3 | `xgpui-color`, `xgpui-gamut` |
+| Paint mesh gradients, run shaders and display external GPU frames | `xgpui-shader`, `xgpui-gpu-interop` |
+| Preview images and video, and render full-color SVGs | `xgpui-media`, `xgpui-svg` |
+| Lay out rich text and bidirectional paragraphs | `xgpui-parley` |
+| Build custom title bars and respond to desktop preferences | `xgpui-shell` |
 
 ## Lookless UI controls: xgpui-luma
 
-[xgpui-luma.dev](https://xgpui-luma.dev) is the lookless UI
-controls suite built on XGPUI: controls, layouts, focus, interaction and motion in
-one SDK, with Shadcn and Radix looks as separate adapters, plus color controls and
-charts. Documentation: [xgpui-luma.dev](https://xgpui-luma.dev).
+[xgpui-luma](https://xgpui-luma.dev) provides controls, layouts, focus management,
+motion, color pickers and charts for XGPUI. Separate adapters provide Shadcn
+and Radix styles.
 
-Its **XGPUI Lab** app brings most of XGPUI's extension labs together in one
-application: canvas, color, gamut, GPU interop, media, Parley text, shaders, the
-desktop shell and SVG.
+Its **XGPUI Lab** app brings several extension labs together. The screenshots
+below show continuous corners, GPU interop, a mesh gradient and an ocean shader.
 
 <p>
   <img src="pages/images/corners.webp" width="49%" alt="Continuous Corners comparing circular and continuous rounding">
@@ -47,9 +53,10 @@ desktop shell and SVG.
 
 ## How it works
 
-- Modified framework/backend crates are captured under `gpui/`; supporting
-  crates use the matching published `gpui-unofficial` packages. `upstream.json`
-  records the release, source commit, local packages and registry dependencies.
+- The framework and platform backends in `gpui/` are based on
+  [gpui-unofficial 1.32.0](https://github.com/gpui-archipelago/gpui-unofficial)
+  (Zed `v1.32.0`). Supporting crates come from the matching registry packages.
+  [`upstream.json`](upstream.json) records the source commit and package versions.
 - The local `tools/release-sync` tool imports a selected release onto a review
   branch, keeping it separate from local development.
 - Release updates are reviewed and integrated into `main`. Documentation,
@@ -57,12 +64,12 @@ desktop shell and SVG.
 
 ## Build
 
-From the repository root:
+Run these commands from the repository root.
 
 ```sh
 just         # List sample apps and development commands.
 just build   # Build optimized native libraries.
-just shader # Launch the shader examples.
+just shader  # Launch the shader examples.
 ```
 
 On Linux, install the system packages and Rust first with
@@ -81,12 +88,15 @@ launch an application.
 
 ## Documentation website
 
-The website at <https://xgpui.dev/> is the static `pages/` directory: guides,
-crate pages and the browser demos. Preview and check it without building:
+You can check and serve the guides and crate pages in [`pages/`](pages/)
+without a build. To run the interactive demos locally, install the
+[WebAssembly prerequisites](apps/xgpui-ext-lab/extensions-web/README.md)
+and build the demo bundles before starting the server.
 
 ```sh
-just pages-serve
 just pages-check
+just pages-demos  # Skip this step for a docs-only preview.
+just pages-serve  # Open http://localhost:8000/
 ```
 
 See [website deployment](docs/RELEASING.md#website-deployment) for publishing.
