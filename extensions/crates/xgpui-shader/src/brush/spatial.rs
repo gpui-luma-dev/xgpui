@@ -316,8 +316,13 @@ fn specialized_freeform(
         let (helper, setup, distance) = if codes.is_some() {
             (
                 SHAPED_DISTANCE,
-                "let codes = mat4x4<f32>(p.first,p.second,p.third,p.stops);",
-                "shaped_distance(delta, codes[i/4u][i%4u])",
+                // Avoid dynamically indexing both dimensions of a matrix on DirectX.
+                "var codes = array<f32,16>(
+                    p.first.x, p.first.y, p.first.z, p.first.w,
+                    p.second.x, p.second.y, p.second.z, p.second.w,
+                    p.third.x, p.third.y, p.third.z, p.third.w,
+                    p.stops.x, p.stops.y, p.stops.z, p.stops.w);",
+                "shaped_distance(delta, codes[i])",
             )
         } else {
             ("", "", "dot(delta,delta)")

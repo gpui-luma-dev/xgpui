@@ -62,6 +62,9 @@ impl DeviceErrorState {
         // in the console before subsequent invalid-command errors replace it.
         #[cfg(target_family = "wasm")]
         log::error!("wgpu validation: {error}");
+        // A later invalid submission can mask the original shader compiler error.
+        #[cfg(all(feature = "test-support", not(target_family = "wasm")))]
+        eprintln!("wgpu validation: {error}");
         let mut last_error = self.last_error.lock();
         last_error.0 = last_error.0.wrapping_add(1);
         last_error.1 = Some(error);

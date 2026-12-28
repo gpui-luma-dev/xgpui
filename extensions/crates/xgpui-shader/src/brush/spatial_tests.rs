@@ -670,24 +670,32 @@ fn freeform_rejects_bad_edits_and_recovers() {
 fn interactive_freeform_returns_to_neutral_pixels_after_extreme_stretch() {
     use gpui::DevicePixels;
     for renderer in &mut renderers() {
-        let mut render = |brush: &Brush| {
+        let mut render = |brush: &Brush, count: usize, phase: &str| {
             let mut scene = Scene::default();
             scene.insert_primitive(Primitive::Shader(draw(brush, &quad(), false, 1.)));
             scene.finish();
             renderer
                 .render_scene_to_image(&scene, size(DevicePixels(120), DevicePixels(80)))
-                .unwrap()
+                .unwrap_or_else(|error| panic!("{phase} field with {count} points: {error:#}"))
         };
         for count in [2, 3, 4, 16] {
             let points = expanded_points(count);
             let mut inputs = shaped(&points);
-            let reference = render(&Brush::freeform(points).unwrap());
-            let active = render(&Brush::freeform_interactive(&inputs).unwrap());
+            let reference = render(&Brush::freeform(points).unwrap(), count, "ordinary");
+            let active = render(
+                &Brush::freeform_interactive(&inputs).unwrap(),
+                count,
+                "active",
+            );
             assert_ne!(reference.as_raw(), active.as_raw());
             for input in &mut inputs {
                 input.stretch = 1.;
             }
-            let neutral = render(&Brush::freeform_interactive(&inputs).unwrap());
+            let neutral = render(
+                &Brush::freeform_interactive(&inputs).unwrap(),
+                count,
+                "neutral",
+            );
             let max_error = neutral
                 .as_raw()
                 .iter()
