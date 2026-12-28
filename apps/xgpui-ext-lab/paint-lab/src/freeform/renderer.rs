@@ -320,7 +320,7 @@ mod tests {
                     .unwrap();
                 rx.recv_timeout(timeout).unwrap().unwrap();
                 let pixels = buffer.slice(..).get_mapped_range().unwrap();
-                for (i, bgra) in pixels.chunks_exact(4).enumerate() {
+                for (i, bgra) in pixels.as_chunks::<4>().0.iter().enumerate() {
                     let mut sum = [0.; 3];
                     let mut total = 0.;
                     for p in &lab.points {
