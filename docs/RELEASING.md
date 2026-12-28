@@ -175,12 +175,20 @@ On the merged commit, **before any upload**:
 
 ## 5. Publish crates — agent
 
-In GitHub Actions, run **Publish crates** on `main`. Enter the exact reviewed
-release tag and `publish FULL_COMMIT_SHA` using the full SHA verified in step 4.
-The workflow checks that the tag resolves to that commit in `main`'s history,
-tests the release tooling, then runs preflight, packaging checks and publication
-from the tagged source. The repository must have access to the organization's
-`CARGO_REGISTRY_TOKEN` Actions secret. Only the publish step receives it.
+Run **Publish crates** on `main` with the reviewed tag. The Ubuntu 24.04
+runner verifies tag ancestry and the commit suffix, then runs the tagged
+release tooling tests, preflight and registry packaging checks.
+
+The confirmation defaults to `check`. This validates packaging without credentials
+or uploads. Use it to diagnose a packaging failure or test workflow changes.
+For publication, enter `publish FULL_COMMIT_SHA` with the SHA verified in step 4.
+That run repeats the checks and passes the organization's `CARGO_REGISTRY_TOKEN`
+Actions secret only to the upload step.
+
+Linux builds the Linux paths in the archived packages. Review platform-specific
+changes using the corresponding PR checks or local builds before tagging.
+Linux packaging does not exercise Apple or Windows code paths. Record any gaps
+in platform coverage on the release issue.
 
 Once the tag and draft release are verified, the agent dispatches the workflow
 from `main` with the reviewed inputs, waits for completion and records the run
@@ -197,10 +205,12 @@ uploads JSON reports as the `crates-io-release-<run>-<attempt>` artifact. Public
 on crates.io with identical contents, verifies each upload before its dependents
 proceed, and stops on an unknown upload outcome.
 
-The job runs on a macOS runner, which can take a while to start: on #551 it
-waited about 10 minutes. A job that is queued with no steps run hasn't failed and
-hasn't uploaded anything. Apply the queue-timeout rule from step 3 only if it
-times out.
+On failure, inspect the artifact's stage reports and the numbered Cargo logs
+alongside each report. The tagged release tool redacts the registry token and
+caps each log at 64 KiB. Match the failing command to its log using the report.
+For an uncertain upload, check crates.io before retrying. To apply a workflow
+fix to an existing tag, dispatch a **new** run from updated `main` with the same
+tag and confirmation. Rerunning an old job uses the original workflow.
 
 ### Publishing from a local checkout — owner fallback
 
@@ -210,10 +220,8 @@ stages the workflow runs, with the same reports and the same skip-and-verify
 behavior, so a later workflow run or local retry on the same tag picks up where
 this one stopped.
 
-- **Host:** use macOS. The packaging check builds every crate on the host, and
-  only macOS compiles the Apple backends and the macOS paths in the extensions.
-  Windows and Linux skip that code, so packaging problems like the one #529
-  repaired would pass unnoticed.
+- **Host:** use Linux with the [native build dependencies](LINUX-SETUP.md).
+  Apply the same platform review as for hosted publication.
 - **Source:** any clean, up-to-date checkout that has the release tag. Each stage
   builds from a `git archive` of the tag, not from the working tree.
 - **Token:** `release-publish` reads `CARGO_REGISTRY_TOKEN` from its environment.
