@@ -65,6 +65,8 @@ In the shell lab, select **Window operations → Block next close**. The next cl
 
 Use `ShellApp::open_shell_window_with_titlebar` with a builder returning `(Entity<Titlebar>, Entity<Content>)`. Place title text or empty space inside `ShellDragRegion`; keep interactive buttons and inputs outside that drag region.
 
+On Linux, `open_shell_window_with_titlebar` requests client decorations by default to avoid a second title bar above the app header. Explicit `WindowDecorations::Server` and `WindowDecorations::Client` requests are preserved. `open_shell_window` leaves the decoration request unchanged.
+
 macOS retains native traffic lights. Windows uses app-composed content and shell controls. Linux/FreeBSD draw the client frame only when the platform reports client decorations; server decorations remain compositor-owned. Fullscreen suppresses the client frame. A decoration request is not proof that the compositor accepted it.
 
 ### Windows caption height
