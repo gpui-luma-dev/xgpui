@@ -70,19 +70,113 @@ fn changed_paths(root: &Path, revision: &str) -> Result<BTreeSet<String>> {
     }
     Ok(paths)
 }
+// Compare by crate-relative path, even for uncommitted moves. Git's rename
+// detection can pair identical files (such as licenses) across unrelated crates.
+fn moved_files(root: &Path, commit: &str, old_dir: &str, prefix: &str) -> Result<BTreeSet<String>> {
+    let tree = git(root, &["ls-tree", "-rz", &format!("{commit}:{old_dir}")])?;
+    let mut old = BTreeMap::new();
+    for entry in tree.split_terminator('\0') {
+        let (meta, path) = entry.split_once('\t').context("Invalid Git tree entry")?;
+        let (_, id) = meta.rsplit_once(' ').context("Missing Git object ID")?;
+        old.insert(format!("{prefix}{path}"), id);
+    }
+
+    let listing = git(
+        root,
+        &[
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+            prefix,
+        ],
+    )?;
+    let mut changed = BTreeSet::new();
+    let mut common = Vec::new();
+    for path in listing.split_terminator('\0') {
+        let file = root.join(path);
+        if file.is_symlink() || !old.contains_key(path) {
+            changed.insert(path.to_owned());
+        } else if file.is_file() {
+            common.push(path);
+        }
+    }
+    // Hash through Git so binary files and checkout line endings compare correctly.
+    for batch in common.chunks(64) {
+        let mut args = vec!["hash-object", "--"];
+        args.extend_from_slice(batch);
+        let hashes = git(root, &args)?;
+        ensure!(
+            hashes.lines().count() == batch.len(),
+            "Missing Git object IDs"
+        );
+        for (&path, id) in batch.iter().zip(hashes.lines()) {
+            if old.remove(path) != Some(id) {
+                changed.insert(path.to_owned());
+            }
+        }
+    }
+    changed.extend(old.into_keys()); // deleted files
+    Ok(changed)
+}
+
+// Cargo strips local dependency paths when packaging. Keep all other fields,
+// including target conditions, features and version requirements.
+fn comparable_manifest(mut doc: Json) -> Json {
+    fn normalize(table: &mut Json) {
+        for kind in ["dependencies", "build-dependencies", "dev-dependencies"] {
+            if let Some(deps) = table.get_mut(kind).and_then(Json::as_object_mut) {
+                for dep in deps.values_mut() {
+                    if let Some(path) = dep.get_mut("path") {
+                        *path = Json::Null;
+                    }
+                }
+            }
+        }
+    }
+    normalize(&mut doc);
+    if let Some(targets) = doc.get_mut("target").and_then(Json::as_object_mut) {
+        for table in targets.values_mut() {
+            normalize(table);
+        }
+    }
+    doc
+}
+
 fn crate_changes(
     root: &Path,
     manifest: &str,
     doc: &Json,
     changed: &BTreeSet<String>,
+    baseline: &Json,
 ) -> Result<Vec<String>> {
     let dir = Path::new(manifest).parent().unwrap();
     let prefix = format!("{}/", dir.display());
-    let mut selected: BTreeSet<String> = changed
-        .iter()
-        .filter(|p| p.starts_with(&prefix) && !p.ends_with("/Cargo.lock"))
-        .cloned()
-        .collect();
+    let old_manifest = baseline["manifest"].as_str();
+    let commit = str_at(baseline, "commit");
+    let mut selected = if let Some(old) = old_manifest.filter(|old| *old != manifest) {
+        let old_dir = old
+            .strip_suffix("/Cargo.toml")
+            .context("Invalid baseline manifest")?;
+        moved_files(root, commit, old_dir, &prefix)?
+    } else {
+        changed
+            .iter()
+            .filter(|p| p.starts_with(&prefix))
+            .cloned()
+            .collect()
+    };
+    selected.retain(|p| !p.ends_with("/Cargo.lock"));
+    if selected.contains(manifest)
+        && let Some(old) = old_manifest
+    {
+        let before = parse_toml(&git(root, &["show", &format!("{commit}:{old}")])?)?;
+        if comparable_manifest(before) == comparable_manifest(doc.clone()) {
+            selected.remove(manifest);
+        }
+    }
     for key in ["readme", "license-file", "build"] {
         if let Some(value) = doc["package"][key].as_str() {
             let path = absolute(&root.join(dir).join(value))?;
@@ -94,7 +188,7 @@ fn crate_changes(
                 .strip_prefix(root)?
                 .to_string_lossy()
                 .replace('\\', "/");
-            if changed.contains(&relative) {
+            if !relative.starts_with(&prefix) && changed.contains(&relative) {
                 selected.insert(relative);
             }
         }
@@ -191,7 +285,7 @@ pub(super) fn plan_with_history(root: &Path, epoch: &str, releases: &[Json]) -> 
         if !diffs.contains_key(&commit) {
             diffs.insert(commit.clone(), changed_paths(root, &commit)?);
         }
-        let files = crate_changes(root, manifest, &doc, &diffs[&commit])?;
+        let files = crate_changes(root, manifest, &doc, &diffs[&commit], &baseline)?;
         let mut reasons = Vec::new();
         if !files.is_empty() {
             reasons.push("crate files changed");
@@ -487,6 +581,29 @@ pub(super) fn cli(root: &Path, o: &Options) -> Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn ignores_only_dependency_paths_in_target_tables() {
+        let manifest = r#"
+            [lib]
+            path = "src/lib.rs"
+            [target.'cfg(windows)'.build-dependencies]
+            helper = { package = "example", path = "../old", version = "1.0.0" }
+            [target.'cfg(windows)'.dev-dependencies]
+            test = { path = "../old" }
+        "#;
+        let compare = |s: &str| comparable_manifest(parse_toml(s).unwrap());
+        let moved = manifest.replace("../old", "../new");
+        assert_eq!(compare(manifest), compare(&moved));
+        for (old, new) in [
+            ("src/lib.rs", "src/other.rs"),
+            ("windows", "unix"),
+            ("1.0.0", "2.0.0"),
+            ("example", "other"),
+        ] {
+            assert_ne!(compare(manifest), compare(&moved.replace(old, new)));
+        }
+    }
+
+    #[test]
     fn verified_rows_only() {
         let v = verified_versions(
             "| `a` | 1.0.0 | published-verified |\n| b | 2.0.0 | uploaded |\n| c | 3.0.0 | already-published |",
@@ -549,6 +666,42 @@ mod policy_regressions {
             "release-completed"
         );
     }
+    #[test]
+    fn crate_move_preserves_relative_files_and_detects_worktree_edits() {
+        let fixture = repository();
+        let root = fixture.path();
+        let moved = root.join("gpui/crates/core");
+        fs::rename(root.join("gpui/crates/gpui"), &moved).unwrap();
+        let mut map = read_json(root.join("upstream.json")).unwrap();
+        map["packages"]["gpui"] = json!("gpui/crates/core");
+        write_json(root.join("upstream.json"), &map).unwrap();
+        let web = root.join("gpui/crates/gpui_platform_web/Cargo.toml");
+        let updated = fs::read_to_string(&web)
+            .unwrap()
+            .replace("../gpui", "../core");
+        fs::write(&web, &updated).unwrap();
+        let plan = || plan_with_history(root, "release-epoch", &[]).unwrap();
+        let p = plan();
+        assert_eq!(row(&p, "xgpui")["changed"], false);
+        assert_eq!(row(&p, "xgpui-web")["changed"], false);
+
+        fs::write(moved.join("src/lib.rs"), "changed").unwrap();
+        commit(root);
+        assert_eq!(
+            row(&plan(), "xgpui")["changed_files"],
+            json!(["gpui/crates/core/src/lib.rs"])
+        );
+        fs::remove_file(moved.join("src/lib.rs")).unwrap();
+        fs::write(moved.join("new.bin"), [0xff]).unwrap();
+        fs::write(&web, updated.replace("path=", "optional=true,path=")).unwrap();
+        let p = plan();
+        assert_eq!(
+            row(&p, "xgpui")["changed_files"],
+            json!(["gpui/crates/core/new.bin", "gpui/crates/core/src/lib.rs"])
+        );
+        assert_eq!(row(&p, "xgpui-web")["changed"], true);
+    }
+
     #[test]
     fn compatible_release_does_not_propagate_to_dependents() {
         let fixture = repository();
