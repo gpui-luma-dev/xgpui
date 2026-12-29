@@ -23,7 +23,7 @@ pub use direct_path::{
 };
 mod smooth;
 mod spatial;
-pub use spatial::{BrushPoint, MAX_FREEFORM_POINTS};
+pub use spatial::{BrushPoint, MAX_FREEFORM_POINTS, TransformedBrushPoint};
 pub(crate) mod text;
 pub use noise::{BlendMode, Noise, NoiseKind};
 
@@ -92,8 +92,10 @@ impl BrushStop {
 /// Gradients accept 2..=3 sorted stops; duplicate offsets form hard edges, with
 /// the last stop winning at the exact offset. Endpoint colors clamp outside stops.
 /// Freeform fields support up to 16 points; mesh fields support regular color
-/// corners or a certified Hermite grid with up to four patches. Up to three freeform points share the common program;
-/// larger immutable point sets specialize a program without reducing precision.
+/// corners or a certified Hermite grid with up to four patches. Up to three
+/// freeform points share a program per mode (ordinary or transformed).
+/// Larger fields specialize by position and color. Rotation and stretch
+/// remain per-instance data at every size.
 #[derive(Clone)]
 pub struct Brush {
     program: Arc<BrushProgram>,
@@ -123,7 +125,7 @@ struct BrushInstance {
     radii: [f32; 4],
     // Clockwise: top, right, bottom, left.
     widths: [f32; 4],
-    // Stop count or spatial tag (-1..=-3 inline freeform, -4 mesh, -5 specialized freeform), border flag, noise frequency, noise strength.
+    // Stop count or spatial tag (-1..=-3 inline freeform, -4 mesh, -5 specialized freeform, <= -6 packed third transform), border flag, noise frequency, noise strength.
     options: [f32; 4],
 }
 impl ShaderInstance for BrushInstance {
@@ -171,6 +173,12 @@ impl ShaderInstance for BrushInstance {
     ];
 }
 impl Brush {
+    /// Whether two brushes use the same fill program, independent of instance
+    /// data. This diagnostic does not track backend pipeline creation.
+    pub fn shares_fill_program(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.program, &other.program)
+    }
+
     fn new(stops: &[BrushStop], kind: f32, gradient: [f32; 4]) -> Result<Self> {
         ensure!(
             (1..=MAX_BRUSH_STOPS).contains(&stops.len()),

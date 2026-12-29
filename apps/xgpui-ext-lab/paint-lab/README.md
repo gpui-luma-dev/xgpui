@@ -15,6 +15,84 @@ resizing its paint field. The default window is 1500x940 logical pixels and the
 three sources are 320x240. Shadows, glyph paints and explicit shared coordinate
 rectangles are not part of this milestone.
 
+## Freeform rotation and stretch
+
+Run `just paint freeform` or select **Paints / gradients → Freeform rotation
+and stretch** in `just labs`. Both panels use the same centers and colors.
+The left panel uses `Brush::freeform_interactive` with point 1 stretched 4×
+at 30°. Choose a reference for the right panel without restarting playback.
+
+- **wgpu · Exponential** uses the normalized RGB falloff from Luma’s benchmark
+  with unit radius and softness, zero background weight and opaque SDR colors.
+- **wgpu · Inverse square** matches the brush weighting for visual checks.
+  The dedicated pass uses full-precision axes. Small differences can arise
+  from the brush’s packed transform and the BGRA8 surface.
+- **Circular brush** keeps an untransformed reference and suspends wgpu updates.
+
+Both wgpu modes render the same pose as the brush into a three-slot shared
+surface. If interop fails, the right panel reports the error. Click a wgpu
+mode to retry or choose the circular reference.
+
+1. Select a numbered point. The swatch and normalized coordinates identify it.
+2. Use **×2** or **÷2** to stretch it, then rotate in 15° steps. A stretch
+   below 1 favors the perpendicular axis. Other points keep their settings.
+3. Choose **Reset all** to restore circular points.
+   Rotating a circular point should leave the image unchanged.
+4. Switch counts to load a fresh example. Three points use inline data,
+   four enter the specialized path, and 16 exercise the maximum.
+
+### Animation and diagnostics
+
+Press **Run** to animate the selected point. Switch between **Both**,
+**Rotation** and **Stretch** while running. Click **Selected point** to
+animate **All points** at slightly different rates. At 1× speed the first
+point rotates 45° per second and completes a stretch cycle in four seconds.
+The sweep covers 1/9 to 9 and lands on exactly 1 at each crossing.
+Choose a speed from 0.25× to 4×. The circular reference stays fixed.
+
+**Pause** freezes the current field and last timing sample. Manual shape
+edits pause playback too. **Reset all** makes every point circular and clears
+the brush counters. Click a point count again to reload its initial preset.
+
+FPS and milliseconds per frame measure the average interval between view
+updates over roughly half a second. They include scheduling delays and
+do not measure GPU pass duration. Program changes count consecutive
+interactive brushes whose fill programs differ. Expect zero throughout
+a sweep, including neutral crossings. Backend pipeline creation is separate.
+
+The two panels share one view clock. **CPU build** measures construction of
+the brush. **CPU submit** covers packing uniforms, encoding and presenting
+the separate wgpu pass. These measure different work. **Completion** is the
+smoothed wgpu submit-to-observed-completion interval, including any queue
+delay. The main-pass brush has no isolated GPU timer. **Shown** counts frames
+composited, **skipped** counts frames dropped before display and **busy**
+counts unavailable slots. These counters belong to the surface and restart
+on resize. The lab retries a busy slot without advancing to a new pose.
+Pausing leaves the last surface in place.
+
+### Performance context for [#639](https://github.com/gpui-luma-dev/xgpui/issues/639)
+
+The spike compared the transformed brush with Luma’s dedicated wgpu field
+on a Radeon 780M (Linux, Vulkan RADV). The table shows GPU milliseconds
+per offscreen pass, median / p95, while moving one point’s transform.
+Each configuration used three processes with 120 measured motion frames
+apiece after warmup.
+
+| Resolution | Points | Brush | Luma wgpu |
+|---|---:|---:|---:|
+| 1920×1080 | 3 | 0.581 / 0.582 | 0.336 / 0.337 |
+| 1920×1080 | 4 | 0.681 / 0.682 | 0.418 / 0.419 |
+| 1920×1080 | 16 | 0.977 / 1.040 | 0.746 / 1.025 |
+| 3840×2160 | 3 | 0.805 / 0.895 | 0.705 / 1.021 |
+| 3840×2160 | 4 | 0.844 / 0.865 | 0.832 / 0.994 |
+| 3840×2160 | 16 | 2.557 / 2.564 | 1.746 / 1.751 |
+
+Luma’s field had lower median pass time in all six cases. It uses
+exponential falloff while the brush uses inverse-square weighting.
+The timings exclude surface handoff, final composition and presentation,
+so they cannot predict window frame rates. CI checks pixels, validation and
+program reuse without timing gates.
+
 ## Continuous corners
 
 Open `just paint corners`, or choose **Paints / gradients → Continuous corner

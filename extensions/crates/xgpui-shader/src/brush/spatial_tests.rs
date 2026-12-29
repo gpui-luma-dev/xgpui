@@ -4,6 +4,7 @@ use crate::{BlendMode, BrushPoint, Noise};
 #[derive(Clone)]
 enum Field {
     Freeform(Vec<BrushPoint>),
+    Shaped(Vec<BrushPoint>),
     Mesh([[f32; 4]; 4]),
     HermiteInset([[f32; 4]; 4]),
     HermiteGrid(Vec<crate::BrushMeshPoint>),
@@ -11,6 +12,7 @@ enum Field {
 impl Field {
     fn brush(&self) -> Brush {
         match self {
+            Self::Shaped(points) => Brush::freeform_transformed(&shaped(points)),
             Self::Freeform(points) => Brush::freeform(points.clone()),
             Self::Mesh(colors) => Brush::mesh(*colors),
             Self::HermiteGrid(points) => Brush::hermite_mesh(3, 3, points.clone()),
@@ -49,12 +51,22 @@ impl Field {
                 }
                 return Self::Mesh(*colors).associated(mapped);
             }
-            Self::Freeform(points) => {
+            Self::Freeform(points) | Self::Shaped(points) => {
+                let transforms = shaped(points);
                 let distances: Vec<_> = points
                     .iter()
-                    .map(|p| {
-                        (uv[0] - p.position[0] as f64).powi(2)
-                            + (uv[1] - p.position[1] as f64).powi(2)
+                    .enumerate()
+                    .map(|(index, p)| {
+                        let dx = uv[0] - p.position[0] as f64;
+                        let dy = uv[1] - p.position[1] as f64;
+                        if matches!(self, Self::Freeform(_)) {
+                            return dx * dx + dy * dy;
+                        }
+                        let t = transforms[index];
+                        let (sin, cos) = (t.angle_degrees as f64).to_radians().sin_cos();
+                        let stretch = t.stretch as f64;
+                        (cos * dx + sin * dy).powi(2) / stretch
+                            + (cos * dy - sin * dx).powi(2) * stretch
                     })
                     .collect();
                 if let Some(index) = distances.iter().position(|d| *d == 0.) {
@@ -117,7 +129,22 @@ pub(super) fn expanded_points(count: usize) -> Vec<BrushPoint> {
         .collect()
 }
 
-fn fields() -> [Field; 8] {
+fn shaped(points: &[BrushPoint]) -> Vec<TransformedBrushPoint> {
+    points
+        .iter()
+        .enumerate()
+        .map(|(i, &point)| {
+            let (angle_degrees, stretch) = [(0., 9.), (90., 3.), (37., 1. / 9.), (-24., 1.)][i % 4];
+            TransformedBrushPoint {
+                point,
+                angle_degrees,
+                stretch,
+            }
+        })
+        .collect()
+}
+
+fn fields() -> [Field; 12] {
     [
         Field::Freeform(vec![BrushPoint::new([0.5, 0.5], [0.2, 0.4, 0.8, 0.6])]),
         Field::Freeform(vec![
@@ -129,6 +156,10 @@ fn fields() -> [Field; 8] {
             BrushPoint::new([0.2, 0.5], [1., 0., 0., 0.]),
             BrushPoint::new([0.8, 0.5], [0., 0., 1., 0.8]),
         ]),
+        Field::Shaped(expanded_points(2)),
+        Field::Shaped(expanded_points(3)),
+        Field::Shaped(expanded_points(4)),
+        Field::Shaped(expanded_points(16)),
         Field::Freeform(expanded_points(4)),
         Field::Freeform(expanded_points(16)),
         Field::HermiteGrid({
@@ -194,7 +225,7 @@ fn spatial_validation_rejects_unrepresentable_inputs() {
 
 #[cfg(feature = "wgpu")]
 fn renderers() -> Vec<Box<dyn gpui::PlatformHeadlessRenderer>> {
-    // Only macOS adds a second renderer.
+    // Metal always runs on macOS. Windows CI also opts into D3D11.
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut result: Vec<Box<dyn gpui::PlatformHeadlessRenderer>> =
         vec![Box::new(gpui_wgpu::WgpuHeadlessRenderer::new().unwrap())];
@@ -523,4 +554,212 @@ fn expanded_freeform_shares_exact_sets_and_preserves_field_across_noise_changes(
         retained.circular.pack(&brush.parameters).is_ok(),
         "eviction leaves retained programs valid"
     );
+}
+
+#[test]
+fn transformed_freeform_validates_and_batches_drag_frames() {
+    for (angle_degrees, stretch) in [
+        (f32::NAN, 1.),
+        (f32::INFINITY, 2.),
+        (0., 0.1),
+        (30., 9.1),
+        (0., f32::NAN),
+    ] {
+        let point = expanded_points(1)[0];
+        assert!(
+            Brush::freeform_transformed(&[TransformedBrushPoint {
+                point,
+                angle_degrees,
+                stretch
+            }])
+            .is_err()
+        );
+    }
+    for count in [2, 3, 4, 16] {
+        let points = expanded_points(count);
+        let mut inputs = shaped(&points);
+        for input in &mut inputs {
+            input.stretch = 1.;
+        }
+        let plain = Brush::freeform(points).unwrap();
+        let neutral = Brush::freeform_transformed(&inputs).unwrap();
+        assert_eq!(plain.program.id(), neutral.program.id());
+        assert_eq!(
+            bytemuck::bytes_of(&plain.parameters),
+            bytemuck::bytes_of(&neutral.parameters)
+        );
+        let mut scene = Scene::default();
+        let mut ids = std::collections::HashSet::new();
+        for i in 0..120 {
+            inputs[count - 1].angle_degrees = i as f32 * 3.;
+            inputs[count - 1].stretch = 2. + i as f32 / 20.;
+            let brush = Brush::freeform_transformed(&inputs).unwrap();
+            ids.insert(brush.program.id());
+            scene.insert_primitive(Primitive::Shader(draw(&brush, &quad(), false, 1.)));
+        }
+        scene.finish();
+        assert_eq!(ids.len(), 1);
+        assert_eq!(scene.batches().count(), 1);
+    }
+}
+
+#[test]
+fn interactive_freeform_crosses_neutral_without_switching_programs() {
+    for count in [1, 2, 3, 4, 16] {
+        let mut inputs = shaped(&expanded_points(count));
+        for p in &mut inputs {
+            p.stretch = 1.;
+        }
+        let initial = Brush::freeform_interactive(&inputs).unwrap();
+        for (index, stretch) in [1. / 9., 1., 9., 1., 0.5, 1.].into_iter().enumerate() {
+            inputs[count - 1].angle_degrees = index as f32 * 37.;
+            inputs[count - 1].stretch = stretch;
+            let b = Brush::freeform_interactive(&inputs).unwrap();
+            assert_eq!(b.program.id(), initial.program.id());
+            let data = draw(&b, &quad(), false, 1.).instance_data();
+            assert!(data.iter().flatten().all(|v| v.is_finite()));
+            if stretch == 1. {
+                assert_eq!(data, draw(&initial, &quad(), false, 1.).instance_data());
+            }
+        }
+    }
+}
+
+#[test]
+fn freeform_rejects_bad_edits_and_recovers() {
+    for build in [Brush::freeform_interactive, Brush::freeform_transformed] {
+        assert!(build(&[]).is_err());
+        assert!(build(&shaped(&expanded_points(17))).is_err());
+        for count in [1, 3, 4, 16] {
+            let good = shaped(&expanded_points(count));
+            let first = build(&good).unwrap();
+            for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                for field in 0..4 {
+                    let mut bad = good.clone();
+                    let p = &mut bad[count - 1];
+                    match field {
+                        0 => p.angle_degrees = invalid,
+                        1 => p.stretch = invalid,
+                        2 => p.point.position[1] = invalid,
+                        _ => p.point.color[3] = invalid,
+                    }
+                    assert!(build(&bad).is_err());
+                }
+            }
+            for invalid in [0., -1., (1_f32 / 9.).next_down(), 9_f32.next_up()] {
+                let mut bad = good.clone();
+                bad[count - 1].stretch = invalid;
+                assert!(build(&bad).is_err());
+            }
+            if count > 1 {
+                let mut bad = good.clone();
+                bad[count - 1].point.position = bad[0].point.position;
+                assert!(build(&bad).is_err());
+            }
+            let mut large = good.clone();
+            large[0].angle_degrees = f32::MAX;
+            assert!(build(&large).is_ok());
+            let restored = build(&good).unwrap();
+            assert_eq!(first.program.id(), restored.program.id());
+        }
+    }
+}
+
+#[cfg(feature = "wgpu")]
+#[test]
+fn interactive_freeform_returns_to_neutral_pixels_after_extreme_stretch() {
+    use gpui::DevicePixels;
+    for renderer in &mut renderers() {
+        let mut render = |brush: &Brush, count: usize, phase: &str| {
+            let mut scene = Scene::default();
+            scene.insert_primitive(Primitive::Shader(draw(brush, &quad(), false, 1.)));
+            scene.finish();
+            renderer
+                .render_scene_to_image(&scene, size(DevicePixels(120), DevicePixels(80)))
+                .unwrap_or_else(|error| panic!("{phase} field with {count} points: {error:#}"))
+        };
+        for count in [2, 3, 4, 16] {
+            let points = expanded_points(count);
+            let mut inputs = shaped(&points);
+            let reference = render(&Brush::freeform(points).unwrap(), count, "ordinary");
+            let active = render(
+                &Brush::freeform_interactive(&inputs).unwrap(),
+                count,
+                "active",
+            );
+            assert_ne!(reference.as_raw(), active.as_raw());
+            for input in &mut inputs {
+                input.stretch = 1.;
+            }
+            let neutral = render(
+                &Brush::freeform_interactive(&inputs).unwrap(),
+                count,
+                "neutral",
+            );
+            let max_error = neutral
+                .as_raw()
+                .iter()
+                .zip(reference.as_raw())
+                .map(|(a, b)| a.abs_diff(*b))
+                .max()
+                .unwrap();
+            assert!(
+                max_error <= 1,
+                "{count} points: largest channel difference {max_error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn live_freeform_programs_survive_more_fields_than_the_recent_cache() {
+    // A frame replaces each brush while the previous frame is still alive.
+    // Cycling through more distinct fields than the strong cache can hold
+    // used to evict every program before its next transform update.
+    let mut fields: Vec<_> = (0..32)
+        .map(|i| {
+            let mut inputs = shaped(&expanded_points(4));
+            inputs[0].point.color[3] = (i + 1) as f32 / 40.;
+            inputs
+        })
+        .collect();
+    let mut live: Vec<_> = fields
+        .iter()
+        .map(|p| Brush::freeform_interactive(p).unwrap())
+        .collect();
+    let ids: Vec<_> = live.iter().map(|b| b.program.id()).collect();
+    assert_eq!(
+        ids.iter().collect::<std::collections::HashSet<_>>().len(),
+        fields.len()
+    );
+    for frame in 1..=3 {
+        for (i, inputs) in fields.iter_mut().enumerate() {
+            inputs[1].angle_degrees = frame as f32 * 17.;
+            inputs[1].stretch = frame as f32;
+            let next = Brush::freeform_interactive(inputs).unwrap();
+            assert_eq!(next.program.id(), ids[i], "field {i}, frame {frame}");
+            live[i] = next;
+        }
+    }
+}
+
+#[test]
+fn freeform_axis_rotation_matches_reciprocal_stretch() {
+    let point = BrushPoint::new([0.25, 0.75], [0.2, 0.4, 0.6, 1.]);
+    let other = BrushPoint::new([0.75, 0.25], [1., 0., 0., 1.]).transformed(0., 1.);
+    let field = |angle, stretch| {
+        Brush::freeform_transformed(&[point.transformed(angle, stretch), other]).unwrap()
+    };
+    let horizontal = field(0., 2.);
+    let vertical = field(90., 2.);
+    assert_ne!(
+        bytemuck::bytes_of(&horizontal.parameters),
+        bytemuck::bytes_of(&vertical.parameters)
+    );
+    for equivalent in [field(90., 0.5), field(-180., 2.)] {
+        assert_eq!(
+            bytemuck::bytes_of(&horizontal.parameters),
+            bytemuck::bytes_of(&equivalent.parameters)
+        );
+    }
 }

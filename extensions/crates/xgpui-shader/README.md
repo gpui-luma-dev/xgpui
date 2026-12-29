@@ -41,6 +41,35 @@ convert into extended composition primaries after source clamping. Metal capture
 and normal blending retain extended channels. Artistic blend modes retain bounded
 operand definitions. Native wide output is rejected by wgpu/browser hosts.
 
+### Freeform rotation and stretch (unreleased)
+
+Use the workspace crate with `portable-shaders` for this example.
+`Brush::freeform` and existing `BrushPoint` values remain unchanged.
+
+```rust
+use xgpui_shader::{Brush, BrushPoint};
+
+let mut points = [
+    BrushPoint::new([0.25, 0.3], [1., 0.2, 0., 1.]).transformed(30., 3.),
+    BrushPoint::new([0.75, 0.7], [0., 0.4, 1., 1.]).transformed(0., 1.),
+];
+let fill = Brush::freeform_transformed(&points)?;
+points[0].stretch = 1.;
+let preview = Brush::freeform_interactive(&points)?;
+```
+
+Pass 1–16 points. Positions and straight-alpha encoded-sRGB components must
+be finite in `[0, 1]`. Separate centers by at least 0.0001 in normalized
+receiver coordinates. Angles are finite clockwise degrees from the right.
+Stretch accepts 1/9 through 9 inclusive. At 1 the angle has no effect.
+The brush constructors return an error on invalid input.
+
+For static content, `freeform_transformed` uses the ordinary program when
+every point is circular. During edits, use `freeform_interactive` for every
+frame, including neutral frames. Keep the previous brush until its replacement
+is ready. With four or more points, changing positions or colors can compile
+a new program. Angle and stretch edits reuse the live program.
+
 See the [brush guide](https://xgpui.dev/brushes.html)
 for stop limits, coordinates, interpolation, noise and mesh examples.
 

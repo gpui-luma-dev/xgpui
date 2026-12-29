@@ -272,7 +272,7 @@ let mesh = Brush::mesh([
 </code></pre>
 <p>Both fields use the same <code>bg_brush</code>, <code>border_brush</code>, <code>text_brush</code> and <code>with_noise</code>
 APIs as the other brushes, with full unclipped normalized coordinates. They keep
-the 128-byte instance payload. Solid, gradient, mesh and up-to-three-point
+the 128-byte instance payload. Solid, gradient, mesh and ordinary up-to-three-point
 freeform fields share the base program and can batch together. Larger freeform
 fields specialize a program; identical larger point sets share that program and
 can batch, while different sets split ordered batches. No intermediate color
@@ -286,15 +286,36 @@ exactly; relative weights avoid an overflowing <code>1/distance</code> calculati
 points. Transparent control colors cannot leak hidden RGB. This is an IDW color
 field, <strong>not a biharmonic or physical diffusion solve</strong>; equal point distances
 blend their associated colors equally.</p>
-<p>For four to 16 points, positions and colors are embedded as full-f32 shader
-constants. This avoids quantization, texture allocations, and expanding the
-portable transport. A changed point set requires shader translation and backend
-pipeline compilation. Retain these immutable brushes; this path is intended for
-static/reused fields rather than per-frame point animation. The specialization
-cache retains the 16 most recently used point sets. Derived shape-noise, glyph,
-and path program caches each retain at most 128 entries; eviction leaves live
-brushes and scene programs valid. Backends retain pipelines used by the current
-scene. These are entry-count caps, not a fixed byte/throughput guarantee.</p>
+<h3 id="freeform-transforms">Per-point rotation and stretch (unreleased)</h3>
+<pre><code class="language-rust">let points = [
+    BrushPoint::new([0.2, 0.3], [1., 0., 0., 1.]).transformed(30., 3.),
+    BrushPoint::new([0.8, 0.7], [0., 0., 1., 1.]).transformed(0., 1.),
+];
+let fill = Brush::freeform_transformed(&amp;points)?;
+</code></pre>
+<p>Each <code>TransformedBrushPoint</code> has a center and color in <code>point</code>,
+a finite <code>angle_degrees</code> measured clockwise from the right, and a
+<code>stretch</code> from 1/9 through 9 inclusive. Rotate the offset into the
+point’s local axes and its squared distance becomes
+<code>x² / stretch + y² × stretch</code>. This preserves area. Values below
+one elongate the perpendicular axis. At one, rotation has no effect.
+Distances use normalized coordinates, so a circular field can look oval in
+a rectangular receiver. Invalid inputs return an error.</p>
+<p>For static fields, <code>freeform_transformed</code> selects the ordinary program
+when all points are circular. During a drag or animation use
+<code>Brush::freeform_interactive(&amp;points)</code> throughout to keep the transformed
+program even across unit stretch. One point always yields a solid.
+Try <code>just paint freeform</code> to compare both fields.</p>
+<p>Transformed fields with two or three points share a separate program.
+Four to 16 points specialize by ordered full-precision positions and colors.
+Changing either can require compilation. Rotation and stretch stay in the
+128-byte instance payload as two metric coefficients per point rounded to
+steps of 1/450. Fields with the same program can batch across shape edits.</p>
+<p>Keep the previous brush alive until its replacement is ready. Ordinary and
+transformed specializations each retain 16 recent programs. The shape-noise
+cache retains 128. Weak references allow reuse beyond those limits while
+brushes still own their programs. After release and eviction, reuse can
+require recompilation. Glyph and path caches retain up to 128 entries each.</p>
 <p>The gallery has a <strong>Larger freeform</strong> control that cycles four, eight, and 16
 points. Compare the larger field's background, border, and typography with the
 three-point field beside it.</p>

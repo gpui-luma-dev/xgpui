@@ -110,12 +110,12 @@ impl Brush {
             return Ok(self);
         }
         type Key = (u64, NoiseKind, u8, BlendMode);
-        type Cache = BrushCache<Key>;
+        type Cache = cache::LiveBrushCache<Key>;
         static PROGRAMS: OnceLock<Mutex<Cache>> = OnceLock::new();
         let mut programs = PROGRAMS.get_or_init(Default::default).lock().unwrap();
         let key = (self.unmodulated.id(), noise.kind, noise.octaves, blend);
         let program = if let Some(program) = programs.get(&key) {
-            program.clone()
+            program
         } else {
             let kind = match noise.kind {
                 NoiseKind::Simplex => 0,
@@ -143,7 +143,7 @@ impl Brush {
                 include_str!("noise.wgsl")
             );
             let program = BrushProgram::with_color(self.unmodulated.base.clone(), color)?;
-            programs.insert(key, program.clone());
+            programs.insert(key, &program);
             program
         };
         self.program = program;
