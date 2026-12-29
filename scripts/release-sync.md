@@ -72,6 +72,12 @@ are mentioned in the terminal when something fails.
 `release-check` command remains available for historical version audits; Rust
 `preflight` is manifest inventory, not the publication workflow above.
 
+For the lower-level `release-check` audit, a crate that moves directories
+keeps its baseline by package name. The audit compares paths relative to
+the crate root and ignores changes to local dependency path values that
+Cargo strips during packaging. Changes to dependency versions, features
+and package names still count. Tagged preflight compares the actual archives.
+
 Publishing the GitHub draft release and deploying the website are separate steps.
 See [the release procedure](../pages/releasing.html) and [tool README](../tools/release-sync/README.md).
 
