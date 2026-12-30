@@ -328,6 +328,57 @@ mod tests {
     use gpui::TestAppContext;
 
     #[gpui::test]
+    fn box_hook_schedules_only_visible_loops_including_glow(cx: &mut TestAppContext) {
+        use gpui::{prelude::*, *};
+        use xgpui_shader::{BorderLoop, BoxStyles, instanced::AnimatedBorder};
+        struct Probe(BorderLoop, f32, f32, f32);
+        impl Render for Probe {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .relative()
+                    .size(px(50.))
+                    .overflow_hidden()
+                    .opacity(self.1)
+                    .child(
+                        div()
+                            .id("loop")
+                            .absolute()
+                            .left(px(self.2))
+                            .size(px(self.3))
+                            .animated_border(self.0.clone()),
+                    )
+            }
+        }
+        let motion = BorderLoop::new(
+            &AnimatedBorder::new().unwrap(),
+            Default::default(),
+            std::time::Duration::from_secs(1),
+        )
+        .unwrap();
+        let (view, cx) = cx.add_window_view(|_, _| Probe(motion, 1., 0., 30.));
+        cx.update(|w, cx| {
+            for (opacity, left, side, expected) in [
+                (1., 0., 30., 1),
+                (0., 0., 30., 0),
+                (1., 0., 0., 0),
+                (1., 60., 30., 0),
+                (1., 52., 30., 1),
+                (1., 0., 30., 1),
+            ] {
+                view.update(cx, |v, _| (v.1, v.2, v.3) = (opacity, left, side));
+                w.simulate_next_frame(cx);
+                w.draw(cx).clear(cx);
+                assert_eq!(
+                    w.simulate_next_frame(cx),
+                    expected,
+                    "opacity={opacity}, left={left}, side={side}"
+                );
+                assert_eq!(w.rendered_scene().shader_draws.len(), expected);
+            }
+        });
+    }
+
+    #[gpui::test]
     fn box_hook_only_requests_frames_for_running_painters(cx: &mut TestAppContext) {
         let (view, cx) = cx.add_window_view(|_, _| Examples::new(Mode::Borders));
         cx.update(|w, cx| {

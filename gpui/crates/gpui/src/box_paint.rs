@@ -8,6 +8,13 @@ use std::sync::Arc;
 
 /// Draw one part of the box using ordinary window paint commands.
 pub trait BoxPainter: Send + Sync + 'static {
+    /// Whether a replacement border should inset clipped contents by the layout
+    /// border widths. Override for a known transparent border. This does not
+    /// suppress the paint callback or affect other slots.
+    fn is_border_visible(&self) -> bool {
+        true
+    }
+
     /// Called in the element's opacity and ancestor clipping context.
     fn paint(&self, area: &PaintedBox<'_>, window: &mut Window, cx: &mut App);
 }
@@ -292,6 +299,47 @@ mod tests {
         })
         .unwrap();
     }
+    #[gpui::test]
+    fn anonymous_containers_dispatch_box_painters(cx: &mut TestAppContext) {
+        use crate::{ListAlignment, ListState, container_query, image_cache, list, retain_all};
+        #[derive(Clone, Default)]
+        struct Probe(Arc<Mutex<Vec<usize>>>);
+        impl BoxPainter for Probe {
+            fn paint(&self, a: &PaintedBox, w: &mut Window, _: &mut App) {
+                assert!(a.element_id.is_none());
+                assert_eq!(w.element_opacity(), 0.5);
+                self.0.lock().unwrap().push(a.painter_index);
+            }
+        }
+        fn decorated(mut el: impl Styled + IntoElement, p: &Probe) -> impl IntoElement {
+            let slots = el.style().box_paint.edit();
+            slots.background = Some(p.clone().into());
+            slots.border = Some(p.clone().into());
+            el.opacity(0.5).size(px(40.))
+        }
+        impl Render for Probe {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let state = ListState::new(1, ListAlignment::Top, px(0.));
+                div()
+                    .flex()
+                    .child(decorated(
+                        list(state, |_, _, _| div().h(px(8.)).into_any()),
+                        self,
+                    ))
+                    .child(decorated(container_query(|_, _, _| div()), self))
+                    .child(decorated(image_cache(retain_all("cache")), self))
+            }
+        }
+        let probe = Probe::default();
+        let h = cx.add_window(|_, _| probe.clone());
+        cx.update_window(h.into(), |_, w, cx| {
+            probe.0.lock().unwrap().clear();
+            w.draw(cx).clear(cx);
+            assert_eq!(*probe.0.lock().unwrap(), [0, 1, 0, 1, 0, 1]);
+        })
+        .unwrap();
+    }
+
     #[test]
     fn list_replacement_clearing_and_native_restoration() {
         let p = Painter::from(Recorder::default());

@@ -685,10 +685,7 @@ impl Style {
                 let mut min = bounds.origin;
                 let mut max = bounds.bottom_right();
 
-                if self
-                    .border_color
-                    .is_some_and(|color| !color.is_transparent())
-                {
+                if self.is_border_visible() {
                     min.x += self.border_widths.left.to_pixels(rem_size);
                     max.x -= self.border_widths.right.to_pixels(rem_size);
                     min.y += self.border_widths.top.to_pixels(rem_size);
@@ -837,9 +834,46 @@ impl Style {
     }
 
     fn is_border_visible(&self) -> bool {
-        self.border_color
-            .is_some_and(|color| !color.is_transparent())
-            && self.border_widths.any(|length| !length.is_zero())
+        if !self.border_widths.any(|length| !length.is_zero()) {
+            return false;
+        }
+        match self.box_paint.slots().and_then(|s| s.border.as_ref()) {
+            Some(crate::Painter::Custom(painter)) => painter.is_border_visible(),
+            _ => self
+                .border_color
+                .is_some_and(|color| !color.is_transparent()),
+        }
+    }
+}
+
+impl StyleRefinement {
+    // These anonymous elements historically used styles only for layout.
+    // Preserve their original content path unless a box painter was requested.
+    pub(crate) fn paint_optional_box(
+        &self,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+        contents: impl FnOnce(&mut Window, &mut App),
+    ) {
+        if !self.box_paint.is_some() {
+            return contents(window, cx);
+        }
+        let mut style = Style::default();
+        style.refine(self);
+        if style.visibility == Visibility::Hidden {
+            return;
+        }
+        window.with_element_opacity(style.opacity, |window| {
+            style.paint(bounds, window, cx, |window, cx| {
+                window.with_content_mask(
+                    style.overflow_mask(bounds, window.rem_size()),
+                    |window| {
+                        contents(window, cx);
+                    },
+                );
+            });
+        });
     }
 }
 

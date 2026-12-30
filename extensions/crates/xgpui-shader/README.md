@@ -16,7 +16,16 @@ xgpui-shader = { version = "0.11.1", features = ["portable-shaders"] }
 
 In this checkout, import `BoxStyles` to replace a fill or border on any
 `Styled` element. A border paint uses the layout border widths. It can
-draw without a native border color.
+draw without a native border color. For clipped overflow, the replacement
+determines whether to inset children by the layout border widths. A custom
+painter can return false from `BoxPainter::is_border_visible` for a known
+transparent border.
+
+When implementing a custom `Styled` element, wrap its contents in
+`Style::paint_with_id` during paint, passing the current element ID.
+Apply element opacity around the call and overflow clipping around the
+contents. Anonymous elements can use `Style::paint`. Implementing `Styled`
+alone only stores the refinements.
 
 ```rust,ignore
 use gpui::{prelude::*, *};
@@ -34,7 +43,9 @@ div().id("generate").rounded_full().px_6().py_3()
 With `portable-shaders`, the animated layer supplies its own stroke width.
 Use a stable element ID for a running loop. Anonymous boxes show a static
 frame. Each element and painter position keeps its own phase. Pause or
-reduced motion freezes it. The default easing is linear. To synchronize
+reduced motion freezes it. Empty boxes, zero effective opacity and fully
+clipped effects suspend the clock and frame requests. A visible glow keeps
+the loop active. The default easing is linear. To synchronize
 with an external clock, pass `program.layer(style, phase)?` directly.
 
 Use `paint_behind` for backdrop blur and `paint_above` for rings. A hover

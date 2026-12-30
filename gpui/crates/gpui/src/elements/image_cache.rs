@@ -138,18 +138,21 @@ impl Element for ImageCacheElement {
         &mut self,
         _id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
         _request_layout: &mut Self::RequestLayoutState,
         _prepaint: &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let image_cache = self.image_cache_provider.provide(window, cx);
-        window.with_image_cache(Some(image_cache), |window| {
-            for child in &mut self.children {
-                child.paint(window, cx);
-            }
-        })
+        self.style
+            .paint_optional_box(bounds, window, cx, |window, cx| {
+                let image_cache = self.image_cache_provider.provide(window, cx);
+                window.with_image_cache(Some(image_cache), |window| {
+                    for child in &mut self.children {
+                        child.paint(window, cx);
+                    }
+                })
+            });
     }
 }
 

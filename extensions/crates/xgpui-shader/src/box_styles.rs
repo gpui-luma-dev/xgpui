@@ -20,6 +20,10 @@ impl BoxPainter for Fill {
     }
 }
 impl BoxPainter for Border {
+    fn is_border_visible(&self) -> bool {
+        !matches!(&self.0, Paint::Native(color) if color.is_transparent())
+    }
+
     fn paint(&self, a: &PaintedBox, w: &mut Window, _: &mut App) {
         let clear = transparent_black();
         let q = quad(
@@ -65,6 +69,31 @@ pub trait BoxStyles: Styled {
 }
 impl<T: Styled> BoxStyles for T {}
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Bounds, Edges, Overflow, Style, point, px, red, size};
+
+    #[test]
+    fn replacement_border_controls_overflow_insets() {
+        let bounds = Bounds::new(point(px(0.), px(0.)), size(px(60.), px(40.)));
+        let mut style = Style {
+            overflow: point(Overflow::Hidden, Overflow::Hidden),
+            border_widths: Edges::all(px(3.).into()),
+            ..Default::default()
+        };
+        let clip = |s: &Style| s.overflow_mask(bounds, px(16.)).unwrap().bounds;
+        style.box_paint.edit().border = Some(Border(red().into()).into());
+        assert_eq!(clip(&style), bounds.inset(px(3.)));
+        style.border_color = Some(red());
+        assert_eq!(clip(&style), bounds.inset(px(3.)));
+        style.box_paint.edit().border = Some(Border(transparent_black().into()).into());
+        assert_eq!(clip(&style), bounds);
+        style.box_paint.edit().border = Some(Painter::Native);
+        assert_eq!(clip(&style), bounds.inset(px(3.)));
+    }
+}
+
 #[cfg(feature = "portable-shaders")]
 pub use motion::BorderLoop;
 
@@ -85,6 +114,10 @@ mod motion {
     }
 
     impl BoxPainter for AnimatedBorderLayer {
+        fn is_border_visible(&self) -> bool {
+            self.has_visible_stroke()
+        }
+
         fn paint(&self, a: &PaintedBox, w: &mut Window, _: &mut App) {
             if let Err(err) = self.paint_box(w, a.bounds, a.corner_radii, 0.) {
                 eprintln!("box border: {err}");
@@ -144,8 +177,20 @@ mod motion {
         }
     }
     impl BoxPainter for BorderLoop {
+        fn is_border_visible(&self) -> bool {
+            self.layer.has_visible_stroke()
+        }
+
         fn paint(&self, a: &PaintedBox, w: &mut Window, cx: &mut App) {
-            let running = !self.paused && !cx.reduce_motion();
+            let visible = w.element_opacity() > 0.
+                && !a.bounds.is_empty()
+                && self.layer.has_visible_stroke()
+                && !self
+                    .layer
+                    .effect_bounds(a.bounds)
+                    .intersect(&w.content_mask().bounds)
+                    .is_empty();
+            let running = visible && !self.paused && !cx.reduce_motion();
             let phase = if a.element_id.is_some() {
                 w.with_global_id(("xgpui-border", a.painter_index).into(), |id, w| {
                     w.with_element_state(id, |state: Option<Clock>, w| {
@@ -159,6 +204,10 @@ mod motion {
             } else {
                 0.
             };
+            // Tick even while hidden so resuming preserves the last visible phase.
+            if !visible {
+                return;
+            }
             let mut frame = self.layer.clone();
             frame.phase = (self.easing.eval(phase) as f32).rem_euclid(1.);
             BoxPainter::paint(&frame, a, w, cx);

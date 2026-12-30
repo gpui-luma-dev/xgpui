@@ -14,6 +14,13 @@ effects, clocks, easing and fluent builders live in xgpui-shader.
   Serializing a runtime callback returns an error. Rebuild it from application
   data after loading a style.
 
+- [ ] Review `BoxPainter::is_border_visible()`. GPUI uses it to inset
+  overflow clips by the resolved layout widths when a replacement border
+  is present. The default assumes visible paint. Known transparent borders
+  can opt out, and `Painter::Native` restores the native color check.
+  This default method requires no migration or serialization changes.
+  Only core has the resolved style when computing the overflow mask.
+
 ## 2. PaintedBox
 
 - [ ] Review the borrowed paint context. It carries bounds, clamped corner

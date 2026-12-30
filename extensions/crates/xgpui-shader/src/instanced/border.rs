@@ -124,6 +124,15 @@ impl AnimatedBorder {
     }
 }
 impl AnimatedBorderLayer {
+    pub(crate) fn effect_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+        bounds.dilate(self.style.softness * 3.)
+    }
+
+    pub(crate) fn has_visible_stroke(&self) -> bool {
+        self.style.width > px(0.)
+            && (self.style.track[3] > 0. || self.style.highlights.iter().any(|c| c[3] > 0.))
+    }
+
     pub(crate) fn paint(
         &self,
         window: &mut Window,
@@ -140,13 +149,8 @@ impl AnimatedBorderLayer {
         r: gpui::Corners<Pixels>,
         smoothing: f32,
     ) -> Result<()> {
-        let padding = self.style.softness * 3.;
-        let effect_bounds = Bounds::new(
-            bounds.origin - gpui::point(padding, padding),
-            bounds.size + gpui::size(padding * 2., padding * 2.),
-        );
         window.paint_custom_shader(
-            effect_bounds,
+            self.effect_bounds(bounds),
             &self.program.program,
             BorderInstance {
                 shape: [
