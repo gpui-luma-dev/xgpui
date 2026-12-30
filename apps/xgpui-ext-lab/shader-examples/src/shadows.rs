@@ -1,6 +1,7 @@
 use crate::examples::Examples;
 use gpui::{prelude::*, *};
 use xgpui_shader::{
+    BorderLoop, BoxStyles,
     instanced::{AnimatedBorder, AnimatedBorderStyle, ShadowPainter, ShadowStop, ShadowStyle},
     painted,
 };
@@ -17,6 +18,9 @@ pub struct ShadowDemo {
     pub inset: bool,
     pub card_dim: bool,
     pub clicks: usize,
+    hold: bool,
+    eased: bool,
+    compare: bool,
 }
 impl ShadowDemo {
     pub fn new() -> Self {
@@ -31,9 +35,155 @@ impl ShadowDemo {
             inset: false,
             card_dim: false,
             clicks: 0,
+            hold: false,
+            eased: false,
+            compare: false,
         }
     }
-    pub fn border_button(&self, phase: f32, cx: &mut Context<Examples>) -> impl IntoElement {
+    pub fn borders(
+        &self,
+        opacity: f32,
+        running: bool,
+        cx: &mut Context<Examples>,
+    ) -> impl IntoElement {
+        use xgpui_curve::func::Easing;
+        let motion = BorderLoop::new(
+            &self.border,
+            AnimatedBorderStyle::default(),
+            std::time::Duration::from_millis(2500),
+        )
+        .expect("valid period")
+        .easing(if self.eased {
+            Easing::EASE_IN_OUT
+        } else {
+            Easing::Linear
+        });
+        let button = |id: &'static str| {
+            div()
+                .id(id)
+                .debug_selector(|| id.into())
+                .rounded(px(999.))
+                .bg(rgb(0xffffff))
+                .px_6()
+                .py_3()
+                .text_color(rgb(0x10151f))
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(0xf0f6ff)))
+                .active(|s| s.bg(rgb(0xdceaff)))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.shadow.clicks += 1;
+                    cx.notify();
+                }))
+                .child(format!("Generate · {}", self.clicks))
+        };
+        let left = if self.compare {
+            self.border_button(0.125, cx).into_any_element()
+        } else {
+            button("loop-a")
+                .animated_border(motion.clone().paused(!running || self.hold))
+                .into_any_element()
+        };
+        let right = if self.compare {
+            button("frame").animated_border(self.border.layer(Default::default(), 0.125).unwrap())
+        } else {
+            button("loop-b").animated_border(motion.paused(!running))
+        };
+        let column = |title: &'static str, content: AnyElement| {
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_5()
+                .child(title)
+                .child(content)
+        };
+        let action = |id: &'static str, label: &'static str| {
+            div()
+                .id(id)
+                .debug_selector(|| id.into())
+                .rounded_md()
+                .px_3()
+                .py_2()
+                .bg(rgb(0xe3ebf7))
+                .cursor_pointer()
+                .child(label)
+        };
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_6()
+            .child(
+                div()
+                    .flex()
+                    .gap_12()
+                    .opacity(opacity)
+                    .child(column(
+                        if self.compare {
+                            "Painted child"
+                        } else {
+                            "Independent A"
+                        },
+                        left,
+                    ))
+                    .child(column(
+                        if self.compare {
+                            "Direct border"
+                        } else {
+                            "Independent B"
+                        },
+                        right.into_any_element(),
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_3()
+                    .child(
+                        action(
+                            "compare",
+                            if self.compare {
+                                "Return to motion"
+                            } else {
+                                "Compare fixed frames"
+                            },
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.shadow.compare = !this.shadow.compare;
+                            cx.notify();
+                        })),
+                    )
+                    .when(!self.compare, |row| {
+                        row.child(
+                            action("hold", if self.hold { "Resume A" } else { "Pause A" })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.shadow.hold = !this.shadow.hold;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            action(
+                                "easing",
+                                if self.eased {
+                                    "Use linear"
+                                } else {
+                                    "Use ease-in-out"
+                                },
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.shadow.eased = !this.shadow.eased;
+                                cx.notify();
+                            })),
+                        )
+                    }),
+            )
+            .child(if self.compare {
+                "Both frames fixed at ⅛ turn · compare edge, glow and alignment"
+            } else {
+                "2.5 seconds per turn · pause A to check independent clocks"
+            })
+    }
+    pub fn border_button(&self, phase: f32, cx: &Context<Examples>) -> impl IntoElement {
         div()
             .id("animated-generate")
             .cursor_pointer()
@@ -180,5 +330,123 @@ impl ShadowDemo {
                     .justify_center()
                     .child(helper_card),
             )
+    }
+}
+
+#[cfg(all(test, debug_assertions, not(target_family = "wasm")))]
+mod tests {
+    use crate::examples::{Examples, Mode};
+    use gpui::TestAppContext;
+
+    #[gpui::test]
+    fn box_hook_only_requests_frames_for_running_painters(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, _| Examples::new(Mode::Borders));
+        cx.update(|w, cx| {
+            for (hold, reduced, expected) in [
+                (false, false, 2),
+                (true, false, 1),
+                (true, true, 0),
+                (true, false, 1),
+            ] {
+                cx.set_reduce_motion(reduced);
+                view.update(cx, |v, _| v.shadow.hold = hold);
+                w.simulate_next_frame(cx);
+                w.draw(cx).clear(cx);
+                assert_eq!(w.simulate_next_frame(cx), expected);
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn box_hook_buttons_and_fixed_frame_parity(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, _| Examples::new(Mode::Borders));
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        for id in ["loop-a", "hold", "loop-b", "compare"] {
+            let pos = cx.debug_bounds(id).unwrap().center();
+            cx.simulate_mouse_move(pos, None, Default::default());
+            cx.simulate_click(pos, Default::default());
+            cx.update(|w, cx| w.draw(cx).clear(cx));
+        }
+        cx.update(|w, cx| {
+            let demo = &view.read(cx).shadow;
+            assert_eq!(demo.clicks, 2);
+            assert!(demo.hold && demo.compare);
+            let draws = &w.rendered_scene().shader_draws;
+            assert_eq!(draws.len(), 2);
+            assert_eq!(draws[0].bounds.size, draws[1].bounds.size);
+            assert_eq!(draws[0].data, draws[1].data);
+        });
+    }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod pixels {
+    use gpui::{
+        Context, HeadlessAppContext, NoopTextSystem, Window, div, prelude::*, px, rgb, size,
+    };
+    use std::sync::Arc;
+    use xgpui_shader::{BoxStyles, instanced::AnimatedBorder, painted};
+
+    struct Pair(AnimatedBorder);
+    impl Render for Pair {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let frame = self.0.layer(Default::default(), 0.125).unwrap();
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_around()
+                .bg(rgb(0x101622))
+                .child(
+                    painted()
+                        .w(px(120.))
+                        .h(px(48.))
+                        .rounded(px(999.))
+                        .bg(rgb(0xffffff))
+                        .animated_border(frame.clone()),
+                )
+                .child(
+                    div()
+                        .id("direct")
+                        .w(px(120.))
+                        .h(px(48.))
+                        .rounded(px(999.))
+                        .bg(rgb(0xffffff))
+                        .animated_border(frame),
+                )
+        }
+    }
+    #[test]
+    fn box_hook_matches_painted_pixels_including_glow() {
+        let mut cx = HeadlessAppContext::with_platform(
+            Arc::new(NoopTextSystem::new()),
+            Arc::new(()),
+            gpui_platform::current_headless_renderer,
+        );
+        let h = cx
+            .open_window(size(px(320.), px(88.)), |_, cx| {
+                cx.new(|_| Pair(AnimatedBorder::new().unwrap()))
+            })
+            .unwrap();
+        cx.simulate_window_scale_factor_change(h.into(), 1.);
+        cx.update_window(h.into(), |_, w, cx| w.draw(cx).clear(cx))
+            .unwrap();
+        let image = cx.capture_screenshot(h.into()).unwrap();
+        assert!(image.get_pixel(80, 44).0[0] > 245);
+        let mut glow = false;
+        for y in 0..88 {
+            for x in 0..160 {
+                let a = image.get_pixel(x, y).0;
+                let b = image.get_pixel(x + 160, y).0;
+                if !(20..68).contains(&y) || !(20..140).contains(&x) {
+                    glow |= b[2] > 65;
+                }
+                assert!(
+                    a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 2),
+                    "({x},{y}) {a:?} vs {b:?}"
+                );
+            }
+        }
+        assert!(glow, "highlight must extend outside the face");
     }
 }

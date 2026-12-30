@@ -36,6 +36,7 @@ mod assets;
 #[doc(hidden)]
 pub mod bench_metrics;
 mod bounds_tree;
+mod box_paint;
 mod color;
 mod element;
 mod elements;
@@ -150,6 +151,7 @@ pub use refineable::*;
 pub use scene::*;
 pub use shared_uri::*;
 pub use spring::*;
+pub use box_paint::*;
 pub use style::*;
 pub use styled::*;
 pub use subscription::*;

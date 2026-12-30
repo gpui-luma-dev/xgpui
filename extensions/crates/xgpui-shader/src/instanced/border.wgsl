@@ -1,4 +1,4 @@
-struct Parameters { shape: vec4<f32>, metrics: vec4<f32>, track: vec4<f32>, first: vec4<f32>, second: vec4<f32> }
+struct Parameters { shape: vec4<f32>, metrics: vec4<f32>, track: vec4<f32>, first: vec4<f32>, second: vec4<f32>, radii: vec4<f32> }
 fn distance_to_box(p: vec2<f32>, half_size: vec2<f32>, radius: f32) -> f32 {
     let r = clamp(radius, 0., min(half_size.x, half_size.y));
     let q = abs(p) - half_size + vec2(r);
@@ -9,7 +9,8 @@ fn shade(input: ShaderInput, p: Parameters) -> vec4<f32> {
     if (p.metrics.y <= 0.) { return vec4(0.); }
     let half_size = p.shape.xy * 0.5;
     let local = input.uv * input.size - vec2(3. * p.shape.w) - half_size;
-    var d = distance_to_box(local,half_size,p.metrics.x);
+    let radius = select(select(p.radii.x,p.radii.y,local.x>0.),select(p.radii.w,p.radii.z,local.x>0.),local.y>0.);
+    var d = distance_to_box(local,half_size,radius);
     if (p.shape.z > 0.) { d = corner_distance(local, half_size, p.metrics.x, p.shape.z).x; }
     let aa = 0.5 / input.scale_factor;
     let coverage = (1.-smoothstep(-aa,aa,d)) * smoothstep(-p.metrics.y-aa,-p.metrics.y+aa,d);

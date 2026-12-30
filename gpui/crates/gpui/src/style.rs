@@ -11,6 +11,7 @@ use crate::{
     Pixels, Point, PointRefinement, Rgba, SharedString, Size, SizeRefinement, Styled, TextRun,
     Window, black, phi, point, px, quad, rems, size,
 };
+use crate::{BoxPaint, BoxPaint as BoxPaintRefinement, PaintedBox};
 use gpui_util::collections::FxHashSet;
 use refineable::Refineable;
 use schemars::JsonSchema;
@@ -290,6 +291,9 @@ pub struct Style {
 
     /// Box shadow of the element
     pub box_shadow: Vec<BoxShadow>,
+    /// Optional runtime painters for the resolved element box.
+    #[refineable]
+    pub box_paint: BoxPaint,
 
     /// The text style of this element
     #[refineable]
@@ -724,6 +728,18 @@ impl Style {
         cx: &mut App,
         continuation: impl FnOnce(&mut Window, &mut App),
     ) {
+        self.paint_with_id(None, bounds, window, cx, continuation)
+    }
+
+    /// Like paint, supplying the element's identity for stateful painters.
+    pub fn paint_with_id(
+        &self,
+        element_id: Option<&crate::GlobalElementId>,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+        continuation: impl FnOnce(&mut Window, &mut App),
+    ) {
         #[cfg(debug_assertions)]
         if self.debug_below {
             cx.set_global(DebugBelow)
@@ -740,10 +756,28 @@ impl Style {
             .to_pixels(rem_size)
             .clamp_radii_for_quad_size(bounds.size);
 
+        let slots = self.box_paint.slots();
+        let mut area = slots.map(|_| PaintedBox {
+            bounds,
+            corner_radii,
+            border_widths: self.border_widths.to_pixels(rem_size),
+            style: self,
+            element_id,
+            painter_index: 0,
+        });
+        if let (Some(area), Some(list)) = (&mut area, slots.and_then(|s| s.behind.as_ref())) {
+            for (i, p) in list.iter().enumerate() {
+                area.draw(p, 2 + i * 2, window, cx);
+            }
+        }
         window.paint_drop_shadows(bounds, corner_radii, &self.box_shadow);
 
         let background_color = self.background.as_ref().and_then(Fill::color);
-        if background_color.is_some_and(|color| !color.is_transparent()) {
+        let filled = area
+            .as_mut()
+            .zip(slots.and_then(|s| s.background.as_ref()))
+            .is_some_and(|(a, p)| a.draw(p, 0, window, cx));
+        if !filled && background_color.is_some_and(|color| !color.is_transparent()) {
             let mut border_color = match background_color {
                 Some(color) => match color.tag {
                     BackgroundTag::Solid
@@ -773,7 +807,11 @@ impl Style {
 
         continuation(window, cx);
 
-        if self.is_border_visible() {
+        let bordered = area
+            .as_mut()
+            .zip(slots.and_then(|s| s.border.as_ref()))
+            .is_some_and(|(a, p)| a.draw(p, 1, window, cx));
+        if !bordered && self.is_border_visible() {
             let border_widths = self.border_widths.to_pixels(rem_size);
             let mut background = self.border_color.unwrap_or_default();
             background.a = 0.;
@@ -787,6 +825,11 @@ impl Style {
             ));
         }
 
+        if let (Some(area), Some(list)) = (&mut area, slots.and_then(|s| s.above.as_ref())) {
+            for (i, p) in list.iter().enumerate() {
+                area.draw(p, 3 + i * 2, window, cx);
+            }
+        }
         #[cfg(debug_assertions)]
         if self.debug_below {
             cx.remove_global::<DebugBelow>();
@@ -838,6 +881,7 @@ impl Default for Style {
             border_style: BorderStyle::default(),
             corner_radii: Corners::default(),
             box_shadow: Default::default(),
+            box_paint: Default::default(),
             text: TextStyleRefinement::default(),
             mouse_cursor: None,
             opacity: None,

@@ -7,6 +7,7 @@ use xgpui_shader::{Gradient, GradientKind, GradientStop, MeshGradient, SolidColo
 use xgpui_shader::{Paint, WindowPaintExt, painted};
 #[cfg(feature = "portable-shaders")]
 mod brushes;
+mod boxes;
 mod checks;
 mod corners;
 mod corner_checks;
@@ -74,6 +75,9 @@ fn gradient_stops() -> Vec<GradientStop> {
 struct Options {
     #[arg(long)]
     headless: bool,
+    /// Paint ordinary GPUI boxes or run their benchmark.
+    #[arg(long = "box", conflicts_with_all = ["freeform", "corners", "effect", "portable_shader", "png"])]
+    boxes: bool,
     /// Compare circular and transformed freeform points.
     #[arg(long, conflicts_with_all = ["headless", "corners", "effect"])]
     freeform: bool,
@@ -921,6 +925,9 @@ fn main() -> Result<()> {
         (1..=10000).contains(&options.frames),
         "frames must be 1..=10000"
     );
+    if options.boxes && options.headless {
+        return boxes::bench(options.frames, options.wgpu);
+    }
     if options.headless && options.corners {
         return corner_checks::run(options.frames, options.wgpu, options.png.as_deref());
     }
@@ -934,6 +941,18 @@ fn main() -> Result<()> {
         );
     }
     gpui_platform::application().run(move |cx: &mut App| {
+        if options.boxes {
+            let bounds = Bounds::centered(None, size(px(930.), px(700.)), cx);
+            cx.open_lab_window(WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..Default::default()
+            }, |window, cx| {
+                window.set_lab_title("XGPUI Paint Lab · Box paints");
+                cx.new(boxes::Boxes::new)
+            }).expect("open box lab");
+            cx.activate(true);
+            return;
+        }
         if options.freeform {
             let bounds = Bounds::centered(None, size(px(1000.), px(800.)), cx);
             cx.open_lab_window(WindowOptions {

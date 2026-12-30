@@ -117,7 +117,7 @@ impl Render for Examples {
         } else {
             self.paused_at
         };
-        if self.animated && !matches!(self.mode, Mode::Composition | Mode::Shadows) {
+        if self.animated && !matches!(self.mode, Mode::Composition | Mode::Shadows | Mode::Borders) {
             window.request_animation_frame();
         }
         let mode = self.mode;
@@ -193,9 +193,7 @@ impl Render for Examples {
                 .child(div().w_1_2().child("Native GPUI · one color / fixed falloff"))
                 .child(div().w_1_2().child("Extension helper · gradient shadow / normal children"))))
             .when(mode == Mode::Borders, |el| el.child(div().w_full().flex_1().min_h(px(240.)).bg(rgb(0xf8f9fb)).flex().flex_col().items_center().justify_center().gap_6().text_color(rgb(0x22304a))
-                .child(div().opacity(opacity).child(self.shadow.border_button(t / 2.5, cx)))
-                .child("Blurred highlights · 2.5s rotation · click Generate")
-                .child("Pause freezes motion; Resume continues from the same phase.")))
+                .child(self.shadow.borders(opacity, self.animated, cx))))
             .when(mode == Mode::Shadows, |el| el.child(self.shadow.render(opacity, cx)))
             .when(!matches!(mode, Mode::Shadows | Mode::Borders), |el| el.child(div().id("effect-clip").w_full().flex_1().min_h(px(180.)).overflow_hidden().bg(rgb(if mode == Mode::Shadows { 0xe6ebf3 } else { 0x121c32 })).opacity(opacity)
                 .child(canvas(move |_, _, _| (), move |bounds, _, window, _| {

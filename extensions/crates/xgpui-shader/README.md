@@ -12,6 +12,35 @@ gpui = { package = "xgpui", version = "10.0.0" }
 xgpui-shader = { version = "0.11.1", features = ["portable-shaders"] }
 ```
 
+## Painting an interactive box
+
+In this checkout, import `BoxStyles` to replace a fill or border on any
+`Styled` element. A border paint uses the layout border widths. It can
+draw without a native border color.
+
+```rust,ignore
+use gpui::{prelude::*, *};
+use xgpui_shader::{BoxStyles, BorderLoop, instanced::AnimatedBorder};
+use std::time::Duration;
+
+// Keep the compiled program in view state.
+let program = AnimatedBorder::new()?;
+let motion = BorderLoop::new(&program, Default::default(), Duration::from_millis(2500))?;
+div().id("generate").rounded_full().px_6().py_3()
+    .bg(rgb(0xffffff)).animated_border(motion.paused(paused))
+    .child("Generate")
+```
+
+With `portable-shaders`, the animated layer supplies its own stroke width.
+Use a stable element ID for a running loop. Anonymous boxes show a static
+frame. Each element and painter position keeps its own phase. Pause or
+reduced motion freezes it. The default easing is linear. To synchronize
+with an external clock, pass `program.layer(style, phase)?` directly.
+
+Use `paint_behind` for backdrop blur and `paint_above` for rings. A hover
+refinement replaces a list in full. See `just paint box` for an external
+ring implementation and `just shader borders` for a fixed-frame comparison.
+
 ## Brushes and gradients
 
 Use `painted()` as a styled container with brush backgrounds and borders:

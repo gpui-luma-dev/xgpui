@@ -14,6 +14,10 @@ mod gradient;
 #[cfg(any(target_os = "macos", target_os = "windows", feature = "wgpu"))]
 pub use gradient::{Gradient, GradientKind, GradientStop};
 
+mod box_styles;
+pub use box_styles::BoxStyles;
+#[cfg(feature = "portable-shaders")]
+pub use box_styles::BorderLoop;
 mod paint;
 pub use paint::{Paint, WindowPaintExt};
 mod surface;

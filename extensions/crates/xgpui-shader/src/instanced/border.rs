@@ -37,7 +37,7 @@ impl Default for AnimatedBorderStyle {
 pub struct AnimatedBorderLayer {
     program: AnimatedBorder,
     style: AnimatedBorderStyle,
-    phase: f32,
+    pub(crate) phase: f32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -47,6 +47,7 @@ struct BorderInstance {
     track: [f32; 4],
     first: [f32; 4],
     second: [f32; 4],
+    radii: [f32; 4],
 }
 impl ShaderInstance for BorderInstance {
     const FIELDS: &'static [InstanceField] = &[
@@ -73,6 +74,11 @@ impl ShaderInstance for BorderInstance {
         InstanceField {
             name: "second",
             offset: 64,
+            components: 4,
+        },
+        InstanceField {
+            name: "radii",
+            offset: 80,
             components: 4,
         },
     ];
@@ -125,6 +131,15 @@ impl AnimatedBorderLayer {
         radius: Pixels,
         smoothing: f32,
     ) -> Result<()> {
+        self.paint_box(window, bounds, gpui::Corners::all(radius), smoothing)
+    }
+    pub(crate) fn paint_box(
+        &self,
+        window: &mut Window,
+        bounds: Bounds<Pixels>,
+        r: gpui::Corners<Pixels>,
+        smoothing: f32,
+    ) -> Result<()> {
         let padding = self.style.softness * 3.;
         let effect_bounds = Bounds::new(
             bounds.origin - gpui::point(padding, padding),
@@ -141,10 +156,16 @@ impl AnimatedBorderLayer {
                     self.style.softness.into(),
                 ],
                 metrics: [
-                    radius.into(),
+                    r.top_left.into(),
                     self.style.width.into(),
                     self.phase,
                     self.style.trail,
+                ],
+                radii: [
+                    r.top_left.into(),
+                    r.top_right.into(),
+                    r.bottom_right.into(),
+                    r.bottom_left.into(),
                 ],
                 track: self.style.track,
                 first: self.style.highlights[0],
