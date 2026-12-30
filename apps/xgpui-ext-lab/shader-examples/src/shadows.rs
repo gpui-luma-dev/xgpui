@@ -18,6 +18,7 @@ pub struct ShadowDemo {
     pub inset: bool,
     pub card_dim: bool,
     pub clicks: usize,
+    pub(crate) expanded: bool,
     hold: bool,
     compare: bool,
 }
@@ -34,6 +35,7 @@ impl ShadowDemo {
             inset: false,
             card_dim: false,
             clicks: 0,
+            expanded: false,
             hold: false,
             compare: false,
         }
@@ -85,7 +87,7 @@ impl ShadowDemo {
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap_5()
+                .gap_2()
                 .child(title)
                 .child(content)
         };
@@ -100,15 +102,25 @@ impl ShadowDemo {
                 .cursor_pointer()
                 .child(label)
         };
-        div()
+        let sweep = div()
             .flex()
-            .flex_col()
             .items_center()
-            .gap_6()
+            .justify_between()
+            .w_full()
+            .h(px(144.))
+            .px_6()
+            .rounded_xl()
+            .bg(rgb(0xffffff))
+            .border_1()
+            .border_color(rgb(0xdde4ef))
+            .child(crate::borders::caption(
+                "Continuous sweep",
+                "Linear · 2.5 s per turn",
+            ))
             .child(
                 div()
                     .flex()
-                    .gap_12()
+                    .gap_6()
                     .opacity(opacity)
                     .child(column(
                         if self.compare {
@@ -130,7 +142,10 @@ impl ShadowDemo {
             .child(
                 div()
                     .flex()
-                    .gap_3()
+                    .flex_col()
+                    .gap_2()
+                    .text_sm()
+                    .items_center()
                     .child(
                         action(
                             "compare",
@@ -154,12 +169,8 @@ impl ShadowDemo {
                                 })),
                         )
                     }),
-            )
-            .child(if self.compare {
-                "Both frames fixed at ⅛ turn · compare edge, glow and alignment"
-            } else {
-                "2.5 seconds per turn · pause A to check independent clocks"
-            })
+            );
+        crate::borders::gallery(sweep, self.expanded, running, opacity, cx)
     }
     pub fn border_button(&self, phase: f32, cx: &Context<Examples>) -> impl IntoElement {
         div()
@@ -321,10 +332,10 @@ mod tests {
         let (view, cx) = cx.add_window_view(|_, _| Examples::new(Mode::Borders));
         cx.update(|w, cx| {
             for (hold, reduced, expected) in [
-                (false, false, 2),
-                (true, false, 1),
+                (false, false, 4),
+                (true, false, 3),
                 (true, true, 0),
-                (true, false, 1),
+                (true, false, 3),
             ] {
                 cx.set_reduce_motion(reduced);
                 view.update(cx, |v, _| v.shadow.hold = hold);
