@@ -19,7 +19,6 @@ pub struct ShadowDemo {
     pub card_dim: bool,
     pub clicks: usize,
     hold: bool,
-    eased: bool,
     compare: bool,
 }
 impl ShadowDemo {
@@ -36,7 +35,6 @@ impl ShadowDemo {
             card_dim: false,
             clicks: 0,
             hold: false,
-            eased: false,
             compare: false,
         }
     }
@@ -46,18 +44,12 @@ impl ShadowDemo {
         running: bool,
         cx: &mut Context<Examples>,
     ) -> impl IntoElement {
-        use xgpui_curve::func::Easing;
         let motion = BorderLoop::new(
             &self.border,
             AnimatedBorderStyle::default(),
             std::time::Duration::from_millis(2500),
         )
-        .expect("valid period")
-        .easing(if self.eased {
-            Easing::EASE_IN_OUT
-        } else {
-            Easing::Linear
-        });
+        .expect("valid period");
         let button = |id: &'static str| {
             div()
                 .id(id)
@@ -160,20 +152,6 @@ impl ShadowDemo {
                                     this.shadow.hold = !this.shadow.hold;
                                     cx.notify();
                                 })),
-                        )
-                        .child(
-                            action(
-                                "easing",
-                                if self.eased {
-                                    "Use linear"
-                                } else {
-                                    "Use ease-in-out"
-                                },
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.shadow.eased = !this.shadow.eased;
-                                cx.notify();
-                            })),
                         )
                     }),
             )
