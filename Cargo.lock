@@ -7344,7 +7344,7 @@ dependencies = [
 
 [[package]]
 name = "xgpui-ios"
-version = "8.0.0"
+version = "8.0.1"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -7511,7 +7511,7 @@ dependencies = [
 
 [[package]]
 name = "xgpui-shader"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -7559,7 +7559,7 @@ dependencies = [
 
 [[package]]
 name = "xgpui-web"
-version = "9.0.0"
+version = "9.0.1"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -7588,7 +7588,7 @@ dependencies = [
 
 [[package]]
 name = "xgpui-wgpu"
-version = "9.0.0"
+version = "9.0.1"
 dependencies = [
  "anyhow",
  "ash",
