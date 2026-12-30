@@ -9,7 +9,7 @@ GPUI continues to own layout, input and scene composition.
 ```toml
 [dependencies]
 gpui = { package = "xgpui", version = "10.0.0" }
-xgpui-shader = { version = "0.11.0", features = ["portable-shaders"] }
+xgpui-shader = { version = "0.11.1", features = ["portable-shaders"] }
 ```
 
 ## Brushes and gradients

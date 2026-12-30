@@ -589,16 +589,23 @@ fn transformed_freeform_validates_and_batches_drag_frames() {
             bytemuck::bytes_of(&neutral.parameters)
         );
         let mut scene = Scene::default();
-        let mut ids = std::collections::HashSet::new();
+        // A scene draw retains the shader, but the brush owns the live cache entry.
+        // Keep each brush until the next frame replaces it, even under cache eviction.
+        let mut previous = None;
         for i in 0..120 {
             inputs[count - 1].angle_degrees = i as f32 * 3.;
             inputs[count - 1].stretch = 2. + i as f32 / 20.;
             let brush = Brush::freeform_transformed(&inputs).unwrap();
-            ids.insert(brush.program.id());
+            if let Some(prior) = &previous {
+                assert!(
+                    brush.shares_fill_program(prior),
+                    "{count} points, frame {i}"
+                );
+            }
             scene.insert_primitive(Primitive::Shader(draw(&brush, &quad(), false, 1.)));
+            previous = Some(brush);
         }
         scene.finish();
-        assert_eq!(ids.len(), 1);
         assert_eq!(scene.batches().count(), 1);
     }
 }
