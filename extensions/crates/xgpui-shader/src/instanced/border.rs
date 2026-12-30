@@ -1,4 +1,4 @@
-//! Rotating conic highlights on an analytic rounded border. Animation is host driven.
+//! Highlights moving by arc length along a rounded border.
 use super::*;
 use gpui::px;
 
@@ -7,7 +7,7 @@ use gpui::px;
 pub struct AnimatedBorder {
     program: ShaderProgram<BorderInstance>,
 }
-/// Appearance of a rotating conic border; colors are straight-alpha sRGB.
+/// Appearance of a traveling border highlight; colors are straight-alpha sRGB.
 #[derive(Clone, Debug)]
 pub struct AnimatedBorderStyle {
     /// Width inside the receiver, in logical pixels.
@@ -18,7 +18,7 @@ pub struct AnimatedBorderStyle {
     pub track: [f32; 4],
     /// Two opposite highlight colors.
     pub highlights: [[f32; 4]; 2],
-    /// Width of each fading highlight, as a fraction of one revolution (greater than zero, at most 0.5).
+    /// Width of each fading highlight, as a fraction of the stroke perimeter (greater than zero, at most 0.5).
     pub trail: f32,
 }
 impl Default for AnimatedBorderStyle {
@@ -32,7 +32,7 @@ impl Default for AnimatedBorderStyle {
         }
     }
 }
-/// Validated border frame. Supply phase in turns; advance it from your animation clock.
+/// Validated border frame. Phase starts at right center and increases clockwise in perimeter turns.
 #[derive(Clone)]
 pub struct AnimatedBorderLayer {
     program: AnimatedBorder,

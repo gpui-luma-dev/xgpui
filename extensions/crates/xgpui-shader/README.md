@@ -200,8 +200,11 @@ for parameter limits, backend coverage and migration from the removed beta API n
 
 The `instanced` module draws typed WGSL programs in the host render pass.
 `ShadowPainter` adds programmable rounded-box shadows; `AnimatedBorder` provides
-reusable conic border animation. The application drives animation and reduced
-motion behavior. See [instanced WGSL](https://xgpui.dev/instanced-wgsl-v2.html)
+two highlights traveling clockwise from opposite points on the stroke.
+Phase and trail are fractions of the rounded rectangle’s centerline perimeter.
+Linear phase gives constant speed along straight edges and circular corners.
+For smoothed surfaces the timing follows the underlying circular corners.
+Use `BorderLoop` for automatic timing or supply a phase to `AnimatedBorder::layer`. See [instanced WGSL](https://xgpui.dev/instanced-wgsl-v2.html)
 for complete programs, parameter layouts and backend limits.
 
 ## Selectable typography

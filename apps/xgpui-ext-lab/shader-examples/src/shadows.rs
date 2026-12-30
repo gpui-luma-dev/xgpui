@@ -433,6 +433,20 @@ mod pixels {
             .unwrap();
         let image = cx.capture_screenshot(h.into()).unwrap();
         assert!(image.get_pixel(80, 44).0[0] > 245);
+        // At 1/8 turn, the blue peak travels half a quadrant from the
+        // rightmost point. The pill centerline has radius 23 and a 72 px
+        // straight. Polar angle would place the peak at x=103 instead.
+        let peak = (80..=128)
+            .max_by_key(|&x| {
+                let [r, _, b, _] = image.get_pixel(x, 66).0;
+                i16::from(b) - i16::from(r)
+            })
+            .unwrap();
+        let expected = 80. + (36. + 23. * std::f32::consts::FRAC_PI_2) / 2.;
+        assert!(
+            (peak as f32 + 0.5 - expected).abs() < 2.,
+            "peak at {peak}, expected {expected}"
+        );
         let mut glow = false;
         for y in 0..88 {
             for x in 0..160 {
