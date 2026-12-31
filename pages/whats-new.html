@@ -20,6 +20,15 @@
 </aside>
 <main id="content" tabindex="-1">
 <p><a href="index.html">← Overview</a></p><article class="extension-document"><h1 id="whats-new">What's new</h1>
+<h2 id="xgpui-10-1-0">XGPUI 10.1.0 — paint an element’s background, border and rings</h2>
+<p>Give a button a gradient fill, a focus ring or a moving highlight without wrapping its contents in another element. The painters share the button’s bounds and rounded corners. Hover and focus styles can replace individual effects.</p>
+<ul>
+<li><a href="extension-paints.html#box-paint">Paint a box</a> with <code>xgpui</code> 10.1.0 and <code>xgpui-shader</code> 0.12.0. Run <code>just paint box</code> for layering and <code>just shader borders</code> to compare motion around corners.</li>
+<li><a href="high-gamut-windows.html#wide-box">Use a Display P3 fill</a> with <code>xgpui-gamut</code> 0.13.0. Update shader and gamut together if you use both.</li>
+<li><code>xgpui-media</code> 0.14.1 and <code>xgpui-canvas</code> 0.11.1 update their dependency requirements. Existing platform and renderer versions remain compatible.</li>
+</ul>
+<p><strong>Upgrading from 10.0?</strong> Builders keep working. Exhaustive literals and patterns for <code>Style</code> and <code>StyleRefinement</code> need a <a href="gpui-public-api.html#box-paint">source change</a>.</p>
+<p><a href="https://github.com/gpui-luma-dev/xgpui/issues/691">Release issue #691</a> · <a href="https://github.com/gpui-luma-dev/xgpui/releases">GitHub releases</a></p>
 <h2 id="xgpui-10-0-0">XGPUI 10.0.0 — wide color on Wayland and desktop integration</h2>
 <p><strong>Upgrading from 9.x?</strong> XGPUI now exposes AccessKit 0.25. Update your platform and extension crates together so they share the same window, element and accessibility types. See <a href="gpui-public-api.html#core-10-accesskit">how to migrate</a>.</p>
 <ul>

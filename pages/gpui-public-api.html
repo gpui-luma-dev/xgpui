@@ -38,12 +38,17 @@ existing APIs. That integration is awaiting final public API approval. Its
 links the original GPUI commits and pull requests.</p>
 <p>The maintained XGPUI feature changes below are compared with pre-feature main
 <code>9b64657</code>.</p>
+<h2 id="box-paint">Style literals and custom painters in 10.1</h2>
+<p>Both <code>Style</code> and <code>StyleRefinement</code> gained a public <code>box_paint</code> field. Add <code>box_paint: Default::default()</code> to exhaustive literals or finish them with <code>..Default::default()</code>. Bind the field or include <code>..</code> in exhaustive patterns. Existing builders and literals with a default tail need no edits.</p>
+<p>Use <code>BoxPaint::edit</code> to set slots and <code>slots()</code> to inspect them. A <code>Painter::Custom</code> callback cannot be serialized. Save effect parameters and rebuild the painter after loading. <code>Painter::Native</code> can round-trip.</p>
+<p>Implement <code>BoxPainter::paint</code> to draw with the bounds, radii and border widths in <code>PaintedBox</code>. Its <code>trace</code>, <code>fill_path</code> and <code>border_path</code> helpers follow the resolved geometry. For a transparent border, return false from <code>is_border_visible</code> to avoid insetting the overflow clip.</p>
+<p>Custom elements must call <code>Style::paint_with_id</code> around their contents for stateful effects. Apply opacity around the call and clip overflow around the contents. Anonymous elements can keep using <code>Style::paint</code>. See <a href="extension-paints.html#box-paint">box painting on a button</a>.</p>
 <h2 id="core-10-accesskit">Upgrading to XGPUI 10</h2>
 <p>AccessKit 0.25 lets the updated Unix adapter report disabled controls correctly. GPUI exposes AccessKit through <code>gpui::accesskit</code> and uses its types in accessibility trees, actions and platform callbacks. A node built with 0.24 cannot be passed to a function expecting 0.25, even if the two types look identical.</p>
 <h3>Keep one set of GPUI types</h3>
 <p>Update your direct dependencies in <code>Cargo.toml</code>. For example, a desktop application using the shell can start with these entries and keep its existing features.</p>
 <pre><code class="language-toml">[dependencies]
-gpui = { package = "xgpui", version = "10.0.0" }
+gpui = { package = "xgpui", version = "10.1.0" }
 gpui_platform = { package = "xgpui-platform", version = "9.0.0" }
 xgpui-shell = "0.10.0"
 </code></pre>
