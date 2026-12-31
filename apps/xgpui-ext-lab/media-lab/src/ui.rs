@@ -51,32 +51,26 @@ fn metric(label: impl Into<SharedString>, value: impl Into<SharedString>) -> Div
 fn mib(bytes: usize) -> String {
     format!("{:.1} MiB", bytes as f32 / (1024. * 1024.))
 }
-pub(crate) fn checker() -> impl IntoElement {
-    canvas(
-        |_, _, _| (),
-        |bounds, (), window, _| {
-            let tile = 24.;
-            for y in 0..(f32::from(bounds.size.height) / tile).ceil() as i32 {
-                for x in 0..(f32::from(bounds.size.width) / tile).ceil() as i32 {
-                    let origin = bounds.origin + point(px(x as f32 * tile), px(y as f32 * tile));
-                    let rect = Bounds::new(
-                        origin,
-                        size(
-                            px(tile).min(bounds.right() - origin.x),
-                            px(tile).min(bounds.bottom() - origin.y),
-                        ),
-                    );
-                    window.paint_quad(fill(
-                        rect,
-                        rgb(if (x + y) % 2 == 0 { 0x20282b } else { 0x252e31 }),
-                    ));
-                }
-            }
-        },
-    )
-    .absolute()
-    .size_full()
+struct Checker;
+
+impl BoxPainter for Checker {
+    fn paint(&self, area: &PaintedBox, window: &mut Window, _: &mut App) {
+        // Native checkerboard leaves alternate tiles transparent and measures
+        // its pitch in device pixels. Anchor both fills to the viewport.
+        let pitch = 24. * window.scale_factor();
+        for background in [rgb(0x20282b).into(), checkerboard(rgb(0x252e31), pitch)] {
+            let mut tile = fill(area.bounds, background);
+            tile.corner_radii = area.corner_radii;
+            window.paint_quad(tile);
+        }
+    }
 }
+
+pub(crate) fn checker<T: Styled>(mut viewport: T) -> T {
+    viewport.style().box_paint.edit().background = Some(Checker.into());
+    viewport
+}
+
 impl Lab {
     fn comparison(
         &self,
@@ -103,7 +97,7 @@ impl Lab {
             .h(px(height))
             .overflow_hidden()
             .cursor_crosshair()
-            .child(checker())
+            .map(checker)
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                 let delta = f32::from(event.delta.pixel_delta(px(24.)).y);
                 this.zoom = (this.zoom * (delta * 0.002).clamp(-1., 1.).exp()).clamp(0.1, 4.);
@@ -343,7 +337,7 @@ impl Lab {
                         .w(px(w))
                         .h(px(72.))
                         .overflow_hidden()
-                        .child(checker())
+                        .map(checker)
                         .child(
                             image_view(image.clone())
                                 .w(px(w))
@@ -788,5 +782,47 @@ impl Render for Lab {
             );
         }
         root.child(div().text_xs().text_color(rgb(MUTED)).child(if cx.reduce_motion(){"Reduced motion is enabled; zoom sweep is paused."}else{"Generated offline samples · SDR sRGB · Native atlas is the baseline · No GPU-time or total-memory claim"}))
+    }
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
+#[::core::prelude::v1::test]
+fn checkerboard_uses_viewport_origin_logical_pitch_and_rounded_corners() {
+    use std::sync::Arc;
+    struct Preview;
+    impl Render for Preview {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .bg(black())
+                .p(px(8.))
+                .child(div().size(px(64.)).rounded(px(16.)).map(checker))
+        }
+    }
+    let mut cx = HeadlessAppContext::with_platform(
+        Arc::new(NoopTextSystem::new()),
+        Arc::new(()),
+        gpui_platform::current_headless_renderer,
+    );
+    let h = cx
+        .open_window(size(px(80.), px(80.)), |_, cx| cx.new(|_| Preview))
+        .unwrap();
+    for scale in [1, 2] {
+        cx.simulate_window_scale_factor_change(h.into(), scale as f32);
+        cx.update_window(h.into(), |_, w, cx| w.draw(cx).clear(cx))
+            .unwrap();
+        let image = cx.capture_screenshot(h.into()).unwrap();
+        for (x, y, expected) in [
+            (8, 8, [0, 0, 0]),
+            (31, 20, [32, 40, 43]),
+            (32, 20, [37, 46, 49]),
+            (32, 32, [32, 40, 43]),
+        ] {
+            let actual = image.get_pixel(x * scale, y * scale).0;
+            assert!(
+                actual.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1),
+                "scale {scale}, ({x}, {y}): {actual:?}"
+            );
+        }
     }
 }

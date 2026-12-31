@@ -1,7 +1,7 @@
 //! Opt-in direct main-pass wide SDR fills. Retain a painter or clone it to share batches.
 use crate::{WideColor, color::*};
 use anyhow::{Result, ensure};
-use gpui::{Bounds, Pixels, Window};
+use gpui::{App, Bounds, BoxPainter, Corners, PaintedBox, Painter, Pixels, Window};
 use std::sync::OnceLock;
 use xgpui_shader::instanced::{InstanceField, ShaderInstance, ShaderProgram, WindowShaderExt};
 
@@ -135,7 +135,53 @@ fn checked(values: [f64; 4]) -> Result<[f32; 4]> {
 pub struct WidePainter {
     program: ShaderProgram<Parameters>,
 }
+fn solid_parameters(color: &WideColor) -> Parameters {
+    Parameters {
+        first: color.rgba,
+        second: color.rgba,
+        axis: [0.; 4],
+        options: [0.; 4],
+        shape: [0.; 4],
+    }
+}
+
+struct WideBackground {
+    painter: WidePainter,
+    parameters: Parameters,
+}
+
+impl BoxPainter for WideBackground {
+    fn paint(&self, area: &PaintedBox, window: &mut Window, _: &mut App) {
+        if let Err(error) =
+            self.painter
+                .paint(window, area.bounds, area.corner_radii, self.parameters)
+        {
+            eprintln!("wide background: {error}");
+        }
+    }
+}
+
 impl WidePainter {
+    /// Requires a window presenting wide SDR.
+    /// A Display P3 background for the receiving box's resolved corners and opacity.
+    pub fn color_background(&self, color: &WideColor) -> Painter {
+        WideBackground {
+            painter: self.clone(),
+            parameters: solid_parameters(color),
+        }
+        .into()
+    }
+
+    /// Requires a window presenting wide SDR.
+    /// A two-stop wide background with the same interpolation as `paint_gradient`.
+    pub fn gradient_background(&self, gradient: &WideGradient) -> Painter {
+        WideBackground {
+            painter: self.clone(),
+            parameters: gradient.parameters,
+        }
+        .into()
+    }
+
     pub fn new() -> Result<Self> {
         static PROGRAM: OnceLock<std::result::Result<ShaderProgram<Parameters>, String>> =
             OnceLock::new();
@@ -161,14 +207,12 @@ impl WidePainter {
         radius: Pixels,
         color: &WideColor,
     ) -> Result<()> {
-        let parameters = Parameters {
-            first: color.rgba,
-            second: color.rgba,
-            axis: [0.; 4],
-            options: [0.; 4],
-            shape: [0.; 4],
-        };
-        self.paint(window, bounds, radius, parameters)
+        self.paint(
+            window,
+            bounds,
+            Corners::all(radius),
+            solid_parameters(color),
+        )
     }
     /// Paint a two-stop gradient. Mapping precedes host output association.
     pub fn paint_gradient(
@@ -178,13 +222,13 @@ impl WidePainter {
         radius: Pixels,
         gradient: &WideGradient,
     ) -> Result<()> {
-        self.paint(window, bounds, radius, gradient.parameters)
+        self.paint(window, bounds, Corners::all(radius), gradient.parameters)
     }
     fn paint(
         &self,
         window: &mut Window,
         bounds: Bounds<Pixels>,
-        radius: Pixels,
+        radii: Corners<Pixels>,
         mut parameters: Parameters,
     ) -> Result<()> {
         let [x, y, w, h] = [
@@ -193,18 +237,24 @@ impl WidePainter {
             f32::from(bounds.size.width),
             f32::from(bounds.size.height),
         ];
-        let radius = f32::from(radius);
+        let radii = [
+            radii.top_left,
+            radii.top_right,
+            radii.bottom_right,
+            radii.bottom_left,
+        ]
+        .map(f32::from);
         ensure!(
-            [x, y, w, h, radius].iter().all(|v| v.is_finite())
+            [x, y, w, h].iter().all(|v| v.is_finite())
                 && w >= 0.
                 && h >= 0.
-                && radius >= 0.,
+                && radii.iter().all(|r| r.is_finite() && *r >= 0.),
             "invalid wide fill bounds or radius"
         );
         if w == 0. || h == 0. {
             return Ok(());
         }
-        parameters.shape[0] = radius.min(w.min(h) * 0.5);
+        parameters.shape = radii.map(|r| r.min(w.min(h) * 0.5));
         window.paint_custom_shader(bounds, &self.program, parameters)
     }
 }

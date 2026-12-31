@@ -2,7 +2,7 @@ use gpui::{prelude::*, *};
 use std::sync::Arc;
 use web_time::Instant;
 use xgpui_shader::{
-    Gradient, GradientStop, MeshGradient, MeshGrid, Paint, SolidColor, WindowPaintExt, painted,
+    Gradient, GradientStop, MeshGradient, MeshGrid, Paint, SolidColor, WindowPaintExt, BoxStyles,
     shader_paint::{ShaderParameters, ShaderProgram},
 };
 
@@ -163,14 +163,14 @@ fn card(label: &'static str, paint: Paint, opacity: f32) -> impl IntoElement {
                 .flex_col()
                 .gap_2()
                 .child(
-                    painted()
+                    div()
                         .w_full()
                         .h(px(120.0))
                         .rounded_lg()
-                        .bg_paint(paint.clone()),
+                        .background_paint(paint.clone()),
                 )
                 .child(
-                    painted()
+                    div()
                         .w_full()
                         .h(px(65.0))
                         .rounded_lg()

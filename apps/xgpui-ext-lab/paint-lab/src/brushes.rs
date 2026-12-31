@@ -1,6 +1,6 @@
 //! Fixed main-pass brush examples, independent of the legacy paint editor.
 use gpui::{prelude::*, *};
-use xgpui_shader::{BlendMode, Brush, BrushPoint, BrushStop, LayerEffect, Noise, painted};
+use xgpui_shader::{BlendMode, BoxStyles, Brush, BrushPoint, BrushStop, LayerEffect, Noise, painted};
 
 pub fn gallery(lab: &super::Lab, cx: &mut Context<super::Lab>) -> impl IntoElement {
     let stops = vec![
@@ -297,14 +297,16 @@ fn backdrop_demo(lab: &super::Lab, cx: &mut Context<super::Lab>) -> impl IntoEle
                     .size_full(),
                 )
                 .child(
-                    painted()
+                    div()
                         .absolute()
                         .left(px(96.))
                         .top(px(16.))
                         .w(px(248.))
                         .h(px(112.))
                         .rounded(px(16.))
-                        .backdrop_blur(xgpui_shader::BackdropBlur::new(px(if disabled { 0. } else { 16. })).unwrap())
+                        .paint_behind(vec![xgpui_shader::BackdropBlur::new(px(if disabled { 0. } else { 16. }))
+                            .unwrap()
+                            .into()])
                         .bg(gpui::rgba(0xffffff24))
                         .border_1()
                         .border_color(gpui::rgba(0xffffff90))

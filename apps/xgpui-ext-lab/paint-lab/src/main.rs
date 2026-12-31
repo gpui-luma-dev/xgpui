@@ -4,7 +4,9 @@ use clap::{Parser, ValueEnum};
 use gpui::{prelude::*, *};
 use std::{collections::HashMap, sync::Arc, time::Instant};
 use xgpui_shader::{Gradient, GradientKind, GradientStop, MeshGradient, SolidColor};
-use xgpui_shader::{Paint, WindowPaintExt, painted};
+use xgpui_shader::{BoxStyles, Paint, WindowPaintExt};
+#[cfg(test)]
+use xgpui_shader::painted;
 #[cfg(feature = "portable-shaders")]
 mod brushes;
 mod boxes;
@@ -827,12 +829,12 @@ impl Render for Lab {
             .enumerate()
         {
             let p = paint.clone();
-            let mut tile = painted().relative().w(px(320.)).h(px(240.));
+            let mut tile = div().relative().w(px(320.)).h(px(240.));
             match index {
                 0 => {
                     tile = tile
                         .rounded_3xl()
-                        .bg_paint(p)
+                        .background_paint(p)
                         .flex()
                         .items_center()
                         .justify_center()

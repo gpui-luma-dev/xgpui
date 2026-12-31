@@ -43,6 +43,13 @@ adds a dependency on `xgpui-shader` and draws supported solids/gradients directl
 in the host render pass. The default `WideColor` producer retains its texture
 preparation path.
 
+For a window presenting wide SDR, set the background on the styled element
+with `tile.style().box_paint.edit().background = Some(painter.color_background(&color))`
+or use `painter.gradient_background(&gradient)`. Both use the receiving
+box’s four corner radii, clip and opacity. Keep the sRGB fallback when
+wide presentation is unavailable. See `just gamut instanced-gradient`
+and `just color`.
+
 CPU conversions, gamut mapping and gradient sampling come from `xgpui-color`.
 GPU adapters have their own finite-value and geometry limits; CPU color values
 are not automatically valid upload parameters.

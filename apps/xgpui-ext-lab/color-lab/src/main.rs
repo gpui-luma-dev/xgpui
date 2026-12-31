@@ -47,8 +47,10 @@ impl Render for ColorLab {
                     .child(div().flex().w_full().h(px(46.)).children(p3.rgba.into_iter().map(|[r,g,b,a]| {
                         let rgb=EncodedRgb::new(RgbSpace::DisplayP3,[r as f64,g as f64,b as f64]).unwrap().decode().unwrap().components();
                         let color=WideColor::linear_p3([rgb[0] as f32,rgb[1] as f32,rgb[2] as f32,a]).unwrap();
-                        let painter=self.painter.clone().unwrap();
-                        div().flex_1().h_full().child(canvas(|_,_,_|(),move |bounds,_,window,_| {painter.paint_color(window,bounds,px(0.),&color).expect("native P3 swatch");}).size_full())
+                        let painter = self.painter.as_ref().unwrap();
+                        let mut swatch = div().flex_1().h_full();
+                        swatch.style().box_paint.edit().background = Some(painter.color_background(&color));
+                        swatch
                     }))))
             }))
             .child("32 discrete reference samples per row, shared with the Wasm demo. P3 samples map to P3; sRGB samples map to sRGB. Alpha composites over the same background. Native P3 requires wide SDR without a known display restriction. Display reporting does not verify calibration.")

@@ -163,7 +163,7 @@ fn native_gradients_match_cpu_mapping_alpha_hue_clip_and_rounding() {
                 let reference =
                     LinearGradient::new(start, end, colors, RgbSpace::DisplayP3, model).unwrap();
                 let mut parameters = gradient.parameters;
-                parameters.shape[0] = 2.;
+                parameters.shape = [0., 3., 4., 2.];
                 let mut d = draw(&painter, parameters);
                 d.opacity = 0.7;
                 d.content_mask.bounds.size.width = ScaledPixels(14.);
@@ -180,9 +180,15 @@ fn native_gradients_match_cpu_mapping_alpha_hue_clip_and_rounding() {
                     .render_scene_to_image(&scene, size(DevicePixels(16), DevicePixels(8)))
                     .unwrap();
                 for (x, y, pixel) in image.enumerate_pixels() {
-                    let qx = (x as f64 + 0.5 - 8.).abs() - 8. + 2.;
-                    let qy = (y as f64 + 0.5 - 4.).abs() - 4. + 2.;
-                    let distance = qx.max(0.).hypot(qy.max(0.)) + qx.max(qy).min(0.) - 2.;
+                    let radius = match (x < 8, y < 4) {
+                        (true, true) => 0.,
+                        (false, true) => 3.,
+                        (false, false) => 4.,
+                        (true, false) => 2.,
+                    };
+                    let qx = (x as f64 + 0.5 - 8.).abs() - 8. + radius;
+                    let qy = (y as f64 + 0.5 - 4.).abs() - 4. + radius;
+                    let distance = qx.max(0.).hypot(qy.max(0.)) + qx.max(qy).min(0.) - radius;
                     let coverage = if x >= 14 {
                         0.
                     } else {

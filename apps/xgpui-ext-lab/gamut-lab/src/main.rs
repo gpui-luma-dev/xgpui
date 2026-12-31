@@ -4,7 +4,7 @@ use anyhow::{Result, ensure};
 use clap::Parser;
 use gpui::{prelude::*, *};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
-use xgpui_shader::{SolidColor, painted};
+use xgpui_shader::{BoxStyles, SolidColor};
 mod checks;
 use xgpui_gamut::{
     WideColor,
@@ -70,68 +70,46 @@ impl Lab {
         }
     }
     fn surface(&self, x: f32, y: f32, w: f32, h: f32, color: [f64; 4]) -> AnyElement {
-        if self.wide
-            && let Some(painter) = self.painter.clone() {
-                let gradient = if self.gradient {
-                    let first = LinearRgba::new(
-                        LinearRgb::new(RgbSpace::DisplayP3, [color[0], color[1], color[2]])
-                            .unwrap(),
-                        color[3],
-                    )
-                    .unwrap();
-                    let second = LinearRgba::new(
-                        LinearRgb::new(RgbSpace::DisplayP3, [color[2], color[0], color[1]])
-                            .unwrap(),
-                        color[3],
-                    )
-                    .unwrap();
-                    Some(
-                        WideGradient::linear(
-                            [0., 0.],
-                            [1., 0.],
-                            [first, second],
-                            ColorInterpolation::Oklab,
-                            GamutMapping::ReduceChroma,
-                        )
-                        .unwrap(),
-                    )
-                } else {
-                    None
-                };
-                let solid = WideColor::linear_p3(color.map(|v| v as f32)).unwrap();
-                return div()
-                    .absolute()
-                    .left(px(x))
-                    .top(px(y))
-                    .w(px(w))
-                    .h(px(h))
-                    .opacity(self.opacity)
-                    .child(
-                        canvas(
-                            |_, _, _| (),
-                            move |bounds, _, window, _| {
-                                let result = if let Some(gradient) = &gradient {
-                                    painter.paint_gradient(window, bounds, px(16.), gradient)
-                                } else {
-                                    painter.paint_color(window, bounds, px(16.), &solid)
-                                };
-                                result.expect("instanced wide fill");
-                            },
-                        )
-                        .size_full(),
-                    )
-                    .into_any_element();
-            }
-        painted()
+        let mut tile = div()
             .absolute()
             .left(px(x))
             .top(px(y))
             .w(px(w))
             .h(px(h))
-            .rounded_2xl()
-            .opacity(self.opacity)
-            .bg_paint(self.source(color))
-            .into_any_element()
+            .rounded(px(16.))
+            .opacity(self.opacity);
+        if self.wide
+            && let Some(painter) = &self.painter
+        {
+            let background = if self.gradient {
+                let first = LinearRgba::new(
+                    LinearRgb::new(RgbSpace::DisplayP3, [color[0], color[1], color[2]]).unwrap(),
+                    color[3],
+                )
+                .unwrap();
+                let second = LinearRgba::new(
+                    LinearRgb::new(RgbSpace::DisplayP3, [color[2], color[0], color[1]]).unwrap(),
+                    color[3],
+                )
+                .unwrap();
+                let gradient = WideGradient::linear(
+                    [0., 0.],
+                    [1., 0.],
+                    [first, second],
+                    ColorInterpolation::Oklab,
+                    GamutMapping::ReduceChroma,
+                )
+                .unwrap();
+                painter.gradient_background(&gradient)
+            } else {
+                let solid = WideColor::linear_p3(color.map(|v| v as f32)).unwrap();
+                painter.color_background(&solid)
+            };
+            tile.style().box_paint.edit().background = Some(background);
+        } else {
+            tile = tile.background_paint(self.source(color));
+        }
+        tile.into_any_element()
     }
     fn button(
         &self,
