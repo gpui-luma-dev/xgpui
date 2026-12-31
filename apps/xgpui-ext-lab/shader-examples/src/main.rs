@@ -1,6 +1,7 @@
 use xgpui_ext_lab::{LabApp, LabWindowTitle};
 #[cfg(all(target_family = "wasm", target_feature = "atomics"))]
 compile_error!("shader examples keep browser GPU handles on a single non-atomic WASM thread");
+mod borders;
 mod examples;
 mod shadows;
 mod typography;
@@ -104,6 +105,7 @@ fn open(mode: examples::Mode, wide_gamut: bool, cx: &mut App) {
         cx.activate(true);
         return;
     }
+    xgpui_ext_lab::bind_focus_keys(cx);
     cx.open_lab_window(options, |window, cx| {
         window.set_lab_title("Instanced WGSL · Shader Examples");
         cx.new(|_| examples::Examples::new(mode))

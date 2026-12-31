@@ -54,7 +54,7 @@ impl Mode {
             Self::Particles => "03 / Instanced particle field",
             Self::Composition => "04 / Order, clipping and opacity",
             Self::Shadows => "05 / Shadow falloff and color",
-            Self::Borders => "06 / Soft animated borders",
+            Self::Borders => "06 / Border motion",
         }
     }
 }
@@ -117,10 +117,16 @@ impl Render for Examples {
         } else {
             self.paused_at
         };
-        if self.animated && !matches!(self.mode, Mode::Composition | Mode::Shadows) {
+        if self.animated && !matches!(self.mode, Mode::Composition | Mode::Shadows | Mode::Borders) {
             window.request_animation_frame();
         }
         let mode = self.mode;
+        let pause_label = match (mode, self.animated) {
+            (Mode::Borders, true) => "Pause loops",
+            (Mode::Borders, false) => "Resume loops",
+            (_, true) => "Pause",
+            (_, false) => "Resume",
+        };
         let clip_composition = self.clip_composition;
         let program = match mode {
             Mode::Minimal | Mode::Typography => self.minimal.clone(),
@@ -151,9 +157,9 @@ impl Render for Examples {
                         })))))
             .child(div().text_sm().child(if cfg!(target_family = "wasm") { "WASM · wgpu" } else { "Local app · native renderer" }))
             .child(div().text_2xl().child(mode.title()))
-            .child(if mode == Mode::Borders { "Soft blue and orange highlights orbit a neutral pill border. Normal button content stays interactive." } else if mode == Mode::Shadows { "Standard GPUI on the left; the extension helper on the right. Both cards contain normal interactive children." } else if mode == Mode::Composition { "Compare the same overlapping shapes with clipping on and off. The cyan frame marks the clip boundary." } else { "WGSL → typed instances → GPUI's main render pass. No per-instance textures." })
+            .child(if mode == Mode::Borders { "Hover or focus the highlight, click the frame, and compare smooth travel with discrete steps." } else if mode == Mode::Shadows { "Standard GPUI on the left; the extension helper on the right. Both cards contain normal interactive children." } else if mode == Mode::Composition { "Compare the same overlapping shapes with clipping on and off. The cyan frame marks the clip boundary." } else { "WGSL → typed instances → GPUI's main render pass. No per-instance textures." })
             .child(div().flex().flex_wrap().gap_3()
-                .when(!matches!(mode, Mode::Composition | Mode::Shadows), |el| el.child(div().id("pause").p_2().bg(rgb(0x263455)).cursor_pointer().child(if self.animated { "Pause" } else { "Resume" })
+                .when(!matches!(mode, Mode::Composition | Mode::Shadows), |el| el.child(div().id("pause").debug_selector(|| "pause".into()).p_2().bg(rgb(0x263455)).cursor_pointer().child(pause_label)
                     .on_click(cx.listener(|this, _, _, cx| { if this.animated { this.paused_at = this.started.elapsed().as_secs_f32(); }
                         else { this.started = Instant::now() - std::time::Duration::from_secs_f32(this.paused_at); }
                         this.animated = !this.animated; cx.notify(); }))))
@@ -192,10 +198,8 @@ impl Render for Examples {
             .when(mode == Mode::Shadows, |el| el.child(div().flex()
                 .child(div().w_1_2().child("Native GPUI · one color / fixed falloff"))
                 .child(div().w_1_2().child("Extension helper · gradient shadow / normal children"))))
-            .when(mode == Mode::Borders, |el| el.child(div().w_full().flex_1().min_h(px(240.)).bg(rgb(0xf8f9fb)).flex().flex_col().items_center().justify_center().gap_6().text_color(rgb(0x22304a))
-                .child(div().opacity(opacity).child(self.shadow.border_button(t / 2.5, cx)))
-                .child("Blurred highlights · 2.5s rotation · click Generate")
-                .child("Pause freezes motion; Resume continues from the same phase.")))
+            .when(mode == Mode::Borders, |el| el.child(div().w_full().flex_1().min_h(px(0.))
+                .child(self.shadow.borders(opacity, self.animated, cx))))
             .when(mode == Mode::Shadows, |el| el.child(self.shadow.render(opacity, cx)))
             .when(!matches!(mode, Mode::Shadows | Mode::Borders), |el| el.child(div().id("effect-clip").w_full().flex_1().min_h(px(180.)).overflow_hidden().bg(rgb(if mode == Mode::Shadows { 0xe6ebf3 } else { 0x121c32 })).opacity(opacity)
                 .child(canvas(move |_, _, _| (), move |bounds, _, window, _| {

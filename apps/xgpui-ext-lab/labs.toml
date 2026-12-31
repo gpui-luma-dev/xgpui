@@ -184,6 +184,7 @@ group = "Main interactive labs"
 title = "Paints / gradients"
 about = "Paints, gradients, brushes and layer effects"
 views = [
+  { name = "box", title = "Interactive box paints and rings", args = ["--box"] },
   { name = "freeform", title = "Freeform rotation and stretch", args = ["--freeform"] },
   { name = "corners", title = "Continuous corner smoothing", args = ["--corners"] },
   { name = "linear", title = "Linear gradients", args = ["--effect", "linear"] },
@@ -192,6 +193,11 @@ views = [
   { name = "diamond", title = "Diamond gradients", args = ["--effect", "diamond"] },
   { name = "mesh", title = "Hermite mesh", args = ["--effect", "mesh"] },
 ]
+
+[[lab.task]]
+name = "box-bench"
+about = "Compare native and custom box recording times and check rendered pixels"
+args = ["--box", "--headless"]
 
 [[lab.task]]
 name = "corners-bench"

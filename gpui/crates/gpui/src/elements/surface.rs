@@ -88,34 +88,29 @@ impl Element for Surface {
         &mut self,
         _global_id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
-        #[cfg_attr(
-            not(any(target_os = "macos", target_os = "ios")),
-            allow(unused_variables)
-        )]
         bounds: Bounds<Pixels>,
         _: &mut Self::RequestLayoutState,
         _: &mut Self::PrepaintState,
-        #[cfg_attr(
-            not(any(target_os = "macos", target_os = "ios")),
-            allow(unused_variables)
-        )]
         window: &mut Window,
-        _: &mut App,
+        cx: &mut App,
     ) {
-        match &self.source {
-            #[cfg(any(target_os = "macos", target_os = "ios"))]
-            SurfaceSource::Surface(surface) => {
-                let size = crate::size(
-                    CVPixelBufferGetWidth(surface).into(),
-                    CVPixelBufferGetHeight(surface).into(),
-                );
-                let new_bounds = self.object_fit.get_bounds(bounds, size);
-                // TODO: Add support for corner_radii
-                window.paint_surface(new_bounds, surface.clone());
-            }
-            #[allow(unreachable_patterns)]
-            _ => {}
-        }
+        self.style
+            .paint_optional_box(bounds, window, cx, |_window, _| {
+                match &self.source {
+                    #[cfg(any(target_os = "macos", target_os = "ios"))]
+                    SurfaceSource::Surface(surface) => {
+                        let size = crate::size(
+                            CVPixelBufferGetWidth(surface).into(),
+                            CVPixelBufferGetHeight(surface).into(),
+                        );
+                        let new_bounds = self.object_fit.get_bounds(bounds, size);
+                        // TODO: Add support for corner_radii
+                        _window.paint_surface(new_bounds, surface.clone());
+                    }
+                    #[allow(unreachable_patterns)]
+                    _ => {}
+                }
+            });
     }
 }
 

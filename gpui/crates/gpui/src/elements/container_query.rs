@@ -99,15 +99,18 @@ impl Element for ContainerQuery {
         &mut self,
         _id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
         _request_layout: &mut Self::RequestLayoutState,
         prepaint: &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
-        if let Some(child) = prepaint {
-            child.paint(window, cx);
-        }
+        self.style
+            .paint_optional_box(bounds, window, cx, |window, cx| {
+                if let Some(child) = prepaint {
+                    child.paint(window, cx);
+                }
+            });
     }
 }
 

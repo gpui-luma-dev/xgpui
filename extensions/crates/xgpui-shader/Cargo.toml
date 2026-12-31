@@ -15,10 +15,11 @@ categories = ["gui", "graphics"]
 [features]
 default = []
 wgpu = ["dep:gpui-wgpu", "dep:bytemuck"]
-portable-shaders = ["dep:naga", "dep:bytemuck", "dep:xgpui-curve"]
+portable-shaders = ["dep:naga", "dep:bytemuck", "dep:xgpui-curve", "dep:web-time"]
 
 [dependencies]
-xgpui-curve = { path = "../xgpui-curve", version = "0.10.0", default-features = false, features = ["shape", "gpui"], optional = true }
+web-time = { version = "1", optional = true }
+xgpui-curve = { path = "../xgpui-curve", version = "0.10.0", default-features = false, features = ["shape", "gpui", "func"], optional = true }
 unicode-segmentation = "1"
 unicode-bidi = "0.3"
 anyhow = "1"

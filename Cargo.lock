@@ -7524,6 +7524,7 @@ dependencies = [
  "serde",
  "unicode-bidi",
  "unicode-segmentation",
+ "web-time",
  "windows 0.62.2",
  "xgpui",
  "xgpui-apple",

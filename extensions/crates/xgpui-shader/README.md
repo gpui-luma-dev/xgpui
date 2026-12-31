@@ -12,6 +12,46 @@ gpui = { package = "xgpui", version = "10.0.0" }
 xgpui-shader = { version = "0.11.1", features = ["portable-shaders"] }
 ```
 
+## Painting an interactive box
+
+In this checkout, import `BoxStyles` to replace a fill or border on any
+`Styled` element. A border paint uses the layout border widths. It can
+draw without a native border color. For clipped overflow, the replacement
+determines whether to inset children by the layout border widths. A custom
+painter can return false from `BoxPainter::is_border_visible` for a known
+transparent border.
+
+When implementing a custom `Styled` element, wrap its contents in
+`Style::paint_with_id` during paint, passing the current element ID.
+Apply element opacity around the call and overflow clipping around the
+contents. Anonymous elements can use `Style::paint`. Implementing `Styled`
+alone only stores the refinements.
+
+```rust,ignore
+use gpui::{prelude::*, *};
+use xgpui_shader::{BoxStyles, BorderLoop, instanced::AnimatedBorder};
+use std::time::Duration;
+
+// Keep the compiled program in view state.
+let program = AnimatedBorder::new()?;
+let motion = BorderLoop::new(&program, Default::default(), Duration::from_millis(2500))?;
+div().id("generate").rounded_full().px_6().py_3()
+    .bg(rgb(0xffffff)).animated_border(motion.paused(paused))
+    .child("Generate")
+```
+
+With `portable-shaders`, the animated layer supplies its own stroke width.
+Use a stable element ID for a running loop. Anonymous boxes show a static
+frame. Each element and painter position keeps its own phase. Pause or
+reduced motion freezes it. Empty boxes, zero effective opacity and fully
+clipped effects suspend the clock and frame requests. A visible glow keeps
+the loop active. The default easing is linear. To synchronize
+with an external clock, pass `program.layer(style, phase)?` directly.
+
+Use `paint_behind` for backdrop blur and `paint_above` for rings. A hover
+refinement replaces a list in full. See `just paint box` for an external
+ring implementation and `just shader borders` for a fixed-frame comparison.
+
 ## Brushes and gradients
 
 Use `painted()` as a styled container with brush backgrounds and borders:
@@ -171,8 +211,11 @@ for parameter limits, backend coverage and migration from the removed beta API n
 
 The `instanced` module draws typed WGSL programs in the host render pass.
 `ShadowPainter` adds programmable rounded-box shadows; `AnimatedBorder` provides
-reusable conic border animation. The application drives animation and reduced
-motion behavior. See [instanced WGSL](https://xgpui.dev/instanced-wgsl-v2.html)
+two highlights traveling clockwise from opposite points on the stroke.
+Phase and trail are fractions of the rounded rectangle’s centerline perimeter.
+Linear phase gives constant speed along straight edges and circular corners.
+For smoothed surfaces the timing follows the underlying circular corners.
+Use `BorderLoop` for automatic timing or supply a phase to `AnimatedBorder::layer`. See [instanced WGSL](https://xgpui.dev/instanced-wgsl-v2.html)
 for complete programs, parameter layouts and backend limits.
 
 ## Selectable typography
