@@ -1,6 +1,6 @@
 [package]
 name = "xgpui-shader"
-version = "0.11.1"
+version = "0.12.0"
 edition = "2024"
 publish = ["crates-io"]
 repository = "https://github.com/gpui-luma-dev/xgpui"
@@ -27,7 +27,7 @@ serde = { version = "1", features = ["derive"] }
 naga = { version = "30.0.1", optional = true, features = ["wgsl-in", "msl-out", "spv-out", "hlsl-out"] }
 gpui-wgpu = { path = "../../../gpui/crates/gpui_renderer_wgpu", optional = true , package = "xgpui-wgpu", version = "9.0.0" }
 bytemuck = { version = "1", optional = true, features = ["derive"] }
-gpui = { path = "../../../gpui/crates/gpui" , package = "xgpui", version = "10.0.0" }
+gpui = { path = "../../../gpui/crates/gpui" , package = "xgpui", version = "10.1.0" }
 refineable = { package = "refineable-gpui-unofficial", version = "=1.32.0" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
