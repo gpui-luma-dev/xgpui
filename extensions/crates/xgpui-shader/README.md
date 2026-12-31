@@ -8,13 +8,13 @@ GPUI continues to own layout, input and scene composition.
 
 ```toml
 [dependencies]
-gpui = { package = "xgpui", version = "10.0.0" }
-xgpui-shader = { version = "0.11.1", features = ["portable-shaders"] }
+gpui = { package = "xgpui", version = "10.1.0" }
+xgpui-shader = { version = "0.12.0", features = ["portable-shaders"] }
 ```
 
 ## Painting an interactive box
 
-In this checkout, import `BoxStyles` to replace a fill or border on any
+Import `BoxStyles` to replace a fill or border on any
 `Styled` element. A border paint uses the layout border widths. It can
 draw without a native border color. For clipped overflow, the replacement
 determines whether to inset children by the layout border widths. A custom

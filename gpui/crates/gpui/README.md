@@ -8,12 +8,18 @@ layout, input, text and scene primitives.
 
 ```toml
 [dependencies]
-gpui = { package = "xgpui", version = "10.0.0" }
+gpui = { package = "xgpui", version = "10.1.0" }
 gpui_platform = { package = "xgpui-platform", version = "9.0.0" }
 ```
 
 The registry package is `xgpui`; its Rust library name remains `gpui`.
 `xgpui-platform` selects and constructs the host backend.
+
+In 10.1, `Style` and `StyleRefinement` gain a `box_paint` field for custom
+fills, borders and decorations. Builders continue to work. In exhaustive
+literals add `box_paint: Default::default()` or use `..Default::default()`.
+In exhaustive patterns include the field or `..`. Rebuild runtime painters
+after loading a style because callbacks cannot be serialized.
 
 A view implements `Render` and returns elements:
 

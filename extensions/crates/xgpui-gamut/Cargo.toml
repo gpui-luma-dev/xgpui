@@ -1,6 +1,6 @@
 [package]
 name = "xgpui-gamut"
-version = "0.12.0"
+version = "0.13.0"
 edition = "2024"
 publish = ["crates-io"]
 repository = "https://github.com/gpui-luma-dev/xgpui"
@@ -17,11 +17,11 @@ default = []
 instanced = ["dep:xgpui-shader", "dep:bytemuck"]
 
 [dependencies]
-xgpui-shader = { path = "../xgpui-shader", features = ["portable-shaders"], optional = true , package = "xgpui-shader", version = "0.11.0" }
+xgpui-shader = { path = "../xgpui-shader", features = ["portable-shaders"], optional = true , package = "xgpui-shader", version = "0.12.0" }
 bytemuck = { version = "1", features = ["derive"], optional = true }
 xgpui-color = { path = "../xgpui-color" , package = "xgpui-color", version = "0.5.0" }
 anyhow = "1"
-gpui = { path = "../../../gpui/crates/gpui" , package = "xgpui", version = "10.0.0" }
+gpui = { path = "../../../gpui/crates/gpui" , package = "xgpui", version = "10.1.0" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui-wgpu = { path = "../../../gpui/crates/gpui_renderer_wgpu", package = "xgpui-wgpu", version = "9.0.0" }
@@ -39,7 +39,7 @@ gpui-apple = { path = "../../../gpui/crates/gpui_platform_apple", features = ["t
 parking_lot = "0.12"
 
 [dev-dependencies]
-xgpui-shader = { path = "../xgpui-shader", features = ["portable-shaders"] , package = "xgpui-shader", version = "0.11.0" }
+xgpui-shader = { path = "../xgpui-shader", features = ["portable-shaders"] , package = "xgpui-shader", version = "0.12.0" }
 
 [target.'cfg(target_os = "windows")'.dev-dependencies]
 gpui-windows = { path = "../../../gpui/crates/gpui_platform_windows", features = ["test-support"] , package = "xgpui-windows", version = "9.0.0" }
