@@ -42,6 +42,21 @@ xgpui-shader = { path = "../../extensions/crates/xgpui-shader" }
 # xgpui-shader = { path = "../../extensions/crates/xgpui-shader", features = ["portable-shaders"] } {#xgpui-shader---path--extensionscratesxgpui-shader-features--portable-shaders-}
 # Add "wgpu" for the optional wgpu renderer. {#add-wgpu-for-the-optional-wgpu-renderer}
 </code></pre>
+<h2 id="box-paint">Paint a button without a wrapper</h2>
+<p>Import <code>xgpui_shader::BoxStyles</code> on XGPUI 10.1. Use <code>background_paint</code> for a brush fill and <code>border_paint</code> with a layout width such as <code>border_1()</code> for a replacement border. For a moving highlight, enable <code>portable-shaders</code> on xgpui-shader 0.12. The animated layer supplies its own stroke width.</p>
+<pre><code class="language-rust">use gpui::{prelude::*, *};
+use std::time::Duration;
+use xgpui_shader::{BoxStyles, BorderLoop, instanced::AnimatedBorder};
+
+// Create once and keep the program in view state.
+let program = AnimatedBorder::new()?;
+let motion = BorderLoop::new(&amp;program, Default::default(), Duration::from_millis(2500))?;
+div().id("generate").rounded_full().px_6().py_3()
+    .bg(rgb(0xffffff)).animated_border(motion)
+    .child("Generate")</code></pre>
+<p>Keep the ID and painter position stable. Anonymous boxes show a still frame. Pausing, reduced motion and fully hidden effects freeze the clock. Linear timing travels at constant speed along the rounded perimeter. Phase and trail are fractions of its length. Smoothed corners use the underlying circular arcs. For an external clock, pass <code>program.layer(style, phase)?</code> to <code>animated_border</code>.</p>
+<p>GPUI draws <code>paint_behind</code>, outer shadows, fill, inset shadows, children, border and finally <code>paint_above</code>. Put a focus ring above the border. Unspecified slots inherit. Each list replaces the whole inherited list, so pass an empty vector to clear it. Use <code>Painter::Native</code> in a fill or border slot to restore native painting.</p>
+<p>Run <code>just paint box</code> to inspect the layers or <code>just shader borders</code> for the motion examples. See <a href="gpui-public-api.html#box-paint">writing your own painter</a>.</p>
 <h2 id="paint-a-rounded-container">Paint a rounded container</h2>
 <pre><code class="language-rust">use anyhow::Result;
 use gpui::{prelude::*, *};
