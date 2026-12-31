@@ -1,7 +1,7 @@
 //! Browser acceptance gallery for issue #22's public brush/layer APIs.
 use gpui::{prelude::*, *};
 use xgpui_shader::{
-    BackdropBlur, BlendMode, Brush, BrushMeshPoint, BrushPoint, BrushStop, LayerEffect, Noise,
+    BackdropBlur, BlendMode, BoxStyles, Brush, BrushMeshPoint, BrushPoint, BrushStop, LayerEffect, Noise,
     painted,
 };
 
@@ -301,8 +301,8 @@ impl Render for BrushDemo {
                             window.paint_quad(fill(Bounds::new(bounds.origin+point(px(i as f32*8.),px(0.)),size(px(8.),bounds.size.height)),color));
                         }
                     }).size_full())
-                    .child(painted().absolute().left(px(24.)).top(px(20.)).w(px(264.)).h(px(88.)).rounded(px(16.))
-                        .when(self.backdrop,|el|el.backdrop_blur(BackdropBlur::new(px(12.)).unwrap()))
+                    .child(div().absolute().left(px(24.)).top(px(20.)).w(px(264.)).h(px(88.)).rounded(px(16.))
+                        .when(self.backdrop,|el|el.paint_behind(vec![BackdropBlur::new(px(12.)).unwrap().into()]))
                         .flex().items_center().justify_center().text_color(white()).child("Sharp foreground text"))});
         }
         root

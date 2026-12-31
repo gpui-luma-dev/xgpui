@@ -227,7 +227,7 @@ mod native {
             .h(px(width * 9. / 16.))
             .rounded(px(lab.radius))
             .overflow_hidden()
-            .child(crate::ui::checker())
+            .map(crate::ui::checker)
             .children(snapshot.clone().map(|frame| {
                 video_frame(frame)
                     .adjustments(lab.image_adjustments())
@@ -243,7 +243,7 @@ mod native {
             .flex_shrink_0()
             .overflow_hidden()
             .rounded(px(lab.radius))
-            .child(crate::ui::checker())
+            .map(crate::ui::checker)
             .children(snapshot.clone().map(|frame| {
                 video_frame(frame)
                     .size_full()

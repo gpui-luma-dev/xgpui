@@ -73,9 +73,7 @@ fn extension_container_keeps_native_layout_clipping_and_opacity() {
         );
     })
     .unwrap();
-    // Scene retention is the public producer lifetime contract. Both decoration
-    // callbacks must retain more than the test and view owners, rather than losing
-    // zero-size canvases.
+    // The scene must retain both producers beyond the test and view owners.
     assert!(Arc::strong_count(&background) > 2);
     assert!(Arc::strong_count(&border) > 2);
 }
@@ -91,4 +89,37 @@ fn native_style_api_and_serialization_have_no_extension_paint_fields() -> Result
         "native style gained an extension field"
     );
     Ok(())
+}
+
+#[::core::prelude::v1::test]
+fn replacement_fill_preserves_inset_order_and_transparent_border_clip() {
+    struct Inset;
+    impl Render for Inset {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            painted()
+                .size(px(64.))
+                .overflow_hidden()
+                .border_8()
+                .border_color(red())
+                .border_paint(transparent_black())
+                .bg_paint(Arc::new(SolidColor::new([0., 0., 1., 1.]).unwrap()))
+                .shadow(vec![BoxShadow::new(px(2.), px(2.), black()).inset()])
+                .child(div().size_full().bg(white()))
+        }
+    }
+    let mut cx = TestAppContext::single();
+    let h = cx.open_window(size(px(64.), px(64.)), |_, _| Inset);
+    cx.update_window(h.into(), |_, w, cx| {
+        w.draw(cx).clear(cx);
+        let scene = w.rendered_scene();
+        assert_eq!(scene.custom_draws.len(), 1);
+        assert_eq!(scene.shadows.len(), 1);
+        assert_eq!(scene.shadows[0].inset, 1);
+        assert_eq!(scene.quads.len(), 1);
+        let child = &scene.quads[0];
+        assert_eq!(child.content_mask.bounds, scene.custom_draws[0].bounds);
+        assert!(scene.custom_draws[0].order < scene.shadows[0].order);
+        assert!(scene.shadows[0].order < child.order);
+    })
+    .unwrap();
 }

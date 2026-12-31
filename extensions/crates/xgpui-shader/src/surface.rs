@@ -1,5 +1,5 @@
 //! Explicit extension containers. Custom materials do not enter native Style/Fill.
-use crate::{Paint, WindowPaintExt};
+use crate::{BoxStyles, Paint, WindowPaintExt};
 use gpui::*;
 use refineable::Refineable;
 use std::{cell::Cell, rc::Rc, sync::Arc};
@@ -169,6 +169,18 @@ impl ParentElement for Painted {
     }
 }
 
+#[cfg(feature = "portable-shaders")]
+struct BrushBackground(crate::Brush);
+
+#[cfg(feature = "portable-shaders")]
+impl BoxPainter for BrushBackground {
+    fn paint(&self, area: &PaintedBox, window: &mut Window, _: &mut App) {
+        self.0
+            .paint_background(window, area.bounds, area.corner_radii)
+            .expect("validated background brush");
+    }
+}
+
 struct Geometry {
     bounds: Cell<Bounds<Pixels>>,
     clip_style: Style,
@@ -209,22 +221,32 @@ impl IntoElement for Painted {
                 "shader borders and shadows require uniform corner radii; use rounded(...) on the container"
             );
         }
-        let custom_background = self
-            .background
-            .as_ref()
-            .is_some_and(|paint| !matches!(paint, SurfacePaint::Paint(Paint::Native(_))));
         #[cfg(feature = "portable-shaders")]
         let smoothing = self.effective_smoothing();
+
+        // Smooth corners and brush borders have their own geometry. Preserve
+        // the existing pre-content mask for animated and inset shader layers.
+        #[cfg(feature = "portable-shaders")]
+        let overlay_border = {
+            let before_children =
+                self.animated_border.is_some() || self.shadows.iter().any(|s| s.is_inset());
+            let custom_fill = matches!(
+                self.background,
+                Some(SurfacePaint::Brush(_) | SurfacePaint::Paint(Paint::Custom(_)))
+            );
+            smoothing > 0.
+                || matches!(self.border, Some(SurfacePaint::Brush(_)))
+                || (before_children && (self.border.is_some() || custom_fill))
+        };
         #[cfg(not(feature = "portable-shaders"))]
-        let smoothing = 0.0;
-        let overlay_border = self.border.is_some() || custom_background || smoothing > 0.;
-        let border = self.border.take().or_else(|| {
-            style
-                .border_color
-                .map(|color| SurfacePaint::Paint(Paint::from(color)))
-        });
+        let overlay_border = false;
         let mut clip_style = style.clone();
-        if overlay_border {
+        let border = if overlay_border {
+            let border = self.border.take().or_else(|| {
+                style
+                    .border_color
+                    .map(|color| SurfacePaint::Paint(Paint::from(color)))
+            });
             let visible = border.as_ref().is_some_and(SurfacePaint::visible);
             clip_style.border_color = Some(if visible {
                 white()
@@ -234,7 +256,13 @@ impl IntoElement for Painted {
             // Draw the border after children, outside the content inset mask. Native
             // border widths still participate in Taffy layout; no placeholder pixels.
             self.root.style().border_color = Some(transparent_black());
-        }
+            border
+        } else {
+            if let Some(SurfacePaint::Paint(paint)) = self.border.take() {
+                self.root = self.root.border_paint(paint);
+            }
+            None
+        };
         let geometry = Rc::new(Geometry {
             bounds: Cell::new(Bounds::default()),
             clip_style,
@@ -244,55 +272,10 @@ impl IntoElement for Painted {
             self.smooth_background(geometry.clone(), smoothing);
         }
         match self.background {
-            Some(SurfacePaint::Paint(Paint::Native(color))) => {
-                self.root.style().background = Some(Fill::Color(color))
-            }
-            Some(background) => {
-                self.root.style().background = None;
-                let inset: Vec<_> = style
-                    .box_shadow
-                    .iter()
-                    .filter(|s| s.inset)
-                    .cloned()
-                    .collect();
-                self.root.style().box_shadow = Some(
-                    style
-                        .box_shadow
-                        .iter()
-                        .filter(|s| !s.inset)
-                        .cloned()
-                        .collect(),
-                );
-                let geometry = geometry.clone();
-                let radii = style.corner_radii;
-                self.root = self.root.child(
-                    canvas(
-                        |_, _, _| (),
-                        move |_, (), window, _| {
-                            let bounds = geometry.bounds.get();
-                            let radii = radii
-                                .to_pixels(window.rem_size())
-                                .clamp_radii_for_quad_size(bounds.size);
-                            match background {
-                                SurfacePaint::Paint(Paint::Custom(content)) => window.paint_custom(
-                                    CustomGeometry::RoundedRect {
-                                        bounds,
-                                        corner_radii: radii,
-                                    },
-                                    content,
-                                ),
-                                #[cfg(feature = "portable-shaders")]
-                                SurfacePaint::Brush(brush) => brush
-                                    .paint_background(window, bounds, radii)
-                                    .expect("validated background brush"),
-                                SurfacePaint::Paint(Paint::Native(_)) => unreachable!(),
-                            }
-                            window.paint_inset_shadows(bounds, radii, &inset);
-                        },
-                    )
-                    .absolute()
-                    .size_0(),
-                );
+            Some(SurfacePaint::Paint(paint)) => self.root = self.root.background_paint(paint),
+            #[cfg(feature = "portable-shaders")]
+            Some(SurfacePaint::Brush(brush)) => {
+                self.root.style().box_paint.edit().background = Some(BrushBackground(brush).into());
             }
             None => {}
         }
@@ -351,13 +334,17 @@ impl IntoElement for Painted {
                 .size_0(),
             );
         }
-        for child in self.children {
-            self.root = self.root.child(ClippedChild {
-                child,
-                geometry: geometry.clone(),
-            });
+        if overlay_border {
+            for child in self.children {
+                self.root = self.root.child(ClippedChild {
+                    child,
+                    geometry: geometry.clone(),
+                });
+            }
+        } else {
+            self.root.extend(self.children);
         }
-        if overlay_border && let Some(border) = border {
+        if let Some(border) = border {
             let geometry = geometry.clone();
             let radii = style.corner_radii;
             let widths = style.border_widths;
