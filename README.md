@@ -10,16 +10,26 @@ or display frames from your own GPU engine.
 
 ## Releases and upgrades
 
-[XGPUI 10.0.0](https://github.com/gpui-luma-dev/xgpui/releases/tag/release-2026-12-27-972f44d37c15)
-adds wide-gamut SDR on Wayland and updates accessibility support to AccessKit 0.25.
-Platform and extension crates have their own version numbers. Check
-[GitHub releases](https://github.com/gpui-luma-dev/xgpui/releases) for individual
-crate updates and [What’s new](https://xgpui.dev/whats-new.html) for feature details.
+[XGPUI 10.1.0](https://github.com/gpui-luma-dev/xgpui/releases/tag/release-2026-12-31-e24ce143dedd)
+lets you paint a gradient background, focus ring or animated border directly on
+a button. The effects follow the element’s bounds and rounded corners.
+Try [Shader paints in your browser](https://xgpui.dev/examples/extensions/?demo=shader)
+or [add a moving border to a button](https://xgpui.dev/extension-paints.html#box-paint).
+
+**Upgrading from 10.0?** Existing builders keep working. If you construct or
+match `Style` or `StyleRefinement` exhaustively, account for the new
+[`box_paint` field](https://xgpui.dev/gpui-public-api.html#box-paint).
+If you use both shader and gamut, update them together to `xgpui-shader` 0.12.0
+and `xgpui-gamut` 0.13.0.
 
 Upgrading from 9.x? Follow the [AccessKit migration guide](https://xgpui.dev/gpui-public-api.html#core-10-accesskit).
 From 8.x, first update [SVG error handling](https://xgpui.dev/gpui-public-api.html#core-9-svg-error).
 For earlier versions, work through the [migration guides](https://xgpui.dev/migration-guides.html)
 in release order.
+
+Platform and extension crates have their own version numbers. Check
+[GitHub releases](https://github.com/gpui-luma-dev/xgpui/releases) for individual
+crate updates and [What’s new](https://xgpui.dev/whats-new.html) for feature details.
 
 ## Extensions
 
@@ -29,7 +39,8 @@ Choose the [extension crates](https://xgpui.dev/extensions.html) you need.
 | --- | --- |
 | Pan and zoom a canvas, edit paths and plot curves | `xgpui-canvas`, `xgpui-curve` |
 | Convert colors, map gamuts and render in Display P3 | `xgpui-color`, `xgpui-gamut` |
-| Paint mesh gradients, run shaders and display external GPU frames | `xgpui-shader`, `xgpui-gpu-interop` |
+| Paint gradients, animate borders and run shaders | `xgpui-shader` |
+| Display frames from an external GPU engine | `xgpui-gpu-interop` |
 | Preview images and video, and render full-color SVGs | `xgpui-media`, `xgpui-svg` |
 | Lay out rich text and bidirectional paragraphs | `xgpui-parley` |
 | Build custom title bars and respond to desktop preferences | `xgpui-shell` |
@@ -67,9 +78,11 @@ below show continuous corners, GPU interop, a mesh gradient and an ocean shader.
 Run these commands from the repository root.
 
 ```sh
-just         # List sample apps and development commands.
-just build   # Build optimized native libraries.
-just shader  # Launch the shader examples.
+just                 # List sample apps and development commands.
+just build           # Build optimized native libraries.
+just shader          # Launch the shader examples.
+just paint box       # Explore fills, borders and layered effects.
+just shader borders  # Compare timing for five border effects.
 ```
 
 On Linux, install the system packages and Rust first with
