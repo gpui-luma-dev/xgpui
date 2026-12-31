@@ -142,6 +142,13 @@ cannot promise identical physical output everywhere.</p>
 <tr><td><code>Default</code></td><td>Restore legacy presentation; queued commands retain their resources. Subsequent wide outputs are rejected.</td></tr>
 <tr><td>Window background changed while wide</td><td>Applies as it does in <code>Default</code>; the mode is kept.</td></tr>
 </tbody></table>
+<h2 id="wide-box">Give an element a wide-color fill</h2>
+<p>Start with an sRGB background on the element. With xgpui-gamut 0.13, use a <code>WidePainter</code> to replace that fill only when the window actually presents wide SDR. The element keeps its own corner radii.</p>
+<pre><code class="language-rust">let mut tile = div().rounded_lg().bg(rgb(0xff6347));
+if window.color_status().is_presenting_wide_gamut_sdr() {
+    tile.style().box_paint.edit().background = Some(painter.color_background(&amp;color));
+}</code></pre>
+<p>For a gradient use <code>painter.gradient_background(&amp;gradient)</code> in the same slot. Run <code>just gamut instanced-gradient</code> to compare the fills.</p>
 <h2 id="wide-window-backgrounds">Window backgrounds in wide mode</h2>
 <p>Every <code>WindowBackgroundAppearance</code> the platform draws in <code>Default</code>
 also works in <code>WideGamutSdr</code>, including <code>WindowOptions::window_background</code>
@@ -166,7 +173,7 @@ and a non-opaque <code>window_background</code> was opaque before and is now non
 that relied on the refusal to keep a window opaque must request
 <code>WindowBackgroundAppearance::Opaque</code> itself. This is backend behavior, so an
 extension could not provide it.</p>
-<p><strong>Matching renderer and shader versions.</strong> Use <code>xgpui-shader</code> 0.11.0 with <code>xgpui-windows</code> 9.0.0 or <code>xgpui-wgpu</code> 9.0.0. The wgpu renderer signals the P3 encoding to instanced shaders. Wide-gamut layer captures on Windows are
+<p><strong>Matching renderer and shader versions.</strong> Use <code>xgpui-shader</code> 0.12.0 with <code>xgpui-windows</code> 9.0.0 or <code>xgpui-wgpu</code> 9.0.1. The wgpu renderer signals the P3 encoding to instanced shaders. Wide-gamut layer captures on Windows are
 linear scRGB, and 0.10.1 does not convert them to linear P3, so filtered or blended layers
 get the wrong color math. Cargo does not enforce this pairing.</p>
 <h2 id="metal-backend-contract">Metal backend contract</h2>

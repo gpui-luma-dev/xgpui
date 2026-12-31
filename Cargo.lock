@@ -7079,7 +7079,7 @@ checksum = "163b33ed8786455e2fa5d72f554057ce3f3182425434f756cd39c99839d88e23"
 
 [[package]]
 name = "xgpui"
-version = "10.0.0"
+version = "10.1.0"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -7219,7 +7219,7 @@ dependencies = [
 
 [[package]]
 name = "xgpui-canvas"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -7309,7 +7309,7 @@ dependencies = [
 
 [[package]]
 name = "xgpui-gamut"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -7462,7 +7462,7 @@ dependencies = [
 
 [[package]]
 name = "xgpui-media"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "anyhow",
  "half",
@@ -7511,7 +7511,7 @@ dependencies = [
 
 [[package]]
 name = "xgpui-shader"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "bytemuck",
